@@ -77,4 +77,6 @@ while IFS=$'\t' read -r name file sha url; do
     fetch "$url" "$sha" "$D/${name##*/}/$file"
 done < "$PINS/licences.tsv"
 install -m 0644 "$PINS/licences.tsv" "$D/licences.tsv"
+# The texts of the libraries inside the Go and Rust programs (licences/libraries.py).
+install -m 0644 "$PINS/libraries.txt.xz" "$D/libraries.txt.xz"
 rm -rf "$tmp" /root/.cache

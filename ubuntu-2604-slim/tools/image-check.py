@@ -143,6 +143,9 @@ def check_licences(disk, licences, files):
         path = f"/usr/share/doc/cove-tools/{name.rpartition('/')[2]}/{file}"
         if path not in files or hashlib.sha256(disk.raw(files[path])).hexdigest() != sha:
             wrong.append(f"{path} is not the pinned licence text")
+    path = "/usr/share/doc/cove-tools/libraries.txt.xz"
+    if path not in files or disk.raw(files[path]) != (licences.parent / "libraries.txt.xz").read_bytes():
+        wrong.append(f"{path} is not the pinned file")
     status = disk.read(files["/var/lib/dpkg/status"])
     for stanza in status.split("\n\n"):
         if name := re.search(r"^Package: (\S+)$", stanza, re.M):

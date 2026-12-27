@@ -38,6 +38,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `ubuntu-2604-slim/image.env` | the image's public name; no other file has it. The folder's name may differ |
 | `ubuntu-2604-slim/agent.env` | the guest agent to build with: version, and address and checksum of each file |
 | `licences/sources.py` | downloads the source package of every Ubuntu package in an image, checked against the archive's signature |
+| `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
 | `tests/` | the start test (`boot-test.sh`), and tests of the scripts |
 
 ## Where everything comes from

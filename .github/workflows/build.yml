@@ -61,6 +61,7 @@ jobs:
           tests/test-image-check.sh
           tests/test-agent.sh
           python3 tests/test-sources.py
+          python3 tests/test-libraries.py
           tests/test-check-public.sh
           tests/check-public.sh
 

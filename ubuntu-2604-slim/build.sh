@@ -41,6 +41,7 @@ for f in NOTICE LICENSE THIRD-PARTY-NOTICES; do [[ -s "$NOTICES/$f" ]] || die "-
 # mkosi copies these files with their modes into the image.
 [[ -z "$(find "$HERE" -type f -perm /022 -print -quit)" ]] || die "files here are writable by others; run: chmod -R go-w $HERE"
 python3 "$HERE/tools/update-pins.py" --check
+python3 "$HERE/../licences/libraries.py" --check
 
 # As an ordinary user mkosi maps one id only, and quietly drops every other owner and group a
 # package sets. A namespace with the user's whole range keeps them; still no right on the host.

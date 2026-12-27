@@ -89,7 +89,8 @@ D=usr/share/doc/cove-box
 filled="mkdir $D; cp $L/* $D/; echo s | tee $D/SOURCES > $D/packages.tsv; : > etc/resolv.conf"
 # One tool with a licence text, one package with a copyright file and one that links to its folder.
 printf 'owner:x/tool\tLICENSE\t%s\thttps://example.com/LICENSE\n' "$(echo the tool | sha256sum | cut -d' ' -f1)" > "$T/licences.tsv"
-filled+="; mkdir -p usr/share/doc/cove-tools/tool usr/share/doc/one var/lib/dpkg; echo the tool > usr/share/doc/cove-tools/tool/LICENSE; echo c > usr/share/doc/one/copyright; ln -s one usr/share/doc/two"
+echo libraries > "$T/libraries.txt.xz"
+filled+="; mkdir -p usr/share/doc/cove-tools/tool usr/share/doc/one var/lib/dpkg; echo the tool > usr/share/doc/cove-tools/tool/LICENSE; cp $T/libraries.txt.xz usr/share/doc/cove-tools/; echo c > usr/share/doc/one/copyright; ln -s one usr/share/doc/two"
 filled+="; for p in one two; do printf 'Package: %s\nStatus: install ok installed\n\n' \$p; done > var/lib/dpkg/status"
 box=(--notices "$L" --licences "$T/licences.tsv")
 expect box-clean 0 'image-check: ok' "$filled"
@@ -99,6 +100,8 @@ expect box-other-notice 1 'NOTICE is not the given file' "$filled; echo x >> $D/
 expect box-no-third-party 1 'THIRD-PARTY-NOTICES is not the given file' "$filled; rm $D/THIRD-PARTY-NOTICES"
 expect box-no-tool-licence 1 'tool/LICENSE is not the pinned licence text' "$filled; rm usr/share/doc/cove-tools/tool/LICENSE"
 expect box-other-tool-licence 1 'tool/LICENSE is not the pinned licence text' "$filled; echo x >> usr/share/doc/cove-tools/tool/LICENSE"
+expect box-no-libraries 1 'libraries.txt.xz is not the pinned file' "$filled; rm usr/share/doc/cove-tools/libraries.txt.xz"
+expect box-other-libraries 1 'libraries.txt.xz is not the pinned file' "$filled; echo x >> usr/share/doc/cove-tools/libraries.txt.xz"
 expect box-no-copyright 1 'the package one has no copyright file' "$filled; rm usr/share/doc/one/copyright"
 expect box-no-doc-link 1 'the package two has no copyright file' "$filled; rm usr/share/doc/two"
 expect box-no-offer 1 'SOURCES is missing or empty' "$filled; : > $D/SOURCES"

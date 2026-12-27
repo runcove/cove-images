@@ -7,7 +7,8 @@ For mise and its tools, uv, its Python and its tools, and pip it writes one vers
 each, which the build then insists on (mkosi.images/slim/mkosi.prepare.chroot). It takes the newest
 release that is older than the recipe's cooldown (COOLDOWN_HOURS in pins/choices.env), and refuses
 a download whose bytes do not have the published checksum. For each it also pins the licence files
-at the root of its source at that version (licences.tsv). Read the diff before you commit it: it is
+at the root of its source at that version (licences.tsv). Run licences/libraries.py after it: the
+build refuses new programs without the licence texts of their libraries. Read the diff before you commit it: it is
 the list of what changes in the image.
 """
 import concurrent.futures
@@ -161,7 +162,7 @@ def main():
     (PINS / "downloads.env").write_text(
         f"# Written by update-pins.py.\nMISE_URL={mise_url}\nMISE_SHA256={mise_sha}\nUV_URL={uv_url}\nUV_SHA256={uv_sha}\n"
         f"PYTHON_VERSION=3.12.{python['patch']}\nPYTHON_URL={python['url']}\nPYTHON_SHA256={python['sha256']}\n")
-    print(f"update-pins: wrote {PINS}")
+    print(f"update-pins: wrote {PINS}; now run licences/libraries.py --work <folder>")
 
 
 if __name__ == "__main__":
