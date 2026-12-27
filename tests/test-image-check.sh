@@ -30,7 +30,7 @@ expect() {
     echo 'start=2048, size=16384, type=L' | sfdisk -q --label gpt "$d/disk"
     dd if="$d/fs" of="$d/disk" bs=512 seek=2048 conv=notrunc status=none
     [[ "$1" != broken-disk ]] || dd if=/dev/zero of="$d/disk" bs=512 seek=2048 count=16384 conv=notrunc status=none
-    out="$(python3 "$HERE/tools/image-check.py" --expect "$T/expect" "${box[@]}" "$d/disk" 2>&1)" || rc=$?
+    out="$(python3 "$HERE/tools/image-check.py" --expect "$T/expect" --build-host "${host:-machine-of-the-test}" "${box[@]}" "$d/disk" 2>&1)" || rc=$?
     if [[ "$rc" == "$2" && "$out" == *"$3"* ]]; then echo "ok    $1"; else echo "FAIL  $1: exit $rc, wanted $2 and '$3': $out"; bad=1; fi
     rm -rf "$d"
 }
@@ -58,6 +58,10 @@ expect root-no-password 1 "'root' is not locked" 'sed -i "s/^root:\*/root:/" etc
 expect password-in-passwd 1 "'root' is not locked" 'sed -i "s/^root:x/root:/" etc/passwd'
 expect no-shadow-line 1 "'daemon' is not locked" 'sed -i /^daemon/d etc/shadow'
 expect log-left 1 "'/var/log/sysstat/sa27' is a log" 'echo host > var/log/sysstat/sa27'
+expect build-host-in-log 1 "'/var/log/wtmp' names the machine" 'printf "\0\1machine-of-the-test\0" > var/log/wtmp'
+expect build-host-elsewhere 1 "'/usr/share/doc/a b' names the machine" 'head -c 9000 /dev/zero > "usr/share/doc/a b"; printf "\1machine-of-the-test\2" >> "usr/share/doc/a b"'
+expect build-host-as-name 1 'names the machine' 'touch home/machine-of-the-test'
+host=ubuntu expect build-host-common 2 'too short or too common' ':'
 expect writable-file 1 "'/usr/share/doc/a b' can be written by everybody" 'chmod 666 "usr/share/doc/a b"'
 expect writable-folder 1 "'/home' can be written by everybody" 'chmod 777 home'
 M=usr/lib/modules/7.0.0-1-generic

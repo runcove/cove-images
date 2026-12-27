@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """image-check.py: refuse a finished disk that would let somebody in, or that carries a key.
 
-Usage: image-check.py [--box <legal folder> [--licences <licences.tsv>]] <disk.raw>
+Usage: image-check.py --expect <folder> [--notices <folder> [--licences <licences.tsv>]]
+                      [--lists <folder>] [--build-host <name>] <disk.raw>
 
 build.sh runs it on the disk mkosi wrote, before the disk gets its golden name. It reads the
 ext4 file system itself (debugfs, no mount, no root), so it sees what ships, whatever put it
@@ -13,6 +14,9 @@ there. The image is refused when it holds:
     whose shell is /bin/sync;
   - a password: root and every other account must be locked;
   - a log with something in it: it would tell about the machine the image was built on;
+  - the name of that machine (--build-host, or else this one's), in any file, binary ones too, or
+    in a block that no file uses. Only the path is printed. A name under 8 letters could be a
+    word of public software, so it is an error: build in a container with a name of its own;
   - a file, or a folder without the sticky bit, that everybody may write to.
 It is also refused:
   - when /etc/hosts has no 127.0.1.1 line, where cove-agent writes the VM's name;
@@ -21,7 +25,7 @@ It is also refused:
   - when a file or link of --expect (gen-inputs.py: the emergency console, sshd, the version, the
     read-ahead rule) is missing or different;
   - with --lists, when its kernel is not the newest one of the archive's package lists.
-With --box the disk must also hold the notices of that folder, byte for byte, each licence text
+With --notices the disk must also hold the notices of that folder, byte for byte, each licence text
 of the pins, a copyright file for every Ubuntu package, the source offer and the package list,
 an empty /etc/resolv.conf, and no .ssh for root.
 The seal (seal-authorized-keys.sh) has checks of its own.
@@ -32,6 +36,8 @@ known about it.
 import argparse
 import hashlib
 import json
+import mmap
+import os
 import pathlib
 import re
 import subprocess
@@ -63,7 +69,8 @@ class Disk:
         parts = json.loads(tool("sfdisk", "-J", path))["partitiontable"]["partitions"]
         if len(parts) != 1:
             raise Unreadable(f"{path} has {len(parts)} partitions, and one is expected")
-        self.fs = f"{path}?offset={parts[0]['start'] * 512}"
+        self.path, self.start = path, parts[0]["start"] * 512
+        self.fs = f"{path}?offset={self.start}"
 
     def folders(self, inodes):
         """{inode: [(inode, mode, name)]} for each folder. By inode, so no name is in a command."""
@@ -99,6 +106,22 @@ class Disk:
                         seen.add(inode)
                         below[inode] = path
             level = below
+
+    def holding(self, word):
+        """Where the bytes of word are on the disk: paths, or None for a block that no file uses."""
+        size = int(re.search(rb"^Block size: +(\d+)$", tool("debugfs", "-R", "stats -h", self.fs), re.M)[1])
+        blocks = set()
+        with open(self.path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as disk:
+            at = disk.find(word)
+            while at >= 0:
+                blocks.add((at - self.start) // size)
+                at = disk.find(word, at + 1)
+        places = set()
+        for block in sorted(blocks):
+            inode = re.search(rb"^\d+\t(\d+)$", tool("debugfs", "-R", f"icheck {block}", self.fs), re.M) if block >= 0 else None
+            names = re.findall(rb"^\d+\t(.+)$", tool("debugfs", "-R", f"ncheck {inode[1].decode()}", self.fs), re.M) if inode else []
+            places |= {n.decode(errors="replace") for n in names if n != b"Pathname"} or {None}
+        return places
 
     def raw(self, inode):
         return tool("debugfs", "-R", f"cat <{inode}>", self.fs)
@@ -166,6 +189,13 @@ def check_notices(disk, notices, files):
     if "/etc/resolv.conf" not in files or disk.raw(files["/etc/resolv.conf"]):
         wrong.append("/etc/resolv.conf is not an empty file")
     return wrong
+
+
+def check_build_host(disk, name):
+    if len(name) < 8 or name.startswith("localhost"):
+        raise Unreadable("the build machine's name is too short or too common to search for")
+    return [f"{place!r} names the machine it was built on" if place else "a block that no file uses names the machine it was built on"
+            for place in sorted(disk.holding(name.encode()), key=str)]
 
 
 def check(disk, expect, notices=None, licences=None, lists=None, snapshot=""):
@@ -237,10 +267,12 @@ def main():
     ap.add_argument("--expect", type=pathlib.Path, required=True)
     ap.add_argument("--lists", type=pathlib.Path)
     ap.add_argument("--snapshot", default="*")
+    ap.add_argument("--build-host", default=os.uname().nodename)
     ap.add_argument("disk")
     args = ap.parse_args()
     try:
-        wrong = check(Disk(args.disk), args.expect, args.notices, args.licences, args.lists, args.snapshot)
+        disk = Disk(args.disk)
+        wrong = check(disk, args.expect, args.notices, args.licences, args.lists, args.snapshot) + check_build_host(disk, args.build_host)
     except (Unreadable, OSError, ValueError, KeyError) as e:
         print(f"image-check: ERROR: {e}", file=sys.stderr)
         return 2
