@@ -1,7 +1,37 @@
 # The vulnerabilities the build may pass, one each, with the reason and the day to look again.
 ignore:
   # Compares the kernel's bare version with kernel.org's releases and can't see what Ubuntu repaired in it. The
-  # same kernel is also checked as Ubuntu's package, against Ubuntu's own data, and that check stays. Since
+  # same kernel is also checked as Ubuntu's package, against Ubuntu's own data, and that check stays. It hangs on
+  # the package linux-modules-<version>: without that one in the image, nothing would check the kernel. Since
   # 2026-12-27; look again when grype reads Ubuntu's repairs for this kind.
   - package:
       type: linux-kernel
+  # golang.org/x/text inside duf 0.9.1 and fzf 0.76.0. duf has no newer release, and the newest fzf still has
+  # the old library. Since 2026-12-27; look again by 2027-01-27, and at every new release of the two.
+  - vulnerability: GO-2026-5970
+    package:
+      name: golang.org/x/text
+      version: v0.22.0
+      location: "**/installs/duf/0.9.1/duf"
+  - vulnerability: GO-2026-6629
+    package:
+      name: golang.org/x/text
+      version: v0.22.0
+      location: "**/installs/duf/0.9.1/duf"
+  - vulnerability: GO-2026-5970
+    package:
+      name: golang.org/x/text
+      version: v0.28.0
+      location: "**/installs/fzf/0.76.0/fzf"
+  # Copies inside Ubuntu's package python3-setuptools, which Ubuntu repairs or not. Since 2026-12-27; look again
+  # by 2027-01-27.
+  - vulnerability: GHSA-58pv-8j8x-9vj2
+    package:
+      name: jaraco-context
+      version: 5.3.0
+      location: "**/setuptools/_vendor/**"
+  - vulnerability: GHSA-8rrh-rw8j-w5fx
+    package:
+      name: wheel
+      version: 0.45.1
+      location: "**/setuptools/_vendor/**"

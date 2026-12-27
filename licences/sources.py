@@ -10,7 +10,8 @@ list must then name exactly the record's packages.
 
 Also fetched: the sources that are built into those packages (dpkg's Built-Using and
 Static-Built-Using), from built-in-sources.tsv beside this script, which names for each the date
-and series of the archive that has it.
+and series of the archive that has it. And the sources of the programs in program-sources.tsv, each checked
+against the size and sha256 there.
 
 The archive's lists of sources are checked against its signature (gpgv, Ubuntu's archive key), and
 every file against the size and sha256 in those lists. --size only adds up. --out downloads: each
@@ -34,7 +35,7 @@ import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 CONF = HERE.parent / "ubuntu-2604-slim/mkosi.conf"
-BUILT_IN = HERE / "built-in-sources.tsv"
+BUILT_IN, PROGRAMS = HERE / "built-in-sources.tsv", HERE / "program-sources.tsv"
 DATE = re.compile(r"\d{8}T\d{6}Z")
 BASE = "https://snapshot.ubuntu.com/ubuntu"
 KEYS = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
@@ -122,9 +123,9 @@ def wanted(path):
     return sorted(sources), packages
 
 
-def built_in():
-    """The rows of built-in-sources.tsv."""
-    lines = [line for line in BUILT_IN.read_text().splitlines() if not line.startswith("#")]
+def rows(path):
+    """The rows of a list with comments."""
+    lines = [line for line in path.read_text().splitlines() if not line.startswith("#")]
     return list(csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE))
 
 
@@ -152,7 +153,7 @@ def main():
         sys.exit(f"sources: not in the archive of {snapshot}: {', '.join(missing)}")
     found = {s: (snapshot, *archive[s]) for s in sources}
     names, older = {package for package, _ in packages}, {}
-    for row in built_in():
+    for row in rows(BUILT_IN):
         pair = row["source"], row["version"]
         if pair in found or names.isdisjoint(row["installed packages"].split(", ")):
             continue
@@ -165,7 +166,12 @@ def main():
             sys.exit(f"sources: not in the archive of {date} {suite}: {' '.join(pair)}")
         found[pair] = (date, *older[date, suite][pair])
     lines = [(s, v, name, *entry) for (s, v), (_, _, files) in sorted(found.items()) for name, entry in sorted(files.items())]
-    total = f"{len(found)} source packages, {len(lines)} files, {sum(line[3] for line in lines)} bytes, archive of {snapshot}"
+    urls = {(s, v, name): f"{BASE}/{date}/{folder}/{name}" for (s, v), (date, folder, files) in found.items() for name in files}
+    for row in rows(PROGRAMS):
+        key = f"program-{row['source']}", row["version"], row["url"].rpartition("/")[2]
+        lines.append((*key, int(row["size"]), row["sha256"]))
+        urls[key] = row["url"]
+    total = f"{len({line[:2] for line in lines})} source packages, {len(lines)} files, {sum(line[3] for line in lines)} bytes, archive of {snapshot}"
     if args.size:
         print(f"sources: {total}")
         return
@@ -185,10 +191,9 @@ def main():
                 if hashlib.file_digest(f, "sha256").hexdigest() == sha:
                     continue
         part = folder / f".{name}.part"
-        date, directory, _ = found[source, version]
-        if fetch(f"{BASE}/{date}/{directory}/{name}", part) != (size, sha):
+        if fetch(urls[source, version, name], part) != (size, sha):
             part.unlink()
-            sys.exit(f"sources: {name} does not have the size and checksum of the archive's list")
+            sys.exit(f"sources: {name} does not have the size and checksum of its list")
         part.replace(path)
     listed.write_text("source package\tversion\tfile\tsize\tsha256\n" + "".join("\t".join(map(str, line)) + "\n" for line in lines))
     print(f"sources: {total}; all there, list in {listed}")

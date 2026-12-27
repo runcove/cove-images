@@ -92,7 +92,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
           image="ghcr.io/${OWNER,,}/$NAME"
           "$RUNNER_TEMP/oras" login ghcr.io -u "$OWNER" --password-stdin <<< "$TOKEN"
-          # A date label never moves: a second image of one day needs a later commit.
+          # A date label never moves. The second commit of a day has a label of its own (build.sh).
           if there="$("$RUNNER_TEMP/oras" resolve "$image:$VERSION" 2>/dev/null)" && [ "$there" != "$DIGEST" ]; then
             echo "::error::$image:$VERSION exists already and is another image"; exit 1
           fi

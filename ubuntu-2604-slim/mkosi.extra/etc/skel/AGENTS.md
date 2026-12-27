@@ -13,6 +13,12 @@ VMs may be either:
 You generally cannot tell which you are in — ask the user if it matters, or
 default to "persistent until told otherwise."
 
+## Updates
+
+Ubuntu's automatic updates are switched off in this image, and nothing takes their place.
+Update the VM yourself: `sudo apt update && sudo apt full-upgrade`. A new kernel runs only after the
+VM was stopped and started again.
+
 ## Reserved systemd unit names
 
 The platform owns these unit names — pick a different name for any service

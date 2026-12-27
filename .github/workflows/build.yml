@@ -81,6 +81,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Every commit: the date label counts those of one day.
+          fetch-depth: 0
       - name: The guest agent, from a published cove release
         run: ubuntu-2604-slim/tools/agent.sh "$RUNNER_TEMP/agent"
       - name: Build machine
@@ -135,8 +137,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Scan for vulnerabilities
         run: |
-          # Stops at a critical one that has a fix. .grype.yaml names each exception with its reason.
-          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on critical -o table
+          # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
+          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on high -o table
       - name: Scan for secrets
         run: |
           # Everything but the files that are, byte for byte, those of an Ubuntu package: they are

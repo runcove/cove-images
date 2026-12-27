@@ -61,6 +61,9 @@ g=(git -c safe.directory="*" -C "$HERE")
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$("${g[@]}" log -1 --format=%ct)}"
 day="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%d)"
 commit="$("${g[@]}" rev-parse HEAD)"
+# The label: the day, and from the second commit of main on that day also a number: 2027-01-31.2
+number="$("${g[@]}" log --first-parent --format=%ct | awk -v d="$((SOURCE_DATE_EPOCH / 86400))" 'int($1 / 86400) == d { n++ } END { print n + 0 }')"
+label="$day"; [[ "$number" -le 1 ]] || label+=".$number"
 [[ -z "$("${g[@]}" status --porcelain -- "$HERE")" ]] || commit+="+changes"
 
 # mkosi's cache knows the package list and the prepare script; this knows the rest of the layer.
@@ -99,6 +102,6 @@ python3 "$HERE/tools/build-record.py" --image "$G" --lists "$lists" --agent "$AG
 log "image: $G"; ls -ls "$G"
 [[ "$LAYOUT" -eq 1 ]] || exit 0
 rm -rf "$STATE/layout"
-python3 "$HERE/tools/pack.py" --image "$G" --out "$STATE/layout" --name "$IMAGE_NAME" --version "$day" \
+python3 "$HERE/tools/pack.py" --image "$G" --out "$STATE/layout" --name "$IMAGE_NAME" --version "$label" \
     --created "$SOURCE_DATE_EPOCH" > "$STATE/digest"
 log "layout, unsigned: $STATE/layout $(cat "$STATE/digest")"

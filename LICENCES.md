@@ -14,6 +14,9 @@ The complete lists are [licences/packages.tsv](licences/packages.tsv) (592 Ubunt
 an image with the archive of 26 December 2026) and [licences/downloads.tsv](licences/downloads.tsv)
 (24 programs from elsewhere). `licences/list.py` makes the first one from an image.
 
+[licences/program-sources.tsv](licences/program-sources.tsv) has the source of the programs under or with a
+copyleft licence (`bat`, `delta`, `eza`, `mise`); `licences/sources.py` keeps a copy of it beside Ubuntu's.
+
 ## Libraries inside the Go and Rust programs
 
 `licences/libraries.py` writes `libraries.txt.xz` into the pins: 18 programs, 2,242 libraries with their

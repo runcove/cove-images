@@ -53,6 +53,11 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
   releases that are at least three days old.
 - **Every image carries a list** of all of it with checksums, in its configuration under `sources`.
 
+## Updates
+
+**A VM made from this image does not update itself.** Ubuntu's automatic updates are switched off in this image, and nothing takes their place. Run
+`sudo apt update && sudo apt full-upgrade` in it regularly.
+
 ## Check an image
 
 Once images are published, each is signed by this repository's `publish.yml` on `main`, with GitHub's identity

@@ -25,6 +25,8 @@ spec.loader.exec_module(lst)
 OLD = "20250101T000000Z"
 BUILT = "# a comment\ninstalled packages\tsource\tversion\tlicences\tfound in\tduty\n"
 DATE = "20260102T030405Z"
+PROGRAMS = "# a comment\nprogram\tsource\tversion\turl\tsize\tsha256\tlicence\n"
+REAL = src.PROGRAMS
 IMAGE = "binary-package\tversion\tsource-package\tsource-version\tarchitecture\none:amd64\t1-1\tone\t1-1\tamd64\ntwo-bin\t5\ttwo\t1:2-1\tall\n"
 REPOSITORY = "package\tversion\tsource package\tlicences named in its copyright file\none\t1-1\tone 1-1\tMIT\ntwo-bin\t5\ttwo 1:2-1\tGPL\n"
 
@@ -63,6 +65,8 @@ class Sources(unittest.TestCase):
         self.out = self.t / "out"
         src.BUILT_IN = self.t / "built-in-sources.tsv"
         src.BUILT_IN.write_text(BUILT)
+        src.PROGRAMS = self.t / "program-sources.tsv"
+        src.PROGRAMS.write_text(PROGRAMS)
 
     def older(self, where=f"{OLD} questing", packages="other, two-bin"):
         """A source that is only in an older list of another series."""
@@ -155,6 +159,34 @@ class Sources(unittest.TestCase):
         self.older()
         src.BUILT_IN.write_text(src.BUILT_IN.read_text().replace("\tin\t1\t", "\tin\t2\t"))
         self.refused(f"not in the archive of {OLD} questing: in 2")
+
+    def program(self, sha=None):
+        file = self.t / "tool-1.crate"
+        file.write_text("made-up tool")
+        data = file.read_bytes()
+        src.PROGRAMS.write_text(PROGRAMS + f"tool\ttool\t1\t{file.as_uri()}\t{len(data)}\t{sha or hashlib.sha256(data).hexdigest()}\tEUPL-1.2\n")
+
+    def test_program(self):
+        self.program()
+        self.assertIn("3 source packages, 4 files", self.run_it())
+        self.assertEqual((self.out / "program-tool_1/tool-1.crate").read_text(), "made-up tool")
+
+    def test_changed_program(self):
+        self.program("0" * 64)
+        self.refused("tool-1.crate does not have the size and checksum")
+
+    def test_programs_are_those_of_the_image(self):
+        pins = REAL.parent.parent / "ubuntu-2604-slim/mkosi.images/slim/pins"
+        text = lzma.decompress((pins / "libraries.txt.xz").read_bytes()).decode()
+        lock, downloads = (pins / "mise.lock").read_text(), (pins / "downloads.env").read_text()
+        for row in src.rows(REAL):
+            program, source, version = row["program"], row["source"], row["version"]
+            if source == "ansi_colours":
+                self.assertRegex(text, rf"(?m)^{program}\s+{source}\s+{version}\s")
+            elif program == "mise":
+                self.assertIn(f"/v{version}/", downloads)
+            else:
+                self.assertIn(f'[[tools.{program}]]\nversion = "{version}"\n', lock)
 
 
 class BuiltInList(unittest.TestCase):

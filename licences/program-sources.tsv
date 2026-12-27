@@ -1,0 +1,11 @@
+# The source of the programs from elsewhere that are, or hold, software under a copyleft licence (see
+# LICENCES.md), in the versions of the image. sources.py fetches them, so that they don't depend on somebody
+# else's address. From crates.io, where a version never changes. A new version in the pins needs a new line
+# here: tests/test-sources.py compares them.
+program	source	version	url	size	sha256	licence
+bat	bat	0.27.0	https://static.crates.io/crates/bat/bat-0.27.0.crate	2032498	c38c190ad9be27de088e1c77ded205e414c24c05491fdda8ada7113195a397e6	MIT OR Apache-2.0, holds ansi_colours
+bat	ansi_colours	1.2.3	https://static.crates.io/crates/ansi_colours/ansi_colours-1.2.3.crate	21802	14eec43e0298190790f41679fe69ef7a829d2a2ddd78c8c00339e84710e435fe	LGPL-3.0-or-later
+delta	git-delta	0.25.0	https://static.crates.io/crates/git-delta/git-delta-0.25.0.crate	713869	061c0d3dc26df60a0b3ec2fb6d785cd7e2bdb3dba53199989cb948789963749e	MIT, holds ansi_colours
+delta	ansi_colours	1.2.2	https://static.crates.io/crates/ansi_colours/ansi_colours-1.2.2.crate	21374	6a1558bd2075d341b9ca698ec8eb6fcc55a746b1fc4255585aad5b141d918a80	LGPL-3.0-or-later
+eza	eza	0.23.5	https://static.crates.io/crates/eza/eza-0.23.5.crate	221561	334199a8059861f81a2d3d888a45f44fa55f82dade2412e752144a404d7ae9af	EUPL-1.2
+mise	mise	2026.12.14	https://static.crates.io/crates/mise/mise-2026.12.14.crate	6073495	eb1c37b46efa1389fe824f9adc945c6c26206cc82aeeb6777fed102eae4fe037	MIT, holds a script under LGPL-3.0
