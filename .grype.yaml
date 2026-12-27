@@ -1,2 +1,7 @@
 # The vulnerabilities the build may pass, one each, with the reason and the day to look again.
-ignore: []
+ignore:
+  # Compares the kernel's bare version with kernel.org's releases and can't see what Ubuntu repaired in it. The
+  # same kernel is also checked as Ubuntu's package, against Ubuntu's own data, and that check stays. Since
+  # 2026-12-27; look again when grype reads Ubuntu's repairs for this kind.
+  - package:
+      type: linux-kernel
