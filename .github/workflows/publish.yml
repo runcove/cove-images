@@ -52,7 +52,7 @@ jobs:
         run: |
           name="$(sed -n 's/^IMAGE_NAME=//p' ubuntu-2604-slim/image.env)"
           [[ "$name" =~ ^[a-z0-9-]+$ ]]
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "name=cove-$name" >> "$GITHUB_OUTPUT" # the address; the name inside the image has no "cove-"
 
   build:
     uses: ./.github/workflows/build.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet

@@ -7,6 +7,9 @@ Ubuntu's base system, common command-line tools (git, a C compiler, Python, ripg
 an SSH server that takes keys only, and cove's guest agent. It has **no** SSH key, password or login
 besides root, which is locked: cove adds your key when it makes a VM.
 
+An image's address is `cove-` and the system it is based on: `cove-ubuntu-2604-slim`. It is cove's own image based on
+Ubuntu 26.04, not one of Canonical's. Inside, and in cove, its name is `ubuntu-2604-slim`.
+
 **State:** no image has been published from this repository yet. See [What isn't there yet](#what-isnt-there-yet).
 
 ## Build it
@@ -35,7 +38,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `ubuntu-2604-slim/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
 | `ubuntu-2604-slim/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
 | `ubuntu-2604-slim/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
-| `ubuntu-2604-slim/image.env` | the image's public name; no other file has it. The folder's name may differ |
+| `ubuntu-2604-slim/image.env` | the image's name; no other file has it. The folder's name may differ |
 | `ubuntu-2604-slim/agent.env` | the guest agent to build with: version, and address and checksum of each file |
 | `licences/sources.py` | downloads the source package of every Ubuntu package in an image, checked against the archive's signature |
 | `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
@@ -59,8 +62,8 @@ and no stored key. With [cosign](https://github.com/sigstore/cosign) 3:
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
         --certificate-identity https://github.com/<owner>/<repository>/.github/workflows/publish.yml@refs/heads/main
 
-Take the owner and repository from the address of this page, not from an image's description. `<name>` is the
-one in [ubuntu-2604-slim/image.env](ubuntu-2604-slim/image.env). Always use the
+Take the owner and repository from the address of this page, not from an image's description. `<name>` is `cove-`
+and the name in [ubuntu-2604-slim/image.env](ubuntu-2604-slim/image.env). Always use the
 checksum: a label can be moved.
 
 ## What isn't there yet
