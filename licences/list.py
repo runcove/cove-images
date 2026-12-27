@@ -44,7 +44,7 @@ def licences(text):
         # A name, not the first sentence of a text.
         found = {f for f in found if len(f) <= 60}
         if found:
-            return "; ".join(sorted(found, key=str.lower))
+            return "; ".join(sorted(found, key=lambda name: (name.lower(), name)))
     found = set(re.findall(r"/usr/share/common-licenses/([A-Za-z]+(?:-[0-9.]*[0-9])?)", text))
     for name, pattern in {"MIT": r"Permission is hereby granted, free of charge", "BSD": r"Redistribution and use in source and binary forms",
                           "ISC": r"Permission to use, copy, modify, and(/or)? distribute", "public domain": r"public domain",
