@@ -38,6 +38,25 @@ expect tag-message 1 'a private word' 'git tag -a v1 -m "for secretname"'
 expect tagger 1 'a private word' "GIT_COMMITTER_NAME='Secretname Jones' git tag -a v1 -m one"
 expect tag-of-lost-commit 1 'a private word' "git switch -qc other; git commit -q --allow-empty -m 'for secretname'; git tag v1; git switch -q main; git branch -qD other"
 expect clean-tag 0 'check-public: ok' 'git tag -a v1 -m one'
+# The released files of the guest agent are skipped, in the past too, but only with their checksums and nothing beside them.
+# shellcheck disable=SC2329  # the cases below call it through eval
+agent() {
+    local A=cove-agent-x86_64-unknown-linux-musl f
+    mkdir -p cove-agent ubuntu-2604-slim
+    for f in LICENSE NOTICE THIRD-PARTY-NOTICES "$A"; do echo "secretname $f" > "cove-agent/$f"; done
+    for f in LICENSE NOTICE THIRD-PARTY-NOTICES "$A"; do
+        case "$f" in THIRD*) echo -n THIRD_PARTY_NOTICES ;; cove*) echo -n AGENT ;; *) echo -n "$f" ;; esac
+        echo "_SHA256=$(sha256sum "cove-agent/$f" | cut -d' ' -f1)"
+    done > ubuntu-2604-slim/agent.env
+    git add .; git commit -qm agent
+}
+expect agent 0 'check-public: ok' agent
+expect agent-changed 1 'cove-agent/NOTICE' 'agent; echo x >> cove-agent/NOTICE'
+expect agent-and-more 1 'a private word' 'agent; echo secretname > cove-agent/more'
+expect agent-and-ignored 1 'a private word' 'agent; echo cove-agent/more > .gitignore; echo x > cove-agent/more'
+expect agent-one-missing 1 'a private word' 'agent; rm cove-agent/LICENSE; git commit -qam less'
+expect agent-elsewhere 1 'a private word' 'agent; mkdir other; cp cove-agent/NOTICE other/'
+expect agent-in-a-message 1 'message' 'agent; git commit -q --allow-empty -m "for secretname"'
 # The refused text itself is never printed: the log may be public.
 place() { # <name> <the place the output must name> <commands>
     expect "$1" 1 "$2" "$3"

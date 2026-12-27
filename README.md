@@ -40,7 +40,8 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `ubuntu-2604-slim/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
 | `ubuntu-2604-slim/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
 | `ubuntu-2604-slim/image.env` | the image's name; no other file has it. The folder's name may differ |
-| `ubuntu-2604-slim/agent.env` | the guest agent to build with: version, and address and checksum of each file |
+| `ubuntu-2604-slim/agent.env` | the guest agent to build with: version, and folder or address and checksum of each file |
+| `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
 | `licences/sources.py` | downloads the source package of every Ubuntu package in an image, checked against the archive's signature |
 | `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
 | `tests/` | the start test (`boot-test.sh`), and tests of the scripts |
@@ -80,7 +81,7 @@ checksum: a label can be moved.
 
 ## What isn't there yet
 
-- A published image, and a published cove release with the guest agent that CI needs.
+- A published image.
 - Images for ARM, the large images with coding agents and a desktop, and other distributions.
 - A build that gives the same bytes on every machine.
 

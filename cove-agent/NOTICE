@@ -1,0 +1,49 @@
+Cove
+Copyright 2026 The Cove Authors
+
+This product includes software developed by the Cove project, licensed under
+the Apache License, Version 2.0 (see LICENSE).
+
+Third-party code bundled in this repository
+
+  Kata Containers mem-agent (cove/cove-agent/src/vendor/kata-mem-agent/)
+    Copyright (C) Ant Group (2023, 2024) and Kylin Soft (2025), per the headers
+    of the vendored source files.
+    Licensed under the Apache License, Version 2.0. Its LICENSE file and the
+    copyright headers in each source file are kept in place.
+    Source: https://github.com/kata-containers/kata-containers
+
+  libublk 0.4.8 (third_party/libublk/), with three changes listed in COVE-PATCH.md
+    Copyright 2023 Ming Lei.
+    Licensed under the MIT licence or the Apache License, Version 2.0, at your
+    option. Its LICENSE-MIT and LICENSE-APACHE files are kept in place.
+    Source: https://github.com/ublk-org/libublk-rs
+
+  htmx 4.0.0 and its SSE extension (cove/cove-web/static/htmx.min.js, hx-sse.js)
+    Copyright (c) Big Sky Software and the htmx contributors.
+    Licensed under the Zero-Clause BSD licence (0BSD).
+    Source: https://github.com/bigskysoftware/htmx
+    Licence text: cove/cove-web/static/LICENSE.htmx
+
+  xterm.js 6.0.0 and its fit and clipboard addons
+  (cove/cove-web/static/xterm.js, xterm.css, xterm-addon-fit.js,
+  xterm-addon-clipboard.js)
+    Copyright (c) The xterm.js authors.
+    Licensed under the MIT licence.
+    Source: https://github.com/xtermjs/xterm.js
+    Licence texts: cove/cove-web/static/LICENSE.xterm,
+    LICENSE.xterm-addon-fit, LICENSE.xterm-addon-clipboard
+    The clipboard addon bundles js-base64 3.7.7 (cove/cove-web/static/
+    xterm-addon-clipboard.js).
+
+  js-base64 3.7.7
+    Copyright (c) 2014, Dan Kogai.
+    Licensed under the BSD 3-Clause licence.
+    Licence text: cove/cove-web/static/LICENSE.js-base64
+    Source: https://github.com/dankogai/js-base64
+
+These licence texts are in the cove-web static folder, so they are compiled into
+the binary and served under /static/ with the files they cover.
+
+The full cove binary also embeds other programs (such as Cloud Hypervisor);
+`cove licenses` prints their licences and third-party notices.
