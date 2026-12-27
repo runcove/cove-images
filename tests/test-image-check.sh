@@ -61,6 +61,8 @@ expect log-left 1 "'/var/log/sysstat/sa27' is a log" 'echo host > var/log/syssta
 expect build-host-in-log 1 "'/var/log/wtmp' names the machine" 'printf "\0\1machine-of-the-test\0" > var/log/wtmp'
 expect build-host-elsewhere 1 "'/usr/share/doc/a b' names the machine" 'head -c 9000 /dev/zero > "usr/share/doc/a b"; printf "\1machine-of-the-test\2" >> "usr/share/doc/a b"'
 expect build-host-as-name 1 'names the machine' 'touch home/machine-of-the-test'
+host=machine-of-the-test.example.org expect build-host-before-the-dot 1 'names the machine' 'echo "from machine-of-the-test" > usr/share/doc/a'
+host=build.machine-of-the-test.example.org expect build-host-short-before-the-dot 2 'too short or too common' ':'
 host=ubuntu expect build-host-common 2 'too short or too common' ':'
 expect writable-file 1 "'/usr/share/doc/a b' can be written by everybody" 'chmod 666 "usr/share/doc/a b"'
 expect writable-folder 1 "'/home' can be written by everybody" 'chmod 777 home'

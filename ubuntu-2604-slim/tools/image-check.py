@@ -14,9 +14,10 @@ there. The image is refused when it holds:
     whose shell is /bin/sync;
   - a password: root and every other account must be locked;
   - a log with something in it: it would tell about the machine the image was built on;
-  - the name of that machine (--build-host, or else this one's), in any file, binary ones too, or
-    in a block that no file uses. Only the path is printed. A name under 8 letters could be a
-    word of public software, so it is an error: build in a container with a name of its own;
+  - the name of that machine (--build-host, or else this one's) up to its first dot, in any file,
+    binary ones too, or in a block that no file uses. Only the path is printed. A name under 8
+    letters could be a word of public software, so it is an error: build in a container with a
+    name of its own;
   - a file, or a folder without the sticky bit, that everybody may write to.
 It is also refused:
   - when /etc/hosts has no 127.0.1.1 line, where cove-agent writes the VM's name;
@@ -192,6 +193,7 @@ def check_notices(disk, notices, files):
 
 
 def check_build_host(disk, name):
+    name = name.partition(".")[0]  # programs often write only this part, and the full name holds it too
     if len(name) < 8 or name.startswith("localhost"):
         raise Unreadable("the build machine's name is too short or too common to search for")
     return [f"{place!r} names the machine it was built on" if place else "a block that no file uses names the machine it was built on"
