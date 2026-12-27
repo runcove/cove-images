@@ -26,7 +26,7 @@ On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/sub
   release's `NOTICE`, `LICENSE` and `THIRD-PARTY-NOTICES`, from the addresses or the folder in `agent.env`, and
   compares every checksum. The agent runs as root in every VM.
 - [mkosi](https://github.com/systemd/mkosi) 27.1 (commit `ecf7f5702bb2052b7a69cab3fe7d37bc3b9ad77b`) must be on `PATH`.
-- Other tools: apt, dpkg, Ubuntu's archive keyring, systemd-repart, e2fsprogs, cpio, fdisk, python3-pefile,
+- Other tools: apt, dpkg, Ubuntu's archive keyring (package `ubuntu-keyring`, on Debian too), systemd-repart, e2fsprogs, cpio, fdisk, python3-pefile,
   and Python 3.14 with numpy to pack the image (`--no-layout` leaves that out).
 
 The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
