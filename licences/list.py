@@ -9,7 +9,9 @@ Ubuntu's packages come from dpkg's list and their copyright files; what is not a
 from downloads.tsv beside this script, which must name every tool of the pins. A copyright file
 in the machine-readable form gives the licences by name; for the others the list names the
 licence texts it refers to, or says that the text has to be read. A package without a copyright
-file, or a tool without a line, ends the run with an error.
+file, or a tool without a line, ends the run with an error. So does a source that is built into
+a package (Built-Using, Static-Built-Using) and is neither a package's source nor in
+built-in-sources.tsv: sources.py would not fetch it.
 """
 import argparse
 import pathlib
@@ -57,12 +59,16 @@ def licences(text):
 def rows(tree):
     doc = tree / "usr/share/doc"
     missing = []
+    sources, built = set(), set()
     for stanza in (tree / "var/lib/dpkg/status").read_text().split("\n\n"):
         field = dict(line.split(": ", 1) for line in stanza.splitlines() if re.match(r"[A-Z][A-Za-z-]*: ", line))
         if not field.get("Status", "").endswith(" installed"):
             continue
         name, version = field["Package"], field["Version"]
         source, _, source_version = field.get("Source", name).partition(" ")
+        sources.add((source, source_version.strip("()") or version))
+        for key in ("Built-Using", "Static-Built-Using"):
+            built.update((name, *pair) for pair in re.findall(r"([^\s,]+) \(= ([^)]+)\)", field.get(key, "")))
         text = text_of(doc, name)
         if text is None:
             missing.append(name)
@@ -70,6 +76,10 @@ def rows(tree):
         yield name, version, f"{source} {source_version.strip('()') or version}", licences(text)
     if missing:
         sys.exit(f"list: no copyright file for {', '.join(missing)}")
+    lines = [line.split("\t") for line in (HERE / "built-in-sources.tsv").read_text().splitlines() if not line.startswith("#")]
+    known = {(package, source, version) for packages, source, version, *_ in lines for package in packages.split(", ")}
+    if unknown := sorted({f"{s} {v} (in {p})" for p, s, v in built - known if (s, v) not in sources}):
+        sys.exit(f"list: built into a package, but not in built-in-sources.tsv: {', '.join(unknown)}")
 
 
 def main():

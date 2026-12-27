@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """test-sources.py: sources.py gets every source package of a list, and refuses a missing or changed one.
+The same for the sources built into packages, and list.py refuses one that has no line for it.
 
 A small made-up archive in a folder; no network. Only gpgv's check of the signature is replaced.
 """
@@ -18,6 +19,11 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("sources", pathlib.Path(__file__).resolve().parent.parent / "licences/sources.py")
 src = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(src)
+spec = importlib.util.spec_from_file_location("list", pathlib.Path(src.__file__).with_name("list.py"))
+lst = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lst)
+OLD = "20250101T000000Z"
+BUILT = "# a comment\ninstalled packages\tsource\tversion\tlicences\tfound in\tduty\n"
 DATE = "20260102T030405Z"
 IMAGE = "binary-package\tversion\tsource-package\tsource-version\tarchitecture\none:amd64\t1-1\tone\t1-1\tamd64\ntwo-bin\t5\ttwo\t1:2-1\tall\n"
 REPOSITORY = "package\tversion\tsource package\tlicences named in its copyright file\none\t1-1\tone 1-1\tMIT\ntwo-bin\t5\ttwo 1:2-1\tGPL\n"
@@ -55,6 +61,24 @@ class Sources(unittest.TestCase):
         self.record = self.t / "sources.json"
         self.record.write_text(json.dumps({"archive_snapshot": DATE, "packages": [{"name": "one", "version": "1-1"}, {"name": "two-bin", "version": "5"}]}))
         self.out = self.t / "out"
+        src.BUILT_IN = self.t / "built-in-sources.tsv"
+        src.BUILT_IN.write_text(BUILT)
+
+    def older(self, where=f"{OLD} questing", packages="other, two-bin"):
+        """A source that is only in an older list of another series."""
+        base = self.t / "archive" / OLD
+        (base / "old").mkdir(parents=True)
+        (base / "old/in_1.dsc").write_text("made-up in_1.dsc")
+        release = "Suite: questing\nSHA256:\n"
+        for component in src.COMPONENTS:
+            name = f"{component}/source/Sources.xz"
+            text = "Package: in\nVersion: 1\nChecksums-Sha256:\n" + line(b"made-up in_1.dsc", "in_1.dsc") + "Directory: old\n"
+            data = lzma.compress(text.encode())
+            (base / "dists/questing" / component / "source").mkdir(parents=True)
+            (base / "dists/questing" / name).write_bytes(data)
+            release += line(data, name)
+        (base / "dists/questing/InRelease").write_text(release)
+        src.BUILT_IN.write_text(BUILT + f"{packages}\tin\t1\tMIT\t{where}\tno\n")
 
     def run_it(self, text=IMAGE, *what):
         listed = self.t / "packages.tsv"
@@ -112,6 +136,48 @@ class Sources(unittest.TestCase):
 
     def test_other_record(self):
         self.refused("the list and the build record differ", IMAGE.replace("one:amd64\t1-1", "one:amd64\t1-2"))
+
+    def test_built_in(self):
+        self.older()
+        self.assertIn("3 source packages, 4 files", self.run_it())
+        self.assertEqual((self.out / "in_1/in_1.dsc").read_text(), "made-up in_1.dsc")
+        self.assertIn("\nin\t1\tin_1.dsc\t", (self.out / "sources.tsv").read_text())
+
+    def test_built_into_no_package_of_the_list(self):
+        self.older(packages="other")
+        self.assertIn("2 source packages, 3 files", self.run_it())
+
+    def test_built_in_not_found(self):
+        self.older(where="not found")
+        self.refused("no place in an archive: in 1")
+
+    def test_built_in_not_in_that_list(self):
+        self.older()
+        src.BUILT_IN.write_text(src.BUILT_IN.read_text().replace("\tin\t1\t", "\tin\t2\t"))
+        self.refused(f"not in the archive of {OLD} questing: in 2")
+
+
+class BuiltInList(unittest.TestCase):
+    def rows(self, field):
+        with tempfile.TemporaryDirectory() as t:
+            tree = pathlib.Path(t)
+            (tree / "usr/share/doc/one").mkdir(parents=True)
+            (tree / "usr/share/doc/one/copyright").write_text("public domain")
+            (tree / "var/lib/dpkg").mkdir(parents=True)
+            (tree / "var/lib/dpkg/status").write_text(f"Package: one\nStatus: install ok installed\nVersion: 1\n{field}\n")
+            lst.HERE = tree
+            (tree / "built-in-sources.tsv").write_text(BUILT + "one\tin\t1:2-1\tMIT\tx\tno\n")
+            return list(lst.rows(tree))
+
+    def test_known(self):
+        for field in ("Built-Using: in (= 1:2-1), one (= 1)", "Static-Built-Using: in (= 1:2-1)"):
+            self.assertEqual(len(self.rows(field)), 1)
+
+    def test_unknown(self):
+        for key in ("Built-Using", "Static-Built-Using"):
+            with self.assertRaises(SystemExit) as e:
+                self.rows(f"{key}: in (= 1:2-1), new (= 3)")
+            self.assertIn("not in built-in-sources.tsv: new 3 (in one)", e.exception.code)
 
 
 if __name__ == "__main__":

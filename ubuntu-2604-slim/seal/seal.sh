@@ -33,8 +33,10 @@ Written offer of source
 For at least three years after the Cove project (runcove.dev) last distributes this image,
 any third party may email source@runcove.dev to get the complete corresponding source
 of the GPL- and LGPL-licensed packages listed in packages.tsv, in the exact versions
-listed there, on a medium customarily used for software interchange, for no more than
-the cost of physically performing the distribution.
+listed there, and of the GPL- and LGPL-licensed source built into these packages (their
+Built-Using and Static-Built-Using fields in /var/lib/dpkg/status), on a medium
+customarily used for software interchange, for no more than the cost of physically
+performing the distribution.
 
 The pointers below are a convenience; the offer above is the binding one.
 

@@ -38,7 +38,7 @@ library has no text, and an image without exactly this file is refused.
 | **eza** | EUPL 1.2 | Copyleft: whoever passes it on says where its source is. `/usr/share/doc/cove-tools/licences.tsv` does | its licence text |
 | **`ansi_colours` in bat and delta, a shell script in mise** | LGPL 3.0 | Copyleft for that part: whoever passes it on says where its source is, and a user may change it and build the program again. The source of all three programs is open; `licences.tsv` and `libraries.txt.xz` give the addresses | their licence texts |
 | **Libraries under MPL 2.0** in several programs | MPL 2.0 | Whoever passes them on says where their source is. `libraries.txt.xz` does | their licence texts |
-| **GPL and LGPL packages**, the kernel among them | GPL, LGPL | Whoever passes them on offers the source. `SOURCES` in the image is that offer | their copyright files |
+| **GPL and LGPL packages**, the kernel among them | GPL, LGPL | Whoever passes them on offers the source. `SOURCES` in the image is that offer, for the packages and for other source that is built into them; [licences/built-in-sources.tsv](licences/built-in-sources.tsv) lists the latter, and `licences/sources.py` downloads it too | their copyright files |
 
 **Firmware:** none. No firmware or microcode package is installed. **Proprietary drivers:** none.
 The archive's components *restricted* and *multiverse* are switched off for the build. The two that

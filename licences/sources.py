@@ -8,6 +8,10 @@ Usage: sources.py [--record <sources.json>] <packages.tsv> --size
 date is Snapshot= in mkosi.conf; with --record it comes from the image's build record, and the
 list must then name exactly the record's packages.
 
+Also fetched: the sources that are built into those packages (dpkg's Built-Using and
+Static-Built-Using), from built-in-sources.tsv beside this script, which names for each the date
+and series of the archive that has it.
+
 The archive's lists of sources are checked against its signature (gpgv, Ubuntu's archive key), and
 every file against the size and sha256 in those lists. --size only adds up. --out downloads: each
 source package into a folder of its own, and then sources.tsv, a line per file. A file that is there and
@@ -28,7 +32,10 @@ import time
 import urllib.error
 import urllib.request
 
-CONF = pathlib.Path(__file__).resolve().parent.parent / "ubuntu-2604-slim/mkosi.conf"
+HERE = pathlib.Path(__file__).resolve().parent
+CONF = HERE.parent / "ubuntu-2604-slim/mkosi.conf"
+BUILT_IN = HERE / "built-in-sources.tsv"
+DATE = re.compile(r"\d{8}T\d{6}Z")
 BASE = "https://snapshot.ubuntu.com/ubuntu"
 KEYS = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
 SUITES, COMPONENTS = ("resolute", "resolute-updates", "resolute-security"), ("main", "universe")
@@ -74,12 +81,12 @@ def stanzas(text):
             yield fields
 
 
-def index(snapshot):
-    """{(source, version): (folder in the archive, {file: (size, sha256)})} of the whole archive."""
+def index(snapshot, suites=SUITES):
+    """{(source, version): (folder in the archive, {file: (size, sha256)})} of these series."""
     found = {}
     with tempfile.TemporaryDirectory() as t:
         part = pathlib.Path(t, "part")
-        for suite in SUITES:
+        for suite in suites:
             fetch(f"{BASE}/{snapshot}/dists/{suite}/InRelease", part)
             release = next(stanzas(signed(part)))
             if release["Suite"] != [suite]:
@@ -115,6 +122,12 @@ def wanted(path):
     return sorted(sources), packages
 
 
+def built_in():
+    """The rows of built-in-sources.tsv."""
+    lines = [line for line in BUILT_IN.read_text().splitlines() if not line.startswith("#")]
+    return list(csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("packages", type=pathlib.Path)
@@ -131,14 +144,28 @@ def main():
         snapshot = record["archive_snapshot"]
         if other := packages ^ {(p["name"], p["version"]) for p in record["packages"]}:
             sys.exit(f"sources: the list and the build record differ: {' '.join(min(other))}")
-    if not re.fullmatch(r"\d{8}T\d{6}Z", snapshot):
+    if not DATE.fullmatch(snapshot):
         sys.exit("sources: the snapshot is not a date of the archive")
 
     archive = index(snapshot)
     if missing := [" ".join(s) for s in sources if s not in archive]:
         sys.exit(f"sources: not in the archive of {snapshot}: {', '.join(missing)}")
-    lines = [(s, v, name, *entry) for s, v in sources for name, entry in sorted(archive[s, v][1].items())]
-    total = f"{len(sources)} source packages, {len(lines)} files, {sum(line[3] for line in lines)} bytes, archive of {snapshot}"
+    found = {s: (snapshot, *archive[s]) for s in sources}
+    names, older = {package for package, _ in packages}, {}
+    for row in built_in():
+        pair = row["source"], row["version"]
+        if pair in found or names.isdisjoint(row["installed packages"].split(", ")):
+            continue
+        date, _, suite = row["found in"].partition(" ")
+        if not (NAME.fullmatch(pair[0]) and DATE.fullmatch(date) and NAME.fullmatch(suite)):
+            sys.exit(f"sources: built into a package, but with no place in an archive: {' '.join(pair)}")
+        if (date, suite) not in older:
+            older[date, suite] = index(date, (suite,))
+        if pair not in older[date, suite]:
+            sys.exit(f"sources: not in the archive of {date} {suite}: {' '.join(pair)}")
+        found[pair] = (date, *older[date, suite][pair])
+    lines = [(s, v, name, *entry) for (s, v), (_, _, files) in sorted(found.items()) for name, entry in sorted(files.items())]
+    total = f"{len(found)} source packages, {len(lines)} files, {sum(line[3] for line in lines)} bytes, archive of {snapshot}"
     if args.size:
         print(f"sources: {total}")
         return
@@ -158,7 +185,8 @@ def main():
                 if hashlib.file_digest(f, "sha256").hexdigest() == sha:
                     continue
         part = folder / f".{name}.part"
-        if fetch(f"{BASE}/{snapshot}/{archive[source, version][0]}/{name}", part) != (size, sha):
+        date, directory, _ = found[source, version]
+        if fetch(f"{BASE}/{date}/{directory}/{name}", part) != (size, sha):
             part.unlink()
             sys.exit(f"sources: {name} does not have the size and checksum of the archive's list")
         part.replace(path)
