@@ -78,6 +78,8 @@ jobs:
       version: ${{ steps.result.outputs.version }}
     env:
       STATE: /mnt/state
+      # The host name inside the build container: a name of its own, so that a search finds it.
+      BUILD_CONTAINER: cove-image-build-container
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,7 +108,7 @@ jobs:
           . ubuntu-2604-slim/agent.env
           # --privileged: mkosi makes namespaces and loop-free mounts of its own. The container is
           # thrown away with the machine, and this job holds no secret and no right to write.
-          docker run --rm --privileged -v "$PWD:/repo:ro" -v "$STATE:/state" \
+          docker run --rm --privileged --hostname "$BUILD_CONTAINER" -v "$PWD:/repo:ro" -v "$STATE:/state" \
             -v "$RUNNER_TEMP/agent:/agent:ro" builder \
             /repo/ubuntu-2604-slim/build.sh --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
             --agent-notices /agent --cove-version "$COVE_VERSION" --state /state
@@ -150,7 +152,8 @@ jobs:
           "$RUNNER_TEMP/bin/gitleaks" dir "$STATE/tree" --config .gitleaks.toml --redact=100 --no-banner --exit-code 1
       - name: Names of the build machine
         run: |
-          if grep -rIlF -e "$RUNNER_TEMP" -e "$(hostname)" "$STATE/tree/etc" "$STATE/tree/root" "$STATE/image/sources.json"; then
+          # In every file, also in one that isn't text: sysstat's log once had the name.
+          if grep -rlF -e "$RUNNER_TEMP" -e "$(hostname)" -e "$BUILD_CONTAINER" "$STATE/tree" "$STATE/image/sources.json"; then
             echo "::error::the image names the machine it was built on"; exit 1
           fi
       - name: Result

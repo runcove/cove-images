@@ -21,6 +21,7 @@ expect() {
     echo '127.0.1.1 ubuntu' > etc/hosts
     mkdir -p var/cache/apparmor/x.0; cp "$HERE/apparmor-features" var/cache/apparmor/x.0/.features; echo p > var/cache/apparmor/x.0/ping
     # Names that are none of the check's business.
+    mkdir -p var/log/sysstat tmp; touch var/log/wtmp; chmod 1777 tmp
     touch usr/share/doc/authorized_keys.5.gz etc/ssh/ssh_config "usr/share/doc/a b"
     eval "$4"
     cd "$T"
@@ -56,6 +57,9 @@ expect daemon-password 1 "'daemon' is not locked" 'sed -i "s/^daemon:\*/daemon:\
 expect root-no-password 1 "'root' is not locked" 'sed -i "s/^root:\*/root:/" etc/shadow'
 expect password-in-passwd 1 "'root' is not locked" 'sed -i "s/^root:x/root:/" etc/passwd'
 expect no-shadow-line 1 "'daemon' is not locked" 'sed -i /^daemon/d etc/shadow'
+expect log-left 1 "'/var/log/sysstat/sa27' is a log" 'echo host > var/log/sysstat/sa27'
+expect writable-file 1 "'/usr/share/doc/a b' can be written by everybody" 'chmod 666 "usr/share/doc/a b"'
+expect writable-folder 1 "'/home' can be written by everybody" 'chmod 777 home'
 M=usr/lib/modules/7.0.0-1-generic
 expect zfs-module 1 'zfs.ko.zst'"' is a kernel module of ZFS" "mkdir -p $M/ubuntu/dkms/zfs; echo m > $M/ubuntu/dkms/zfs/zfs.ko.zst"
 expect spl-module 1 'spl.ko'"' is a kernel module of ZFS" "mkdir -p $M/updates; echo m > $M/updates/spl.ko"

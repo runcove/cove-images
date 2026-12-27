@@ -67,7 +67,7 @@ for tool in $UV_TOOLS; do
         && grep -qx "exclude-newer-span = \"PT${COOLDOWN_HOURS}H\"" "$receipt" \
         || { echo "uv tool $tool: its receipt is not the one an install from the index leaves" >&2; cat "$receipt" >&2; exit 1; }
 done
-chmod -R a+rX /opt/cove/uv
+chmod -R a+rX,go-w /opt/cove/uv "$MISE_DATA_DIR"
 
 # Their licence texts, which most of these downloads leave out. Ubuntu's packages have theirs in
 # /usr/share/doc/<package>/copyright.

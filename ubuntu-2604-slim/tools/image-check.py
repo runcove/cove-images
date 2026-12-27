@@ -11,7 +11,9 @@ there. The image is refused when it holds:
   - an SSH host key: every VM must make its own;
   - an account besides root that can log in, or a second one with uid 0. `sync` passes,
     whose shell is /bin/sync;
-  - a password: root and every other account must be locked.
+  - a password: root and every other account must be locked;
+  - a log with something in it: it would tell about the machine the image was built on;
+  - a file, or a folder without the sticky bit, that everybody may write to.
 It is also refused:
   - when /etc/hosts has no 127.0.1.1 line, where cove-agent writes the VM's name;
   - when it holds a kernel module of ZFS (zfs or spl), which the recipe deletes;
@@ -182,6 +184,10 @@ def check(disk, expect, notices=None, licences=None, lists=None, snapshot=""):
             files[path] = inode
         if notices and path == "/root/.ssh":
             wrong.append("'/root/.ssh' is there")
+        if path.startswith("/var/log/") and mode & 0o170000 == 0o100000 and disk.raw(inode):
+            wrong.append(f"{path!r} is a log with something in it")
+        if mode & 0o002 and (mode & 0o170000 == 0o100000 or mode & 0o171000 == 0o040000):
+            wrong.append(f"{path!r} can be written by everybody")
         if name.lower() in ("authorized_keys", "authorized_keys2"):
             wrong.append(f"{path!r} is an authorized-keys file")
         elif folder.endswith("/.ssh"):
