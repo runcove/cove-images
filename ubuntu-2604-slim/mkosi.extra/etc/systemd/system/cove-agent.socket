@@ -1,0 +1,14 @@
+# The vsock ports of cove's guest agent. Not PartOf= the service: the socket must outlive it.
+# After= the module loader, because the address family needs its kernel module.
+[Unit]
+Description=Cove guest agent vsock listener
+After=systemd-modules-load.service
+
+[Socket]
+ListenStream=vsock::6000
+ListenStream=vsock::6001
+Accept=no
+Service=cove-agent.service
+
+[Install]
+WantedBy=sockets.target

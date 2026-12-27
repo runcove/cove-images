@@ -1,0 +1,23 @@
+# cove's guest agent: the server talks to it over vsock. It exits when a VM is paused, and
+# cove-agent.socket starts it again at the next connection, so there is no start limit and no
+# restart after a clean exit. Its priority keeps it reachable when the VM is overloaded.
+[Unit]
+Description=Cove Guest Agent
+Wants=cove-agent.socket
+After=cove-agent.socket network.target
+Before=sshd.service ssh.service sshd.socket ssh.socket
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/cove-agent
+Nice=-20
+IOSchedulingClass=best-effort
+IOSchedulingPriority=0
+OOMScoreAdjust=-900
+CPUWeight=10000
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

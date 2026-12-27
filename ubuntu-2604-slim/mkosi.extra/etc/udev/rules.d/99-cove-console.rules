@@ -1,0 +1,3 @@
+# The emergency console's line is root's alone. udev's own rule gives every serial line to the group
+# dialout, and Ubuntu's default user is in it: such a user could type into the console's root shell.
+KERNEL=="ttyS0", OWNER="root", GROUP="root", MODE="0600"

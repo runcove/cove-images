@@ -1,0 +1,32 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "/etc/cove/ascii-logo",
+    "padding": { "top": 1 }
+  },
+  "display": {
+    "separator": "  "
+  },
+  "modules": [
+    {
+      "type": "command",
+      "key": "Host",
+      "text": "hostname=$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null); ip=$(ip -4 addr show ens3 2>/dev/null | grep -oP 'inet \\K[^/]+' | head -1 || ip -4 addr show eth0 2>/dev/null | grep -oP 'inet \\K[^/]+' | head -1); echo \"${hostname}@${ip:-unknown}\""
+    },
+    { "type": "separator" },
+    { "type": "os", "key": "OS" },
+    { "type": "kernel", "key": "Kernel" },
+    { "type": "cpu", "key": "CPU" },
+    { "type": "memory", "key": "Memory" },
+    { "type": "disk", "key": "Disk", "folders": "/" },
+    { "type": "command", "key": "Image", "text": "cat /etc/cove/image-variant 2>/dev/null || echo unknown" },
+    { "type": "command", "key": "Cove", "text": "cat /etc/cove/version 2>/dev/null || echo unknown" },
+    { "type": "separator" },
+    { "type": "command", "key": "Runtimes", "text": "cat /etc/cove/runtimes.list 2>/dev/null" },
+    { "type": "command", "key": "Agents", "text": "cat /etc/cove/agents.list 2>/dev/null" },
+    { "type": "command", "key": "Infra", "text": "cat /etc/cove/infra.list 2>/dev/null" },
+    { "type": "command", "key": "Tools", "text": "cat /etc/cove/tools.list 2>/dev/null || echo none" },
+    { "type": "command", "key": "Aliases", "text": "cat /etc/cove/aliases.list 2>/dev/null" }
+  ]
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Restart journald once after machine-id is committed (cove, non-cyclic)
+After=systemd-machine-id-commit.service
+Wants=systemd-machine-id-commit.service
+ConditionFirstBoot=yes
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl try-restart systemd-journald.service
+[Install]
+WantedBy=multi-user.target

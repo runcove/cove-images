@@ -1,0 +1,6 @@
+# Managed by cove's image build. virtio-blk advertises rotational=1
+# even on NVMe-backed storage, so the kernel auto-sets read_ahead_kb to
+# 8192, amplifying random small reads 32x. 256 KiB is ample for
+# sequential streams. Match vd* (not just vda) — multi-disk VMs. Whole
+# disks only: a partition has no queue/, and udev logs a failure for it.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="vd*", ENV{DEVTYPE}=="disk", ATTR{queue/read_ahead_kb}="256"

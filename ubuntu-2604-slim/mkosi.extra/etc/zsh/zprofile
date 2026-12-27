@@ -1,0 +1,12 @@
+# Cove: bring /etc/profile.d/*.sh into zsh login sessions.
+#
+# /etc/profile.d/06-cove-claude-env.sh exports IS_SANDBOX=1 so that
+# `claude --dangerously-skip-permissions` runs as root in a cove VM.
+# bash login shells get it via /etc/profile; zsh on most distros does not
+# read /etc/profile.d, so without this file a user who installs Oh My Zsh
+# (or otherwise switches to zsh) loses IS_SANDBOX and claude refuses to run.
+#
+# Ubuntu's own /etc/zsh/zprofile is empty, so this file is what runs.
+#
+# Login shells only — non-login zsh inherits the env from its parent.
+emulate sh -c 'source /etc/profile'

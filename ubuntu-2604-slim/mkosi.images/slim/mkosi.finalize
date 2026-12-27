@@ -1,0 +1,4 @@
+#!/bin/bash
+# See mkosi.postinst.chroot.
+set -euo pipefail
+rm -f "$BUILDROOT"/etc/systemd/{system,user}-preset/00-cove-build.preset

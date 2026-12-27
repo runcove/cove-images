@@ -1,0 +1,6 @@
+Explanation: Used only while mkosi builds, never in the image. The layers install packages'
+Explanation: recommendations, as a plain `apt-get install` does, but cove
+Explanation: boots the kernel directly, so no boot loader, and no snapd.
+Package: grub-* grub2-common shim-signed os-prober efibootmgr mokutil snapd
+Pin: release *
+Pin-Priority: -1

@@ -1,0 +1,31 @@
+[tools]
+gh = "latest"
+glab = "latest"
+ripgrep = "latest"
+fd = "latest"
+bat = "latest"
+eza = "latest"
+delta = "latest"
+starship = "latest"
+fzf = "latest"
+zoxide = "latest"
+yq = "latest"
+btop = "1.4.6"
+"github:dalance/procs" = "latest"
+dust = "latest"
+duf = "latest"
+sd = "latest"
+"aqua:XAMPPRocky/tokei" = "12.1.2"
+fastfetch = "latest"
+
+[settings]
+# Most tools pin `latest`, a moving target mise
+# re-resolves each shell — it then nags `missing <tool>@<newver>` the moment
+# upstream releases a newer version than what's baked. Silence that
+# per-prompt drift nag; `latest` semantics are preserved (mise up/install
+# still pull newest).
+status.missing_tools = "never"
+# The image's release-age cooldown for every mise install and upgrade, the
+# build's and a user's later `mise upgrade` or `mise install x@latest`.
+# Set before the first install below.
+minimum_release_age = "72h"

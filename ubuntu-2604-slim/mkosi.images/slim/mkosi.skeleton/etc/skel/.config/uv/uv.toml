@@ -1,0 +1,9 @@
+# Intentionally no global `exclude-newer` here. uv enforces it on every
+# invocation (lock and sync), and indexes that don't publish data-upload-time
+# (e.g. GitLab's PyPI simple endpoint) lose all historical pins through the
+# filter — `uv sync` against pinned deps fails with "no publish time".
+#
+# For `uv sync` the lockfile is already the supply-chain control (every dep
+# is hash-pinned). For `uv lock` / `uv add` the cooldown belongs in each
+# project's pyproject.toml, where per-index opt-outs (`[[tool.uv.index]]
+# exclude-newer = false`) live in the same place.

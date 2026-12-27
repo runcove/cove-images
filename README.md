@@ -1,0 +1,76 @@
+# Cove images
+
+The recipe of the small ("slim") Ubuntu 26.04 image for [cove](https://runcove.dev) VMs.
+
+An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
+Ubuntu's base system, common command-line tools (git, a C compiler, Python, ripgrep, gh and others),
+an SSH server that takes keys only, and cove's guest agent. It has **no** SSH key, password or login
+besides root, which is locked: cove adds your key when it makes a VM.
+
+**State:** no image has been published from this repository yet. See [What isn't there yet](#what-isnt-there-yet).
+
+## Build it
+
+On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/subgid`, with about
+15 GB free. No VM, no KVM and no root is needed.
+
+    ubuntu-2604-slim/tools/agent.sh agent
+    ubuntu-2604-slim/build.sh \
+        --agent agent/cove-agent --agent-version <x.y.z> --agent-notices agent \
+        --cove-version <x.y.z> --state <folder>
+
+- **`--agent` is cove's guest agent, only from a published cove release.** `tools/agent.sh` gets it, with that
+  release's `NOTICE`, `LICENSE` and `THIRD-PARTY-NOTICES`, from the addresses or the folder in `agent.env`, and
+  compares every checksum. The agent runs as root in every VM.
+- [mkosi](https://github.com/systemd/mkosi) 27.1 (commit `ecf7f5702bb2052b7a69cab3fe7d37bc3b9ad77b`) must be on `PATH`.
+- Other tools: apt, dpkg, Ubuntu's archive keyring, systemd-repart, e2fsprogs, cpio, fdisk, python3-pefile,
+  and Python 3.14 with numpy to pack the image (`--no-layout` leaves that out).
+
+The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
+
+| Path | What it is |
+|---|---|
+| `ubuntu-2604-slim/mkosi.images/slim/` | the packages and downloads, kept between builds |
+| `ubuntu-2604-slim/mkosi.conf`, `mkosi.extra/`, `mkosi.postinst.chroot`, `mkosi.finalize` | configuration, on top of the packages |
+| `ubuntu-2604-slim/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
+| `ubuntu-2604-slim/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
+| `ubuntu-2604-slim/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
+| `ubuntu-2604-slim/image.env` | the image's public name; no other file has it. The folder's name may differ |
+| `ubuntu-2604-slim/agent.env` | the guest agent to build with: version, and address and checksum of each file |
+| `licences/sources.py` | downloads the source package of every Ubuntu package in an image, checked against the archive's signature |
+| `tests/` | the start test (`boot-test.sh`), and tests of the scripts |
+
+## Where everything comes from
+
+- **Ubuntu's packages:** `Snapshot=` in `mkosi.conf` fixes the archive at one moment, and apt checks every package
+  against Ubuntu's key.
+- **Everything else** (mise and its tools, uv, Python, pip): `mkosi.images/slim/pins/` has one version and one
+  sha256 each, and the build stops on any other bytes. `tools/update-pins.py` moves them to the newest
+  releases that are at least three days old.
+- **Every image carries a list** of all of it with checksums, in its configuration under `sources`.
+
+## Check an image
+
+Once images are published, each is signed by this repository's `publish.yml` on `main`, with GitHub's identity
+and no stored key. With [cosign](https://github.com/sigstore/cosign) 3:
+
+    cosign verify ghcr.io/<owner>/<name>@sha256:<checksum> \
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+        --certificate-identity https://github.com/<owner>/<repository>/.github/workflows/publish.yml@refs/heads/main
+
+Take the owner and repository from the address of this page, not from an image's description. `<name>` is the
+one in [ubuntu-2604-slim/image.env](ubuntu-2604-slim/image.env). Always use the
+checksum: a label can be moved.
+
+## What isn't there yet
+
+- A published image, and a published cove release with the guest agent that CI needs.
+- Images for ARM, the large images with coding agents and a desktop, and other distributions.
+- A build that gives the same bytes on every machine.
+
+## Licence
+
+Apache License 2.0 for the recipe ([LICENSE](LICENSE), [NOTICE](NOTICE)). The software in an image has its own
+licences: [LICENCES.md](LICENCES.md) names those with a condition to know.
+
+"Ubuntu" is a trademark of Canonical Ltd. This project is not made, approved or supported by Canonical.

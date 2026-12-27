@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""image-check.py: refuse a finished disk that would let somebody in, or that carries a key.
+
+Usage: image-check.py [--box <legal folder> [--licences <licences.tsv>]] <disk.raw>
+
+build.sh runs it on the disk mkosi wrote, before the disk gets its golden name. It reads the
+ext4 file system itself (debugfs, no mount, no root), so it sees what ships, whatever put it
+there. The image is refused when it holds:
+  - an authorized_keys or authorized_keys2 file, in any case, or anything in a .ssh folder.
+    cove keeps the keys an image came with, so one would open every VM made from it;
+  - an SSH host key: every VM must make its own;
+  - an account besides root that can log in, or a second one with uid 0. `sync` passes,
+    whose shell is /bin/sync;
+  - a password: root and every other account must be locked.
+It is also refused:
+  - when /etc/hosts has no 127.0.1.1 line, where cove-agent writes the VM's name;
+  - when it holds a kernel module of ZFS (zfs or spl), which the recipe deletes;
+  - when AppArmor's compiled profiles are missing, or are not for the kernel of apparmor-features;
+  - when a file or link of --expect (gen-inputs.py: the emergency console, sshd, the version, the
+    read-ahead rule) is missing or different;
+  - with --lists, when its kernel is not the newest one of the archive's package lists.
+With --box the disk must also hold the notices of that folder, byte for byte, each licence text
+of the pins, a copyright file for every Ubuntu package, the source offer and the package list,
+an empty /etc/resolv.conf, and no .ssh for root.
+The seal (seal-authorized-keys.sh) has checks of its own.
+
+Exit 0: clean. 1: refused, a line per reason. 2: the disk could not be read, so nothing is
+known about it.
+"""
+import argparse
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+NO_LOGIN = {"/usr/sbin/nologin", "/sbin/nologin", "/usr/bin/nologin", "/bin/false", "/usr/bin/false"}
+ZFS = re.compile(r"(.*zfs.*|spl)\.ko(\.[a-z0-9]+)?")
+HOST_KEY = re.compile(r"ssh_host_.*key(\.pub)?")
+FEATURES = pathlib.Path(__file__).resolve().parent.parent / "apparmor-features"
+LINE = re.compile(rb"/(\d+)/(\d{6})/(\d+)/(\d+)/(.*)/(\d*)/")
+
+
+class Unreadable(Exception):
+    pass
+
+
+def tool(*argv, stdin=None):
+    try:
+        done = subprocess.run(argv, input=stdin, capture_output=True, check=False)
+    except OSError as e:
+        raise Unreadable(f"{argv[0]}: {e}") from e
+    if done.returncode:
+        raise Unreadable(f"{argv[0]}: {done.stderr.decode(errors='replace').strip()[-300:]}")
+    return done.stdout
+
+
+class Disk:
+    def __init__(self, path):
+        parts = json.loads(tool("sfdisk", "-J", path))["partitiontable"]["partitions"]
+        if len(parts) != 1:
+            raise Unreadable(f"{path} has {len(parts)} partitions, and one is expected")
+        self.fs = f"{path}?offset={parts[0]['start'] * 512}"
+
+    def folders(self, inodes):
+        """{inode: [(inode, mode, name)]} for each folder. By inode, so no name is in a command."""
+        script = "".join(f"ls -p <{i}>\n" for i in inodes).encode()
+        found, current = {}, None
+        for line in tool("debugfs", "-f", "-", self.fs, stdin=script).split(b"\n"):
+            asked = re.fullmatch(rb"debugfs: +ls -p <(\d+)>", line)
+            entry = LINE.fullmatch(line)
+            if asked:
+                current = found.setdefault(int(asked[1]), [])
+            elif entry and current is not None:
+                if int(entry[1]):
+                    current.append((int(entry[1]), int(entry[2], 8), entry[5].decode(errors="surrogateescape")))
+            elif line.strip():
+                raise Unreadable(f"a folder entry debugfs printed is not understood: {line[:200]!r}")
+        for i in inodes:
+            if not {".", ".."} <= {name for _, _, name in found.get(i, [])}:
+                raise Unreadable(f"the folder with inode {i} could not be listed")
+        return found
+
+    def walk(self):
+        """Yield (path, inode, mode) for everything on the disk."""
+        level, seen = {2: ""}, {2}
+        while level:
+            below = {}
+            for folder, entries in self.folders(list(level)).items():
+                for inode, mode, name in entries:
+                    if name in (".", ".."):
+                        continue
+                    path = f"{level[folder]}/{name}"
+                    yield path, inode, mode
+                    if mode & 0o170000 == 0o040000 and inode not in seen:
+                        seen.add(inode)
+                        below[inode] = path
+            level = below
+
+    def raw(self, inode):
+        return tool("debugfs", "-R", f"cat <{inode}>", self.fs)
+
+    def read(self, inode):
+        return self.raw(inode).decode(errors="replace")
+
+
+def check_expected(disk, expect, held):
+    """Each file of the folder is on the disk byte for byte, each link with the same target."""
+    wanted = [p for p in expect.rglob("*") if p.is_symlink() or p.is_file()]
+    if not wanted:
+        raise Unreadable(f"{expect} holds nothing to compare with; see expect.sh")
+    wrong = []
+    for path in sorted(wanted):
+        name = f"/{path.relative_to(expect)}"
+        inode, mode = held.get(name, (0, 0))
+        if path.is_symlink():
+            target = re.search(r'^Fast link dest: "(.*)"$', tool("debugfs", "-R", f"stat <{inode}>", disk.fs).decode(), re.M) if mode & 0o170000 == 0o120000 else None
+            if not target or target[1] != str(path.readlink()):
+                wrong.append(f"{name} is not a link to {path.readlink()}")
+        elif mode & 0o170000 != 0o100000 or disk.raw(inode) != path.read_bytes():
+            wrong.append(f"{name} is not the file the recipe gives")
+    return wrong
+
+
+def check_kernel(status, lists, snapshot):
+    """The kernel package is the newest one in the archive's lists of that moment."""
+    package, seen = "linux-image-virtual", []
+    for file in sorted(lists.glob(f"snapshot.ubuntu.com_ubuntu_{snapshot}_*_Packages")):
+        seen += re.findall(rf"^Package: {package}\n(?:.+\n)*?Version: (\S+)$", file.read_text(), re.M)
+    have = re.search(rf"^Package: {package}\n(?:.+\n)*?Version: (\S+)$", status, re.M)
+    if not seen or not have:
+        raise Unreadable(f"{package} is not in the lists of {snapshot}, or not installed")
+    newer = [v for v in seen if subprocess.run(["dpkg", "--compare-versions", v, "gt", have[1]], check=False).returncode == 0]
+    return [f"the kernel is {have[1]}, and the archive has {v}" for v in sorted(set(newer))]
+
+
+def check_licences(disk, licences, files):
+    """The tools' licence texts are the pinned ones, and each installed package has its copyright file."""
+    wrong = []
+    for line in licences.read_text().splitlines():
+        name, file, sha, _ = line.split("\t")
+        path = f"/usr/share/doc/cove-tools/{name.rpartition('/')[2]}/{file}"
+        if path not in files or hashlib.sha256(disk.raw(files[path])).hexdigest() != sha:
+            wrong.append(f"{path} is not the pinned licence text")
+    status = disk.read(files["/var/lib/dpkg/status"])
+    for stanza in status.split("\n\n"):
+        if name := re.search(r"^Package: (\S+)$", stanza, re.M):
+            # A package may share the folder of another one it is built with, by a link.
+            if "\nStatus: install ok installed" in stanza and not {f"/usr/share/doc/{name[1]}/copyright", f"/usr/share/doc/{name[1]}"} & set(files):
+                wrong.append(f"the package {name[1]} has no copyright file")
+    return wrong
+
+
+def check_notices(disk, notices, files):
+    doc, wrong = "/usr/share/doc/cove-box/", []
+    for name in ("NOTICE", "LICENSE", "THIRD-PARTY-NOTICES"):
+        if doc + name not in files or disk.raw(files[doc + name]) != (notices / name).read_bytes():
+            wrong.append(f"{doc}{name} is not the given file")
+    wrong += [f"{doc}{n} is missing or empty" for n in ("SOURCES", "packages.tsv") if doc + n not in files or not disk.raw(files[doc + n])]
+    if "/etc/resolv.conf" not in files or disk.raw(files["/etc/resolv.conf"]):
+        wrong.append("/etc/resolv.conf is not an empty file")
+    return wrong
+
+
+def check(disk, expect, notices=None, licences=None, lists=None, snapshot=""):
+    wrong, accounts, files, held, compiled = [], {}, {}, {}, []
+    for path, inode, mode in disk.walk():
+        folder, _, name = path.rpartition("/")
+        if path.startswith("/etc/") or path == "/var/lib/dpkg/status":
+            held[path] = (inode, mode)
+        if path.startswith("/var/cache/apparmor/") and mode & 0o170000 == 0o100000:
+            compiled.append((name, inode))
+        if path in ("/etc/passwd", "/etc/shadow") and mode & 0o170000 == 0o100000:
+            accounts[name] = disk.read(inode).splitlines()
+        if notices and (path in ("/etc/resolv.conf", "/var/lib/dpkg/status") or folder.startswith("/usr/share/doc")) and mode & 0o170000 == 0o100000:
+            files[path] = inode
+        if notices and folder.startswith("/usr/share/doc") and mode & 0o170000 == 0o120000:
+            files[path] = inode
+        if notices and path == "/root/.ssh":
+            wrong.append("'/root/.ssh' is there")
+        if name.lower() in ("authorized_keys", "authorized_keys2"):
+            wrong.append(f"{path!r} is an authorized-keys file")
+        elif folder.endswith("/.ssh"):
+            wrong.append(f"{path!r} is in a .ssh folder")
+        elif HOST_KEY.fullmatch(name.lower()):
+            wrong.append(f"{path!r} is an SSH host key")
+        elif ZFS.fullmatch(name):
+            wrong.append(f"{path!r} is a kernel module of ZFS")
+    if len(accounts) != 2 or not any(line.startswith("root:") for line in accounts["passwd"]):
+        raise Unreadable("/etc/passwd or /etc/shadow is missing, or has no root")
+
+    wrong += check_expected(disk, expect, held)
+    if "/etc/hosts" not in held or not re.search(r"^127\.0\.1\.1\s", disk.read(held["/etc/hosts"][0]), re.M):
+        wrong.append("/etc/hosts has no 127.0.1.1 line for the VM's name")
+    features = [disk.raw(inode) for name, inode in compiled if name == ".features"]
+    if features != [FEATURES.read_bytes()] or len(compiled) < 2:
+        wrong.append("/var/cache/apparmor does not hold the profiles compiled for apparmor-features")
+    if lists:
+        wrong += check_kernel(disk.read(held["/var/lib/dpkg/status"][0]), lists, snapshot)
+
+    if notices:
+        wrong += check_notices(disk, notices, files) + check_licences(disk, licences, files)
+
+    hashes = {}
+    for line in filter(None, accounts["shadow"]):
+        user, _, rest = line.partition(":")
+        hashes.setdefault(user, []).append(rest.partition(":")[0])
+    for line in filter(None, accounts["passwd"]):
+        field = line.split(":")
+        if len(field) != 7:
+            wrong.append("a line of /etc/passwd does not have seven fields")
+            continue
+        user, password, uid, shell = field[0], field[1], field[2], field[6]
+        if password != "x" or not all(h[:1] in ("!", "*") for h in hashes.get(user, [""])):
+            wrong.append(f"the account {user!r} is not locked")
+        if user != "root" and not uid.strip("0"):
+            wrong.append(f"the account {user!r} has root's uid")
+        if user != "root" and shell not in NO_LOGIN and (user, shell) != ("sync", "/bin/sync"):
+            wrong.append(f"the account {user!r} can log in (shell {shell or 'not set, so /bin/sh'})")
+    return wrong
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--notices", type=pathlib.Path)
+    ap.add_argument("--licences", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parent.parent / "mkosi.images/slim/pins/licences.tsv")
+    ap.add_argument("--expect", type=pathlib.Path, required=True)
+    ap.add_argument("--lists", type=pathlib.Path)
+    ap.add_argument("--snapshot", default="*")
+    ap.add_argument("disk")
+    args = ap.parse_args()
+    try:
+        wrong = check(Disk(args.disk), args.expect, args.notices, args.licences, args.lists, args.snapshot)
+    except (Unreadable, OSError, ValueError, KeyError) as e:
+        print(f"image-check: ERROR: {e}", file=sys.stderr)
+        return 2
+    for reason in wrong:
+        print(f"image-check: REFUSED: {reason}", file=sys.stderr)
+    if not wrong:
+        print("image-check: ok, no key, no password, no login besides root")
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

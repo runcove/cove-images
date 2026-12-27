@@ -1,0 +1,37 @@
+# The VM's emergency console: a root shell on the serial line, always on, no login. Only root and
+# cove's own user on the server can reach that line. Modelled on systemd's own debug-shell.service.
+[Unit]
+Description=Cove emergency console (root shell on ttyS0)
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+ConditionPathExists=/dev/ttyS0
+StartLimitIntervalSec=0
+
+[Service]
+# The line is root's alone. Left to udev's defaults it belongs to the group dialout, whose members
+# could then type into this shell; the image's rule 99-cove-console.rules keeps it that way when
+# udev goes over its devices again. TTYVHangup= below also cuts off whoever had it open before.
+ExecStartPre=/usr/bin/chown root:root /dev/ttyS0
+ExecStartPre=/usr/bin/chmod 0600 /dev/ttyS0
+# env -i: nothing the service manager passes to services (a secret set for every service, for one)
+# reaches the shell. No profile or rc file is read, and no history is kept, in memory or on disk.
+ExecStart=/usr/bin/env -i TERM=vt220 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root /bin/bash --noprofile --norc +o history
+WorkingDirectory=/
+Restart=always
+RestartSec=1
+StandardInput=tty
+StandardOutput=inherit
+StandardError=inherit
+TTYPath=/dev/ttyS0
+TTYReset=yes
+TTYVHangup=yes
+IgnoreSIGPIPE=no
+# A stop or restart ends everything started in the shell, at once: an interactive bash ignores
+# SIGTERM, and a program started with nohup ignores SIGHUP. Being killed is how this unit stops,
+# so it is not a failure.
+KillMode=control-group
+KillSignal=SIGKILL
+SuccessExitStatus=SIGKILL
+
+[Install]
+WantedBy=sysinit.target
