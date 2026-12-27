@@ -20,9 +20,14 @@ for dir in /usr/lib/modules/*/; do
     rm "${modules[@]}"
     rmdir --ignore-fail-on-non-empty "${modules[0]%/*}"
     depmod -a -F "/boot/System.map-$kernel" "$kernel"
+    # The package scripts wrote the initrd while the modules were there, and it has them too. This
+    # is the command of Ubuntu's own hook, /etc/kernel/postinst.d/dracut. Without --no-hostonly
+    # it takes only the drivers of the machine that builds the image.
+    dracut --force --no-hostonly "/boot/initrd.img-$kernel" "$kernel"
     left="$(zfs; grep -E '(zfs[^/]*|/spl)\.ko' "$dir/modules.dep" || true)"
     initrd="$(lsinitrd "/boot/initrd.img-$kernel")"
     [[ "$initrd" == *.ko* ]] || { echo "the initrd of $kernel could not be read" >&2; exit 1; }
+    [[ "$initrd" != *lib/dracut/hostonly-files* ]] || { echo "the initrd of $kernel is made for one machine" >&2; exit 1; }
     left+="$(grep -E '(zfs[^/]*|/spl)\.ko' <<< "$initrd" || true)"
     [[ -z "$left" ]] || { echo "a zfs or spl module is left: $left" >&2; exit 1; }
 done
