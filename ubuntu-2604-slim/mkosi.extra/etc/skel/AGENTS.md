@@ -19,6 +19,9 @@ Ubuntu's automatic updates are switched off in this image, and nothing takes the
 Update the VM yourself: `sudo apt update && sudo apt full-upgrade`. A new kernel runs only after the
 VM was stopped and started again.
 
+That leaves out what isn't an Ubuntu package. For mise and its tools: `sudo mise self-update && sudo mise upgrade`.
+uv, its Python, pip and invoke stay as they are in the image; a newer image brings newer ones.
+
 ## Reserved systemd unit names
 
 The platform owns these unit names — pick a different name for any service
@@ -32,8 +35,8 @@ you ship inside this VM (e.g. `my-agent.service`, not `cove-agent.service`):
   line ttyS0 for the operator of the server this VM runs on.
 - `cove-tmux.service`, `cove-tmux-prune.service`, `cove-tmux-prune.timer` —
   tmux session persistence (loaded tier).
-- `cove-tools-update.service`, `cove-tools-update.timer` — the daily update of
-  the OS and shared tools (loaded tier).
+- `cove-tools-update.service`, `cove-tools-update.timer` — kept for a
+  daily update of the OS and shared tools, which this image doesn't have.
 - Every `cove-desktop*` name (`cove-desktop-screen.service`, and
   `cove-desktop-session.service` of the desktop's own user) — the desktop, which
   runs only after `cove-desktop on` (loaded images that carry it).

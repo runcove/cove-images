@@ -59,6 +59,7 @@ jobs:
           python3 tests/test-build-record.py
           python3 tests/test-pack.py
           tests/test-image-check.sh
+          tests/test-drop-package-files.sh
           tests/test-agent.sh
           python3 tests/test-sources.py
           python3 tests/test-libraries.py
@@ -141,10 +142,9 @@ jobs:
           "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on high -o table
       - name: Scan for secrets
         run: |
-          # Everything but the files that are, byte for byte, those of an Ubuntu package: they are
-          # public, and their documentation has example keys. This removes them from the copy.
-          (cd "$STATE/tree" && cat var/lib/dpkg/info/*.md5sums | md5sum -c - 2> /dev/null || true) \
-            | sed -n 's/: OK$//p' | (cd "$STATE/tree" && tr '\n' '\0' | xargs -0 rm -f)
+          # Everything but the files of Ubuntu's packages: they are public, and their documentation has
+          # example keys. This removes them from the copy.
+          .github/drop-package-files.sh "$STATE/tree"
           [ -s "$STATE/tree/etc/passwd" ]
           # Redacted: this log is public.
           "$RUNNER_TEMP/bin/gitleaks" dir "$STATE/tree" --config .gitleaks.toml --redact=100 --no-banner --exit-code 1
