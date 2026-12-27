@@ -9,9 +9,10 @@
 # extended regular expression per line, any case) are private themselves, so they are not in this
 # repository: without the file, the last line says that they were not checked. A line
 # "public-author: Name <address>" in it is no word: this one identity may commit, although a word fits it.
-# The four files of cove's guest agent in cove-agent/ come from a published release and are read there, not
+# The four files of cove's guest agent in cove-agent/ are those of a cove release and are read there, not
 # here: a program holds such words as "PRIVATE KEY", and its notices hold addresses. They are skipped only
-# while that folder holds just them, each with its checksum in ubuntu-2604-slim/agent.env.
+# while that folder holds just them, each with its checksum in ubuntu-2604-slim/agent.env. Any other file
+# that was ever in that folder is read.
 # What is refused is named by its kind and its place only, never by its text: the log of this check may be public.
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -21,17 +22,18 @@ T="$(mktemp -d)" && [ -d "$T" ] || exit 2
 trap 'rm -rf "$T"' EXIT
 bad=0
 
+agent=cove-agent/cove-agent-x86_64-unknown-linux-musl
+agent_files=(cove-agent/{LICENSE,NOTICE,THIRD-PARTY-NOTICES} "$agent")
 released() { # are the files in cove-agent/ just the four that agent.env names?
-    local agent=cove-agent/cove-agent-x86_64-unknown-linux-musl
     [[ -s ubuntu-2604-slim/agent.env ]] || return 1
-    [[ "$(git ls-files --cached --others cove-agent | LC_ALL=C sort)" == "$(printf '%s\n' cove-agent/{LICENSE,NOTICE,THIRD-PARTY-NOTICES} "$agent")" ]] || return 1
+    [[ "$(git ls-files --cached --others cove-agent | LC_ALL=C sort)" == "$(printf '%s\n' "${agent_files[@]}")" ]] || return 1
     (   # shellcheck source=/dev/null
         . ubuntu-2604-slim/agent.env
         printf '%s  %s\n' "$LICENSE_SHA256" cove-agent/LICENSE "$NOTICE_SHA256" cove-agent/NOTICE \
             "$THIRD_PARTY_NOTICES_SHA256" cove-agent/THIRD-PARTY-NOTICES "$AGENT_SHA256" "$agent" | sha256sum -c --strict --status - )
 }
 paths=(.) skip=""
-if released; then paths+=(':(exclude)cove-agent') skip=b/cove-agent/; fi
+if released; then paths+=(':(exclude)cove-agent') skip="$(printf ' b/%s ' "${agent_files[@]}")"; fi
 
 # Lines as "place: text": the files now, every line any commit added, and the messages.
 git ls-files -z --cached --others --exclude-standard -- "${paths[@]}" | xargs -0 grep -aHn '' > "$T/all"
@@ -44,7 +46,7 @@ if git rev-parse -q --verify HEAD > /dev/null; then
     git for-each-ref --format='%(contents)' refs/tags | sed 's/^/a tag: message: /' >> "$T/all"
     git log -p -m --no-color --no-ext-diff --text --format='commit %H%n+message: %B' HEAD --all \
         | awk -v skip="$skip" '/^commit [0-9a-f]+$/ { c = substr($2, 1, 12); m = 1; f = "message"; next } /^diff --git / { m = 0; f = $4; next }
-               skip != "" && !m && index(f, skip) == 1 { next }
+               skip != "" && !m && index(skip, " " f " ") { next }
                m || /^\+/ { print c " " f ": " $0 }' >> "$T/all"
 fi
 

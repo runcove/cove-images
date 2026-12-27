@@ -55,6 +55,7 @@ expect agent-changed 1 'cove-agent/NOTICE' 'agent; echo x >> cove-agent/NOTICE'
 expect agent-and-more 1 'a private word' 'agent; echo secretname > cove-agent/more'
 expect agent-and-ignored 1 'a private word' 'agent; echo cove-agent/more > .gitignore; echo x > cove-agent/more'
 expect agent-one-missing 1 'a private word' 'agent; rm cove-agent/LICENSE; git commit -qam less'
+expect agent-and-past-file 1 'cove-agent/more' 'agent; echo secretname > cove-agent/more; git add .; git commit -qm more; git rm -q cove-agent/more; git commit -qm less'
 expect agent-elsewhere 1 'a private word' 'agent; mkdir other; cp cove-agent/NOTICE other/'
 expect agent-in-a-message 1 'message' 'agent; git commit -q --allow-empty -m "for secretname"'
 # The refused text itself is never printed: the log may be public.
