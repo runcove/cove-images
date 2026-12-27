@@ -1,0 +1,25 @@
+name	licence	may be passed on	note
+cove-agent	Apache-2.0	yes	its NOTICE, LICENSE and THIRD-PARTY-NOTICES are in the image
+aqua:XAMPPRocky/tokei	MIT OR Apache-2.0	yes	
+bat	MIT OR Apache-2.0	yes	its NOTICE is in the image
+btop	Apache-2.0	yes	
+delta	MIT	yes	
+duf	MIT	yes	
+dust	Apache-2.0	yes	
+eza	EUPL-1.2	yes	copyleft: whoever passes it on names where its source is; licences.tsv in the image does
+fastfetch	MIT	yes	
+fd	MIT OR Apache-2.0	yes	
+fzf	MIT	yes	
+gh	MIT	yes	
+github:dalance/procs	MIT	yes	
+glab	MIT	yes	
+invoke	BSD-2-Clause	yes	
+mise	MIT	yes	
+pip	MIT	yes	
+python	PSF-2.0	yes	built by python-build-standalone, which links further libraries under their own licences
+ripgrep	MIT OR Unlicense	yes	
+sd	MIT	yes	
+starship	ISC	yes	
+uv	MIT OR Apache-2.0	yes	
+yq	MIT	yes	
+zoxide	MIT	yes	
