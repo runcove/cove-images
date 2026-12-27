@@ -1,0 +1,84 @@
+#!/bin/bash
+# boot-test.sh <image folder> [<seconds> [<GiB>]]: boot an image folder in qemu the way cove does
+# (its kernel, initrd and boot_cmdline, no boot loader) and print what came up. The disk is
+# not written to (-snapshot). The check runs from a unit handed in as a systemd credential,
+# so the image needs no login and no change. Works without /dev/kvm, only slower. There is
+# no network and no cove host: the vsock side of cove-agent is not covered.
+# With <GiB> the VM's disk is that large, and the check grows the root file system to it with
+# the two commands cove-agent uses.
+# Exit 0: reached multi-user.target with no failed unit and every check below passed.
+set -euo pipefail
+G="$(cd "${1:?usage: boot-test.sh <image folder> [<seconds> [<GiB>]]}" && pwd)" limit="${2:-900}" gib="${3:-0}"
+work="$(mktemp -d)" && [ -e "$work" ] || { echo "no temporary folder" >&2; exit 1; }
+trap 'rm -rf "$work"' EXIT
+{ echo "gib=$gib cove_version=${COVE_VERSION:?set it to the version the image was built with}"; cat <<'CHECK'; } > "$work/check.sh"
+set -u
+bad=0
+want() { # <what> <expected> <actual>
+    if [ "$2" = "$3" ]; then echo "check ok: $1 = $3"; else echo "check FAIL: $1 = $3, expected $2"; bad=1; fi
+}
+systemctl is-system-running --wait >/dev/null
+want "failed units" "" "$(systemctl --failed --plain --no-legend | awk '{print $1}' | tr '\n' ' ')"
+for u in multi-user.target cove-agent.service ssh.service systemd-networkd.service cove-console.service; do
+    want "$u" active "$(systemctl is-active $u)"
+done
+for u in serial-getty@ttyS0.service ssh.socket cloud-init-main.service systemd-resolved.service; do
+    want "$u running" no "$(systemctl is-active --quiet $u && echo yes || echo no)"
+done
+want "kernel" "$(basename "$(readlink -f /boot/vmlinuz)" | sed s/vmlinuz-//)" "$(uname -r)"
+want "root" /dev/vda1 "$(findmnt -no SOURCE /)"
+want "kernel.sysrq" 1 "$(sysctl -n kernel.sysrq)"
+# Also after udev goes over its devices again.
+udevadm trigger --action=add /dev/ttyS0; udevadm settle
+want "/dev/ttyS0" "root:root 600" "$(stat -c '%U:%G %a' /dev/ttyS0)"
+want "read-ahead of the disk" 256 "$(cat /sys/block/vda/queue/read_ahead_kb)"
+want "udev rules that failed" 0 "$(journalctl -b --no-pager -o cat | grep -c 'cove.*\.rules.*\(Could not\|Failed\)')"
+want "version" "$cove_version" "$(cat /etc/cove/version)"
+want "swap" /dev/zram0 "$(swapon --noheadings --show=NAME)"
+want "machine-id length" 32 "$(tr -d '\n' < /etc/machine-id | wc -c)"
+want "ssh host keys made" yes "$(ls /etc/ssh/ssh_host_ed25519_key >/dev/null 2>&1 && echo yes || echo no)"
+want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"
+if [ "$gib" -gt 0 ]; then
+    growpart /dev/vda 1 && resize2fs /dev/vda1
+    # ext4 keeps a few percent for itself.
+    want "root file system over 90% of $gib GiB" yes "$([ "$(df --output=size -BM / | tail -1 | tr -dc 0-9)" -gt $((gib * 922)) ] && echo yes || echo no)"
+fi
+systemd-analyze time
+[ "$bad" = 0 ] && echo "BOOT-TEST: PASS" || echo "BOOT-TEST: FAIL"
+CHECK
+cat > "$work/unit" <<UNIT
+[Unit]
+DefaultDependencies=no
+After=multi-user.target
+[Service]
+# Not oneshot: the check waits until every start job is done, so it must not be one itself.
+Type=exec
+# A serial port of its own: the emergency console hangs up ttyS0 when it starts, and would end the check.
+StandardOutput=file:/dev/ttyS1
+StandardError=inherit
+ExecStart=/bin/sh -c 'echo $(base64 -w0 "$work/check.sh") | base64 -d > /run/boot-check.sh; sh /run/boot-check.sh'
+ExecStopPost=/bin/systemctl poweroff --force
+UNIT
+printf 'type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-check.service=%s' \
+    "$(base64 -w0 "$work/unit")" > "$work/smbios"
+accel=(-accel kvm -cpu host) slow=()
+if [[ ! -w /dev/kvm ]]; then
+    # Emulated, udev alone takes longer to start than the image waits for /dev/zram0: wait
+    # longer, by a drop-in handed in the same way. With KVM the image's own limit is tested.
+    accel=(-accel tcg -cpu max)
+    printf 'type=11,value=io.systemd.credential.binary:systemd.unit-dropin.dev-zram0.device~99-slow=%s' \
+        "$(printf '[Unit]\nJobRunningTimeoutSec=600\n' | base64 -w0)" > "$work/smbios-slow"
+    slow=(-smbios "$(cat "$work/smbios-slow")")
+fi
+disk="file=$G/golden.raw,format=raw"
+if [[ "$gib" -gt 0 ]]; then
+    qemu-img create -q -f qcow2 -b "$G/golden.raw" -F raw "$work/disk.qcow2" "${gib}G"
+    disk="file=$work/disk.qcow2,format=qcow2"
+fi
+timeout "$limit" qemu-system-x86_64 -M q35 "${accel[@]}" -smp 4 -m 3072 -nodefaults -no-reboot \
+    -display none -serial stdio -serial "file:$work/check" -snapshot -drive "$disk,if=virtio" \
+    -kernel "$G/vmlinuz" -initrd "$G/initrd.img" \
+    -append "$(cat "$G/boot_cmdline") systemd.wants=boot-check.service systemd.default_device_timeout_sec=600" \
+    -smbios "$(cat "$work/smbios")" "${slow[@]}" </dev/null | stdbuf -o0 tr -d '\r'
+tr -d '\r' < "$work/check" | tee "$work/result"
+grep -q '^BOOT-TEST: PASS$' "$work/result"

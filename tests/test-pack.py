@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""test-pack.py: pack.py cuts as the format's test vector says, and the layout holds the disk."""
+import hashlib
+import importlib.util
+import io
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from compression import zstd
+
+sys.dont_write_bytecode = True
+PACK = pathlib.Path(__file__).resolve().parent.parent / "ubuntu-2604-slim/tools/pack.py"
+spec = importlib.util.spec_from_file_location("pack", PACK)
+pack = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pack)
+VECTOR = [39127, 68918, 65744, 81265, 67857, 27504, 92550, 137156, 81042, 73836, 73784, 76240, 35945, 76021, 77821, 104879,
+          66285, 85169, 79632, 71647, 72248, 95961, 74558, 19142, 91676, 86106, 91520, 70464, 13055]
+
+
+def splitmix(size, state=1):
+    out, top = bytearray(), (1 << 64) - 1
+    while len(out) < size:
+        state = z = (state + 0x9E3779B97F4A7C15) & top
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & top
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & top
+        out += (z ^ (z >> 31)).to_bytes(8, "little")
+    return bytes(out)
+
+
+class Pack(unittest.TestCase):
+    def test_vector(self):
+        self.assertEqual([hex(int(pack.GEAR[i])) for i in (0, 1, 255)], ["0x427b73d0ad7f700", "0x6f304d95de6ac0ef", "0xef66f45a482bad42"])
+        self.assertEqual([len(c) for c in pack.chunks(io.BytesIO(splitmix(2 << 20)))], VECTOR)
+
+    def test_pieces(self):
+        """The cuts do not depend on how the file was read."""
+        data = splitmix(3 << 20) + bytes(5 << 20) + splitmix(1 << 20, 7)
+        whole = [len(c) for c in pack.chunks(io.BytesIO(data))]
+        pack.BLOCK, block = 8191, pack.BLOCK
+        self.addCleanup(setattr, pack, "BLOCK", block)
+        self.assertEqual([len(c) for c in pack.chunks(io.BytesIO(data))], whole)
+
+    def test_layout(self):
+        with tempfile.TemporaryDirectory() as t:
+            image, out = pathlib.Path(t, "image"), pathlib.Path(t, "layout")
+            image.mkdir()
+            files = {"golden.raw": splitmix(1 << 20) + bytes(3 << 20), "vmlinuz": b"kernel", "initrd.img": b"initrd"}
+            for name, data in files.items():
+                (image / name).write_bytes(data)
+            (image / "boot_cmdline").write_text("root=/dev/vda1\n")
+            sums = {k: hashlib.sha256(files[f]).hexdigest() for k, f in (("rootfs", "golden.raw"), ("kernel", "vmlinuz"), ("initrd", "initrd.img"))}
+            record = {"recipe_commit": "a" * 40, "agent_version": "1.2.3", "agent_sha256": "b" * 64} | {f"{k}_sha256": v for k, v in sums.items()}
+            (image / "sources.json").write_text(json.dumps(record))
+            run = [sys.executable, PACK, "--image", image, "--name", "x-1", "--version", "2026-01-02", "--created", "1767312000", "--out"]
+            digest = subprocess.run([*run, out], check=True, capture_output=True, text=True).stdout.strip()
+
+            def blob(entry):
+                data = (out / "blobs/sha256" / entry["digest"].removeprefix("sha256:")).read_bytes()
+                self.assertEqual((hashlib.sha256(data).hexdigest(), len(data)), (entry["digest"].removeprefix("sha256:"), entry["size"]))
+                return data
+            top = json.loads((out / "index.json").read_text())["manifests"][0]
+            self.assertEqual(top["digest"], digest)
+            variant = json.loads(blob(json.loads(blob(top))["manifests"][0]))
+            disk, _, kernel, initrd = (blob(e) for e in variant["layers"])
+            self.assertEqual((zstd.decompress(disk), kernel, initrd), tuple(files.values()))
+            self.assertEqual(json.loads(blob(variant["config"]))["layers"]["rootfs"], {"digest": f"sha256:{sums['rootfs']}", "size": 4 << 20})
+            again = subprocess.run([*run, pathlib.Path(t, "again")], check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(again, digest)
+            (image / "vmlinuz").write_bytes(b"other")
+            self.assertNotEqual(subprocess.run([*run, pathlib.Path(t, "third")], check=False, capture_output=True).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

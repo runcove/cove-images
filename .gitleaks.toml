@@ -1,0 +1,4 @@
+# The scan for secrets in the finished image: gitleaks' own rules. An exception goes here as an
+# [[allowlists]] entry with its reason and one path, never a whole folder.
+[extend]
+useDefault = true
