@@ -25,7 +25,6 @@ multipathd.socket
 udisks2.service
 accounts-daemon.service
 packagekit.service
-systemd-timesyncd.service
 chrony.service
 chrony-wait.service
 systemd-resolved.service

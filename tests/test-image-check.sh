@@ -75,6 +75,9 @@ expect console-off 1 'cove-console.service is not a link' 'rm etc/systemd/system
 expect console-shared 1 '10-cove-console.conf is not the file' 'rm "etc/systemd/system/serial-getty@ttyS0.service.d/10-cove-console.conf"'
 expect sshd-changed 1 '/etc/ssh/sshd_config is not the file' 'echo "PasswordAuthentication yes" >> etc/ssh/sshd_config'
 expect sshd-socket 1 'ssh.socket is not a link to /dev/null' 'rm etc/systemd/system/ssh.socket'
+expect time-service-off 1 'systemd-timesyncd.service is not a link' 'rm etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service'
+expect time-asked-often 1 '50-cove-rarely.conf is not the file' 'echo PollIntervalMinSec=32 >> etc/systemd/timesyncd.conf.d/50-cove-rarely.conf'
+expect second-time-service 1 'chrony.service is not a link to /dev/null' 'rm etc/systemd/system/chrony.service'
 expect readahead-partitions 1 'readahead.rules is not the file' "sed -i 's/ENV{DEVTYPE}==\"disk\", //' etc/udev/rules.d/60-cove-virtio-readahead.rules"
 expect version-dev 1 '/etc/cove/version is not the file' 'echo dev > etc/cove/version'
 expect hosts-no-name 1 'no 127.0.1.1 line' 'echo 127.0.0.1 localhost > etc/hosts'

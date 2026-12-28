@@ -18,7 +18,7 @@ for unit in systemd-resolved-monitor.socket systemd-resolved-varlink.socket; do
     [[ ! -e /usr/lib/systemd/system/$unit ]] || systemctl disable "$unit" >/dev/null 2>&1
 done
 systemctl enable cove-agent.socket cove-agent.service cove-journald-machineid-refresh.service \
-    fstrim.timer ssh.service >/dev/null 2>&1
+    fstrim.timer ssh.service systemd-timesyncd.service >/dev/null 2>&1
 systemctl unmask fstrim.service fstrim.timer >/dev/null 2>&1 || true
 # Ubuntu's cloud image turns networkd on; its package does not. These three links are what the
 # cloud image has: `systemctl enable` would turn on four more units with it.

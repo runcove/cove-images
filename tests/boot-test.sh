@@ -19,10 +19,10 @@ want() { # <what> <expected> <actual>
 }
 systemctl is-system-running --wait >/dev/null
 want "failed units" "" "$(systemctl --failed --plain --no-legend | awk '{print $1}' | tr '\n' ' ')"
-for u in multi-user.target cove-agent.service ssh.service systemd-networkd.service cove-console.service; do
+for u in multi-user.target cove-agent.service ssh.service systemd-networkd.service cove-console.service systemd-timesyncd.service; do
     want "$u" active "$(systemctl is-active $u)"
 done
-for u in serial-getty@ttyS0.service ssh.socket cloud-init-main.service systemd-resolved.service; do
+for u in serial-getty@ttyS0.service ssh.socket cloud-init-main.service systemd-resolved.service systemd-time-wait-sync.service; do
     want "$u running" no "$(systemctl is-active --quiet $u && echo yes || echo no)"
 done
 want "kernel" "$(cd /boot && echo vmlinuz-* | sed s/^vmlinuz-//)" "$(uname -r)"
