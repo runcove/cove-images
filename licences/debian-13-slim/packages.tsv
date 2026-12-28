@@ -94,7 +94,6 @@ gzip	1.13-1+deb13u1	gzip 1.13-1+deb13u1	FSF-manpages; GFDL-1.3+-no-invariant; GP
 hdparm	9.65+ds-1.1	hdparm 9.65+ds-1.1	BSD-2-clause; GPL-2+; GPL-2+ or BSD-2-clause; hdparm
 hostname	3.25	hostname 3.25	GPL-2
 htop	3.4.1-5	htop 3.4.1-5	GPL-2+
-inetutils-telnet	2:2.6-3+deb13u3	inetutils 2:2.6-3+deb13u3	BSD-3-clause; GFDL-1.3+; GPL-3+; GPL-3+ and BSD-3-clause; GPL-3+ and MIT and BSD-3-clause; GPL-3+ and Wietse; MIT; Wietse
 info	7.1.1-1+b1	texinfo 7.1.1-1	GFDL-NIV-1.3+; GPL-2+; GPL-3+
 init	1.69~deb13u1	init-system-helpers 1.69~deb13u1	BSD-3-clause; GPL-2+
 init-system-helpers	1.69~deb13u1	init-system-helpers 1.69~deb13u1	BSD-3-clause; GPL-2+
