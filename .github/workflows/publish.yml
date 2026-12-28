@@ -4,11 +4,12 @@
 # publishing and signing on; without it this only builds. A private repository never signs, even
 # with the switch: a signature puts the repository's name into a public log for good.
 #
-# Four jobs, so that the one that may sign runs nothing of the recipe:
+# Five jobs, so that the one that may sign runs nothing of the recipe:
 #   name     reads the image's public name from image.env, so that no build can choose it
 #   build    runs the recipe, tests, scans; may write nothing
-#   publish  copies the finished image into the registry, and compares its checksum
-#   sign     gets the checksum and the name, nothing else, and is the only one with an identity
+#   publish  copies the finished image into the registry, under its checksum only
+#   sign     gets the checksum, the name and the date, nothing else, and is the only one with an identity
+#   label    puts the date label on it, last: a label never shows an image whose signature was not checked
 #
 # What is pushed and signed is an OCI index: a list with one entry per processor type. It has
 # amd64 only today; another type becomes a further entry of the same index, with one signature.
@@ -92,12 +93,12 @@ jobs:
           tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
           image="ghcr.io/${OWNER,,}/$NAME"
           "$RUNNER_TEMP/oras" login ghcr.io -u "$OWNER" --password-stdin <<< "$TOKEN"
-          # A date label never moves. The second commit of a day has a label of its own (build.sh).
+          # A date label never moves. The second commit of a day has a label of its own (build.sh). The job
+          # "label" checks this again; here it stops before anything is signed.
           if there="$("$RUNNER_TEMP/oras" resolve "$image:$VERSION" 2>/dev/null)" && [ "$there" != "$DIGEST" ]; then
             echo "::error::$image:$VERSION exists already and is another image"; exit 1
           fi
-          "$RUNNER_TEMP/oras" cp --from-oci-layout "layout@$DIGEST" "$image:$VERSION"
-          [ "$("$RUNNER_TEMP/oras" resolve "$image:$VERSION")" = "$DIGEST" ]
+          "$RUNNER_TEMP/oras" cp --from-oci-layout "layout@$DIGEST" "$image@$DIGEST"
           "$RUNNER_TEMP/oras" manifest fetch "$image@$DIGEST" \
             | jq -e '.mediaType == "application/vnd.oci.image.index.v1+json" and (.manifests | length) >= 1' > /dev/null
           echo "image=$image" >> "$GITHUB_OUTPUT"
@@ -145,3 +146,40 @@ jobs:
           name: signature
           path: ${{ runner.temp }}/signature.json
           if-no-files-found: error
+
+  label:
+    name: Put the date label on it
+    needs: [name, build, publish, sign]
+    if: vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: publish
+    permissions:
+      packages: write
+    steps:
+      - name: Label
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          VERSION: ${{ needs.build.outputs.version }}
+          IMAGE: ${{ needs.publish.outputs.image }}
+          NAME: ${{ needs.name.outputs.name }}
+          OWNER: ${{ github.repository_owner }}
+          TOKEN: ${{ github.token }}
+          ORAS: https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
+          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$NAME" =~ ^[a-z0-9-]+$ && "$IMAGE" == "ghcr.io/${OWNER,,}/$NAME" ]]
+          [[ "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/oras.tar.gz" "$ORAS"
+          echo "$ORAS_SHA256  $RUNNER_TEMP/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
+          "$RUNNER_TEMP/oras" login ghcr.io -u "$OWNER" --password-stdin <<< "$TOKEN"
+          # A date label never moves. Only "not found" means that it is free, not any other failure.
+          if there="$("$RUNNER_TEMP/oras" resolve "$IMAGE:$VERSION" 2> "$RUNNER_TEMP/why")"; then
+            [ "$there" = "$DIGEST" ] || { echo "::error::$IMAGE:$VERSION exists already and is another image"; exit 1; }
+          elif ! grep -q 'not found$' "$RUNNER_TEMP/why"; then
+            cat "$RUNNER_TEMP/why"; exit 1
+          fi
+          "$RUNNER_TEMP/oras" tag "$IMAGE@$DIGEST" "$VERSION"
+          [ "$("$RUNNER_TEMP/oras" resolve "$IMAGE:$VERSION")" = "$DIGEST" ]
+          echo "Label: \`$IMAGE:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
