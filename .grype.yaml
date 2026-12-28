@@ -2,8 +2,10 @@
 ignore:
   # Compares the kernel's bare version with kernel.org's releases and can't see what Ubuntu or Debian repaired in
   # it. The same kernel is also checked as their package, against their own data, and that check stays. It hangs on
-  # the package linux-modules-<version>: without that one in the image, nothing would check the kernel. Since
-  # 2026-12-27; look again when grype reads their repairs for this kind.
+  # the package linux-modules-<version>: without that one in the image, nothing would check the kernel.
+  # For Debian's kernel, which comes from backports, that check misses faults: it compares with the repairs in Debian's
+  # normal, older kernel. So its version is compared with Debian's tracker separately, outside this repository.
+  # Since 2026-12-27; look again when grype reads their repairs for this kind.
   - package:
       type: linux-kernel
   # golang.org/x/text inside duf 0.9.1 and fzf 0.76.0. duf has no newer release, and the newest fzf still has
