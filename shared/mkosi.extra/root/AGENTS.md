@@ -20,7 +20,7 @@ Update the VM yourself: `sudo apt update && sudo apt full-upgrade`. A new kernel
 VM was stopped and started again.
 
 That leaves out what isn't @SYSTEM_PACKAGE@. For mise and its tools: `sudo mise self-update && sudo mise upgrade`.
-uv, its Python, pip and invoke stay as they are in the image; a newer image brings newer ones.
+uv, its Python, pip, invoke and Vault stay as they are in the image; a newer image brings newer ones.
 
 ## Reserved systemd unit names
 

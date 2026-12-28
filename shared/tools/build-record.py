@@ -6,7 +6,7 @@ Usage: build-record.py --recipe <the image's folder here> --image <folder> --lis
                        --snapshot-host <host> --kernel-form <regular expression>
 
 The config is part of what the image's signature covers. It names each input with its sha256: every Ubuntu package on the finished disk, what
-the pins name (mise and its tools, uv, its Python and tools, pip), cove-agent, the
+the pins name (mise and its tools, uv, its Python and tools, Vault, pip), cove-agent, the
 recipe's commit and the archive date the rest comes from; also the disk, kernel and initrd they became.
 
 The packages are read from the disk, not from the build's log. Each must be in the lists apt
@@ -32,7 +32,7 @@ import urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 PINS = HERE / "slim/pins"
-HOSTS = {"github.com", "gitlab.com", "pypi.org"}
+HOSTS = {"github.com", "gitlab.com", "pypi.org", "releases.hashicorp.com"}
 SHA, COMMIT, VERSION = r"[0-9a-f]{64}", r"[0-9a-f]{40}(\+changes)?", r"[0-9A-Za-z.+:~_-]+"
 FORMS = {
     "recipe": r"[a-z0-9-]+", "archive_snapshot": r"\d{8}T\d{6}Z",
@@ -126,7 +126,7 @@ def downloads(pins=PINS):
     """What the pins name, which the build insists on (mkosi.prepare.chroot)."""
     env = dict(line.split("=", 1) for line in (pins / "downloads.env").read_text().splitlines() if not line.startswith("#"))
     made = []
-    for name in ("MISE", "UV", "PYTHON"):
+    for name in ("MISE", "UV", "PYTHON", "VAULT"):
         url = env[f"{name}_URL"]
         version = env.get(f"{name}_VERSION") or re.search(r"/v?(\d+(?:\.\d+)+)/", url)[1]
         made.append({"name": name.lower(), "version": version, "url": url, "sha256": env[f"{name}_SHA256"]})

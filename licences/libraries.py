@@ -51,7 +51,7 @@ RUST = {
 }
 # The compiler and its commit, where neither the program nor the compiler's source says which it is.
 RUST_VERSION = {"tokei": ("1.48.0", b"7eac88abb2e57e752f3302f02be5f3ce3d7adfb4")}
-GO = ("duf", "fzf", "gh", "glab", "yq")
+GO = ("duf", "fzf", "gh", "glab", "vault", "yq")
 # Neither Go nor Rust: LICENCES.md says what is not covered.
 OTHER = ("btop", "fastfetch", "invoke", "pip", "python")
 
@@ -62,7 +62,7 @@ UPSTREAM = ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE.md", "LICENSE.t
             "LICENSE-APACHE.md", "LICENSE_MIT", "LICENSE_APACHE", "LICENSE.MIT", "LICENSE.APACHE", "LICENSE-Apache", "LICENCE", "License", "license",
             "LICENSE-APACHE-2.0", "MIT-LICENSE", "COPYING", "COPYRIGHT", "NOTICE", "UNLICENSE", "license-mit", "license-apache")
 KNOWN = {
-    "Apache-2.0": r"Apache License,? Version 2\.0.*TERMS AND CONDITIONS FOR USE", "MIT": r"Permission is hereby granted, free of charge",
+    "Apache-2.0": r"Apache License[,\s=_]*Version 2\.0.*TERMS AND CONDITIONS FOR USE", "MIT": r"Permission is hereby granted, free of charge",
     "BSD": r"Redistribution and use in source and binary forms", "ISC": r"Permission to use, copy, modify, and(/or)? distribute",
     "MPL-2.0": r"Mozilla Public License,? (Version|v\.) ?2\.0.*Definitions", "Unlicense": r"This is free and unencumbered software",
     "Zlib": r"provided .as-is., without any express or implied warranty", "BSL-1.0": r"Boost Software License - Version 1\.0.*Permission",
@@ -197,9 +197,14 @@ def programs_of(data):
 def go_modules(listing, sums):
     """Go's version and [(module, version, h1 checksum)] from `go version -m`; sums is go.sum."""
     known = {tuple(line.split()[:2]): line.split()[2] for line in sums.splitlines() if line.strip()}
-    modules = []
+    modules, own = [], None
     for line in listing.splitlines()[1:]:
         field = line.split("\t")[1:]
+        if field[0] == "mod":
+            own = field[1]
+        # A part of the program's own source, which it is built from.
+        if field[0] == "dep" and field[2] == "(devel)" and own and field[1].startswith(f"{own}/"):
+            continue
         if field[0] == "=>":
             modules.pop()
         if field[0] in ("dep", "=>"):
@@ -358,7 +363,7 @@ def texts_of(get, name, version, declared, files, place, exceptions, used):
 def pinned():
     """{program: (version or tag, url, sha256)} of every program that is not a package."""
     env = dict(line.split("=", 1) for line in (PINS / "downloads.env").read_text().splitlines() if "=" in line)
-    found = {n.lower(): (env[f"{n}_URL"], env[f"{n}_SHA256"]) for n in ("MISE", "UV")}
+    found = {n.lower(): (env[f"{n}_URL"], env[f"{n}_SHA256"]) for n in ("MISE", "UV", "VAULT")}
     for name, entries in tomllib.loads((PINS / "mise.lock").read_text())["tools"].items():
         entry = entries[0]["platforms.linux-x64"]
         found[name.rpartition("/")[2]] = (entry["url"], entry["checksum"].removeprefix("sha256:"))
@@ -371,6 +376,8 @@ def source_of(url):
         return m[2], f"https://codeload.github.com/{m[1]}/tar.gz/refs/tags/{m[2]}"
     if m := re.match(r"https://gitlab\.com/([^/]+/([^/]+))/-/releases/([^/]+)/", url):
         return m[3], f"https://gitlab.com/{m[1]}/-/archive/{m[3]}/{m[2]}-{m[3]}.tar.gz"
+    if m := re.match(r"https://releases\.hashicorp\.com/([a-z]+)/([0-9.]+)/", url):
+        return f"v{m[2]}", f"https://codeload.github.com/hashicorp/{m[1]}/tar.gz/refs/tags/v{m[2]}"
     raise Gap(f"no source known for {url}")
 
 

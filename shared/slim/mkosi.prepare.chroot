@@ -1,5 +1,5 @@
 #!/bin/bash
-# Network installs that are not distro packages: mise and its tools, uv and its tools,
+# Network installs that are not distro packages: mise and its tools, uv and its tools, Vault,
 # a current pip. Runs in the image after the packages; mkosi's incremental cache
 # keeps the result, so an unchanged layer never downloads these again.
 # pins/ says which version and which bytes, and anything else fails the build.
@@ -68,6 +68,10 @@ for tool in $UV_TOOLS; do
         || { echo "uv tool $tool: its receipt is not the one an install from the index leaves" >&2; cat "$receipt" >&2; exit 1; }
 done
 chmod -R a+rX,go-w /opt/cove/uv "$MISE_DATA_DIR"
+
+fetch "$VAULT_URL" "$VAULT_SHA256" "$tmp/vault.zip"
+python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("vault", sys.argv[2])' "$tmp/vault.zip" "$tmp"
+install -m 0755 "$tmp/vault" /usr/local/bin/vault
 
 # Their licence texts, which most of these downloads leave out. Ubuntu's packages have theirs in
 # /usr/share/doc/<package>/copyright.

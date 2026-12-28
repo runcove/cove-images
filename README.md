@@ -3,7 +3,7 @@
 The recipe of the small ("slim") Ubuntu 26.04 image for [cove](https://runcove.dev) VMs.
 
 An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
-Ubuntu's base system, common command-line tools (git, a C compiler, Python, ripgrep, gh and others),
+Ubuntu's base system, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
 an SSH server that takes keys only, and cove's guest agent. It has **no** SSH key, password or login
 besides root, which is locked: cove adds your key when it makes a VM.
 
@@ -53,7 +53,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 
 - **Ubuntu's packages:** `Snapshot=` in the image's `mkosi.conf` fixes the archive at one moment, and apt checks every package
   against Ubuntu's key.
-- **Everything else** (mise and its tools, uv, Python, pip): `shared/slim/pins/` has one version and one
+- **Everything else** (mise and its tools, uv, Python, pip, Vault): `shared/slim/pins/` has one version and one
   sha256 each, and the build stops on any other bytes. `shared/tools/update-pins.py` moves them to the newest
   releases that are at least three days old.
 - **Every image carries a list** of all of it with checksums, in its configuration under `sources`.
@@ -67,7 +67,7 @@ That doesn't reach the programs that aren't Ubuntu packages:
 
 - **mise and its tools:** `sudo mise self-update && sudo mise upgrade`. It takes only releases that are at least three
   days old.
-- **uv, its Python, pip and invoke** stay as they are in the image. A newer image brings newer ones.
+- **uv, its Python, pip, invoke and Vault** stay as they are in the image. A newer image brings newer ones.
 
 ## Check an image
 
@@ -92,5 +92,10 @@ checksum: a label can be moved.
 
 Apache License 2.0 for the recipe ([LICENSE](LICENSE), [NOTICE](NOTICE)). The software in an image has its own
 licences: [LICENCES.md](LICENCES.md) names those with a condition to know.
+
+**One program in the image is not open source: HashiCorp Vault** (the command `vault`), under the
+[Business Source License 1.1](https://github.com/hashicorp/vault/blob/v2.2.3/LICENSE). You may use it, in production
+too, and pass it on together with its licence text. You may not offer it to others in competition with the
+vendor's paid versions. [LICENCES.md](LICENCES.md#hashicorp-vault-is-not-open-source) says more.
 
 "Ubuntu" is a trademark of Canonical Ltd. This project is not made, approved or supported by Canonical.

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """update-pins.py: pin what the slim image takes from outside the distribution's archive.
 
-Usage: update-pins.py            (Linux x86_64, needs the network; writes slim/pins/)
+Usage: update-pins.py            (Linux x86_64, needs the network and gpg; writes slim/pins/)
 
-For mise and its tools, uv, its Python and its tools, and pip it writes one version and one sha256
+For mise and its tools, uv, its Python and its tools, Vault and pip it writes one version and one sha256
 each, which the build then insists on (slim/mkosi.prepare.chroot). It takes the newest
 release that is older than the recipe's cooldown (COOLDOWN_HOURS in pins/choices.env), and refuses
-a download whose bytes do not have the published checksum. For each it also pins the licence files
+a download whose bytes do not have the published checksum; Vault's list of checksums must be signed
+with HashiCorp's key. For each it also pins the licence files
 at the root of its source at that version (licences.tsv). Run licences/libraries.py after it: the
 build refuses new programs without the licence texts of their libraries. Read the diff before you commit it: it is
 the list of what changes in the image.
@@ -27,6 +28,8 @@ import urllib.request
 SLIM = pathlib.Path(__file__).resolve().parent.parent / "slim"
 PINS, MISE = SLIM / "pins", SLIM / "mkosi.skeleton/etc/mise/config.toml"
 MISE_KEY = "platforms.linux-x64"
+# The primary key in https://www.hashicorp.com/.well-known/pgp-key.txt.
+HASHICORP_KEY = "C874011F0AB405110D02105534365D9472D7468F"
 
 
 def get(url):
@@ -47,6 +50,27 @@ def fetched(url, sha):
     if hashlib.sha256(data).hexdigest() != sha:
         raise SystemExit(f"update-pins: {url} does not have its published checksum")
     return data
+
+
+def vault(version):
+    """The address and sha256 of a Vault release, from the checksum list HashiCorp signed."""
+    base, name = f"https://releases.hashicorp.com/vault/{version}", f"vault_{version}_linux_amd64.zip"
+    sums = get(f"{base}/vault_{version}_SHA256SUMS")
+    with tempfile.TemporaryDirectory() as t:
+        tmp = pathlib.Path(t)
+        (tmp / "sums").write_bytes(sums)
+        (tmp / "sig").write_bytes(get(f"{base}/vault_{version}_SHA256SUMS.sig"))
+        (tmp / "key").write_bytes(get("https://www.hashicorp.com/.well-known/pgp-key.txt"))
+        gpg = ["gpg", "--homedir", t, "--batch", "--quiet", "--no-autostart"]
+        subprocess.run([*gpg, "--import", tmp / "key"], check=True, capture_output=True)
+        done = subprocess.run([*gpg, "--status-fd", "1", "--verify", tmp / "sig", tmp / "sums"], check=False, capture_output=True, text=True)
+    # The last word of VALIDSIG is the primary key's fingerprint, whichever subkey signed.
+    signed = re.findall(r"^\[GNUPG:\] VALIDSIG .* ([0-9A-F]{40})$", done.stdout, re.M)
+    if done.returncode or signed != [HASHICORP_KEY]:
+        sys.exit(f"update-pins: the checksums of Vault {version} are not signed with HashiCorp's key")
+    sha = published(sums, name)
+    fetched(f"{base}/{name}", sha)
+    return f"{base}/{name}", sha
 
 
 def licences(name, url):
@@ -76,7 +100,7 @@ def check(env):
     wheels = [line.split("==")[0] for line in (PINS / "uv-tools.txt").read_text().splitlines()]
     bad += sorted(set(wheels) ^ set(env["UV_TOOLS"].strip("'").split()))
     named = {line.split("\t")[0] for line in (PINS / "licences.tsv").read_text().splitlines()}
-    bad += [f"the licence of {n}" for n in sorted({*asked, *wheels, "mise", "uv", "python", "pip"} ^ named)]
+    bad += [f"the licence of {n}" for n in sorted({*asked, *wheels, "mise", "uv", "python", "vault", "pip"} ^ named)]
     if bad:
         sys.exit(f"update-pins: no pin that fits: {', '.join(bad)}. Run update-pins.py")
 
@@ -120,6 +144,9 @@ def main():
     python = max((p for k, p in pythons.items() if k == f"cpython-3.12.{p['patch']}-linux-x86_64-gnu"), key=lambda p: p["patch"])
     fetched(python["url"], python["sha256"])
 
+    vault_tag = release("hashicorp/vault")
+    vault_url, vault_sha = vault(vault_tag.removeprefix("v"))
+
     with tempfile.TemporaryDirectory() as t:
         tmp = pathlib.Path(t)
         (tmp / "mise").write_bytes(fetched(mise_url, mise_sha))
@@ -138,7 +165,7 @@ def main():
         return f"https://github.com/{repo}/releases/download/{version}/"
 
     sources = {"mise": mise_url, "uv": uv_url, "python": tag("python/cpython", f"v3.12.{python['patch']}"),
-               "pip": tag("pypa/pip", pip.split()[0].split("==")[1])}
+               "vault": tag("hashicorp/vault", vault_tag), "pip": tag("pypa/pip", pip.split()[0].split("==")[1])}
     for line in uv_tools.splitlines():
         name, version = line.split()[0].split("==")
         sources[name] = tag({"invoke": "pyinvoke/invoke"}[name], version)
@@ -161,7 +188,8 @@ def main():
     (PINS / "uv-tools.txt").write_text(uv_tools)
     (PINS / "downloads.env").write_text(
         f"# Written by update-pins.py.\nMISE_URL={mise_url}\nMISE_SHA256={mise_sha}\nUV_URL={uv_url}\nUV_SHA256={uv_sha}\n"
-        f"PYTHON_VERSION=3.12.{python['patch']}\nPYTHON_URL={python['url']}\nPYTHON_SHA256={python['sha256']}\n")
+        f"PYTHON_VERSION=3.12.{python['patch']}\nPYTHON_URL={python['url']}\nPYTHON_SHA256={python['sha256']}\n"
+        f"VAULT_URL={vault_url}\nVAULT_SHA256={vault_sha}\n")
     print(f"update-pins: wrote {PINS}; now run licences/libraries.py --work <folder>")
 
 
