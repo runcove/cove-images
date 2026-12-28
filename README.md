@@ -10,7 +10,9 @@ besides root, which is locked: cove adds your key when it makes a VM.
 An image's address is `cove-` and the system it is based on: `cove-ubuntu-2604-slim`. It is cove's own image based on
 Ubuntu 26.04, not one of Canonical's. Inside, and in cove, its name is `ubuntu-2604-slim`.
 
-**State:** no image has been published from this repository yet. See [What isn't there yet](#what-isnt-there-yet).
+**State:** the first image is out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2604-slim:2026-12-28`, with the checksum
+`sha256:cc7eddca6b525ea0f288c5b71c13c7c6dca8a84dca38084e3adb775eb767479a`. Anybody can fetch it without a login.
+See also [What isn't there yet](#what-isnt-there-yet).
 
 ## Build it
 
@@ -68,8 +70,8 @@ That doesn't reach the programs that aren't Ubuntu packages:
 
 ## Check an image
 
-Once images are published, each is signed by this repository's `publish.yml` on `main`, with GitHub's identity
-and no stored key. With [cosign](https://github.com/sigstore/cosign) 3:
+Each image is signed by this repository's `publish.yml` on `main`, with GitHub's identity and no stored key.
+With [cosign](https://github.com/sigstore/cosign) 3:
 
     cosign verify ghcr.io/<owner>/<name>@sha256:<checksum> \
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -81,7 +83,7 @@ checksum: a label can be moved.
 
 ## What isn't there yet
 
-- A published image.
+- A cove release that fetches this image from the registry.
 - Images for ARM, the large images with coding agents and a desktop, and other distributions.
 - A build that gives the same bytes on every machine.
 
