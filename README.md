@@ -1,9 +1,9 @@
 # Cove images
 
-The recipe of the small ("slim") Ubuntu 26.04 image for [cove](https://runcove.dev) VMs.
+The recipes of the small ("slim") Ubuntu 26.04 and Debian 13 images for [cove](https://runcove.dev) VMs.
 
 An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
-Ubuntu's base system, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
+the system's base, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
 an SSH server that takes keys only, and cove's guest agent. It has **no** SSH key, password or login
 besides root, which is locked: cove adds your key when it makes a VM.
 
@@ -11,12 +11,30 @@ besides root, which is locked: cove adds your key when it makes a VM.
 
 ### `cove-ubuntu-2604-slim`
 
-Ubuntu 26.04, small. It is cove's own image based on Ubuntu, not one of Canonical's. Its public address has `cove-` in
-front; inside, and in cove, its name is `ubuntu-2604-slim`. One program in it is
-[not open source](LICENCES.md#hashicorp-vault-is-not-open-source).
+Ubuntu 26.04, small. It is cove's own image based on Ubuntu, not one of Canonical's.
 
 **State:** the first image is out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2604-slim:2026-12-28`, with the checksum
 `sha256:cc7eddca6b525ea0f288c5b71c13c7c6dca8a84dca38084e3adb775eb767479a`. Anybody can fetch it without a login.
+
+### `cove-debian-13-slim`
+
+**Debian** 13, small, with a newer kernel from Debian's backports. It is cove's own image based on Debian. It is not part
+of Debian, and not made or endorsed by the Debian project.
+
+It contains Debian 13's packages as they were on the build date. **Known weaknesses that Debian has not repaired
+stay in.** Debian's security team looks after the normal kernel of Debian 13, but
+[not after backports](https://backports.debian.org/FAQ/): repairs for this kernel come from the people who maintain it
+there. Each new image takes in what has been repaired by then, and [a VM needs regular updates](#updates).
+
+**State:** not out yet.
+
+### Both
+
+- The public address has `cove-` in front. Inside, and in cove, the name goes without it: `ubuntu-2604-slim`.
+- They have the same tools and settings. Their packages differ where Ubuntu and Debian do.
+- One program in them is [not open source](LICENCES.md#hashicorp-vault-is-not-open-source).
+- A new image comes out when something in its recipe changes, not on fixed days.
+
 See also [What isn't there yet](#what-isnt-there-yet).
 
 ## Build it
@@ -25,15 +43,16 @@ On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/sub
 15 GB free. No VM, no KVM and no root is needed.
 
     shared/tools/agent.sh agent
-    shared/build.sh ubuntu-2604-slim \
+    shared/build.sh <image> \
         --agent agent/cove-agent --agent-version <x.y.z> --agent-notices agent \
         --cove-version <x.y.z> --state <folder>
 
+- **`<image>`** is the name of a folder here: `ubuntu-2604-slim` or `debian-13-slim`.
 - **`--agent` is cove's guest agent, only from a published cove release.** `shared/tools/agent.sh` gets it, with that
   release's `NOTICE`, `LICENSE` and `THIRD-PARTY-NOTICES`, from the addresses or the folder in `agent.env`, and
   compares every checksum. The agent runs as root in every VM.
 - [mkosi](https://github.com/systemd/mkosi) 27.1 (commit `ecf7f5702bb2052b7a69cab3fe7d37bc3b9ad77b`) must be on `PATH`.
-- Other tools: apt, dpkg, Ubuntu's archive keyring (package `ubuntu-keyring`, on Debian too), systemd-repart, e2fsprogs, cpio, fdisk, python3-pefile,
+- Other tools: apt, dpkg, the archive's keyring (`ubuntu-keyring` or `debian-archive-keyring`; Ubuntu and Debian have both), systemd-repart, e2fsprogs, cpio, fdisk, python3-pefile,
   and Python 3.14 with numpy to pack the image (`--no-layout` leaves that out).
 - **The machine's host name must have at least 8 letters.** The finished disk is searched for it, and refused if it is there.
 
@@ -41,23 +60,24 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 
 | Path | What it is |
 |---|---|
-| `ubuntu-2604-slim/` | what is this image's own: its archive and date (`mkosi.conf`), its packages (`mkosi.images/slim/`), its name |
+| `<image>/` | what is the image's own: its archive and date (`mkosi.conf`), its packages (`mkosi.images/slim/`), its name |
 | `shared/slim/` | the downloads, on top of the packages; both are kept between builds |
 | `shared/mkosi.conf`, `mkosi.extra/`, `mkosi.postinst.chroot`, `mkosi.finalize` | configuration, on top of the packages |
 | `shared/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
 | `shared/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
-| `ubuntu-2604-slim/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
-| `ubuntu-2604-slim/image.env` | what the shared scripts need to know about this image: its name, which is also the folder's, its system, its kernel package, and the description, licences and source that a registry shows |
+| `<image>/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
+| `<image>/image.env` | what the shared scripts need to know about the image: its name, which is also the folder's, its system, its kernel package, and the description, licences and source that a registry shows |
 | `shared/agent.env` | the guest agent to build with: version, and folder or address and checksum of each file |
 | `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
-| `licences/sources.py` | downloads the source package of every Ubuntu package in an image, checked against the archive's signature |
+| `licences/sources.py` | downloads the source package of every package in an image, checked against the archive's signature |
 | `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
+| `.github/changed.sh` | says which images a change is for; only those are built |
 | `tests/` | the start test (`boot-test.sh`), and tests of the scripts |
 
 ## Where everything comes from
 
-- **Ubuntu's packages:** `Snapshot=` in the image's `mkosi.conf` fixes the archive at one moment, and apt checks every package
-  against Ubuntu's key.
+- **Ubuntu's or Debian's packages:** `Snapshot=` in the image's `mkosi.conf` fixes the archive at one moment, and apt checks every package
+  against the archive's key. Debian's kernel is from *backports* of the same moment, and nothing else is.
 - **Everything else** (mise and its tools, uv, Python, pip, Vault): `shared/slim/pins/` has one version and one
   sha256 each, and the build stops on any other bytes. `shared/tools/update-pins.py` moves them to the newest
   releases that are at least three days old.
@@ -65,10 +85,10 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 
 ## Updates
 
-**A VM made from this image does not update itself.** Ubuntu's automatic updates are switched off in this image, and nothing takes their place. Run
-`sudo apt update && sudo apt full-upgrade` in it regularly.
+**A VM made from one of these images does not update itself.** The system's automatic updates are switched off, and nothing
+takes their place. Run `sudo apt update && sudo apt full-upgrade` in it regularly.
 
-That doesn't reach the programs that aren't Ubuntu packages:
+That doesn't reach the programs that aren't packages of Ubuntu or Debian:
 
 - **mise and its tools:** `sudo mise self-update && sudo mise upgrade`. It takes only releases that are at least three
   days old.
@@ -83,13 +103,12 @@ With [cosign](https://github.com/sigstore/cosign) 3:
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
         --certificate-identity https://github.com/<owner>/<repository>/.github/workflows/publish.yml@refs/heads/main
 
-Take the owner and repository from the address of this page, not from an image's description. `<name>` is `cove-`
-and the name in [ubuntu-2604-slim/image.env](ubuntu-2604-slim/image.env). Always use the
-checksum: a label can be moved.
+Take the owner and repository from the address of this page, not from an image's description. `<name>` is
+`cove-ubuntu-2604-slim` or `cove-debian-13-slim`. Always use the checksum: a label can be moved.
 
 ## What isn't there yet
 
-- A cove release that fetches this image from the registry.
+- A cove release that fetches these images from the registry.
 - Images for ARM, the large images with coding agents and a desktop, and other distributions.
 - A build that gives the same bytes on every machine.
 
@@ -98,9 +117,12 @@ checksum: a label can be moved.
 Apache License 2.0 for the recipe ([LICENSE](LICENSE), [NOTICE](NOTICE)). The software in an image has its own
 licences: [LICENCES.md](LICENCES.md) names those with a condition to know.
 
-**One program in the image is not open source: HashiCorp Vault** (the command `vault`), under the
+**One program in the images is not open source: HashiCorp Vault** (the command `vault`), under the
 [Business Source License 1.1](https://github.com/hashicorp/vault/blob/v2.2.3/LICENSE). You may use it, in production
 too, and pass it on together with its licence text. You may not offer it to others in competition with the
 vendor's paid versions. [LICENCES.md](LICENCES.md#hashicorp-vault-is-not-open-source) says more.
 
 "Ubuntu" is a trademark of Canonical Ltd. This project is not made, approved or supported by Canonical.
+
+**Debian** is a registered trademark owned by Software in the Public Interest, Inc. This project is not affiliated with
+Debian, and not made or endorsed by the Debian project.

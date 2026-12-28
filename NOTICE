@@ -16,3 +16,6 @@ shared/mkosi.extra/etc/systemd/system/cove-console.service is modelled on system
 
 Ubuntu is a trademark of Canonical Ltd. This project is not made, approved or supported by
 Canonical.
+
+Debian is a registered trademark owned by Software in the Public Interest, Inc. This project is
+not affiliated with Debian, and not made or endorsed by the Debian project.
