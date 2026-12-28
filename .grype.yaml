@@ -8,16 +8,20 @@ ignore:
       type: linux-kernel
   # golang.org/x/text inside duf 0.9.1 and fzf 0.76.0. duf has no newer release, and the newest fzf still has
   # the old library. Since 2026-12-27; look again by 2027-01-27, and at every new release of the two.
+  # In duf the flawed function isn't in the program, only the library's version number is.
   - vulnerability: GO-2026-5970
     package:
       name: golang.org/x/text
       version: v0.22.0
       location: "**/installs/duf/0.9.1/duf"
+  # The same: the flawed function isn't in duf.
   - vulnerability: GO-2026-6629
     package:
       name: golang.org/x/text
       version: v0.22.0
       location: "**/installs/duf/0.9.1/duf"
+  # In fzf the function is there, but it only gets the search words the user types, not file names or lists. At
+  # worst, somebody hangs their own search.
   - vulnerability: GO-2026-5970
     package:
       name: golang.org/x/text
@@ -25,11 +29,13 @@ ignore:
       location: "**/installs/fzf/0.76.0/fzf"
   # Copies inside Ubuntu's package python3-setuptools, which Ubuntu repairs or not. Since 2026-12-27; look again
   # by 2027-01-27.
+  # setuptools carries the function but never calls it.
   - vulnerability: GHSA-58pv-8j8x-9vj2
     package:
       name: jaraco-context
       version: 5.3.0
       location: "**/setuptools/_vendor/**"
+  # Only in wheel's command `unpack`, which setuptools never uses.
   - vulnerability: GHSA-8rrh-rw8j-w5fx
     package:
       name: wheel
