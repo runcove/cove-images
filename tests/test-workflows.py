@@ -76,7 +76,8 @@ class Workflows(unittest.TestCase):
         for name in LAST:
             job = FLOWS["publish"]["jobs"][name]
             self.assertEqual(job["if"].split(" && "), [
-                "!failure()", "!cancelled()", "needs.images.outputs.images != '[]'", "vars.PUBLISH_AND_SIGN == 'yes'",
+                "!failure()", "!cancelled()", "!contains(needs.*.result, 'cancelled')", "needs.images.outputs.images != '[]'",
+                *(f"needs.{before}.result == 'success'" for before in LAST[:LAST.index(name)]), "vars.PUBLISH_AND_SIGN == 'yes'",
                 "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "!github.event.repository.private"], name)
             # Nothing of the repository runs in a job that may write, and each looks at the name first.
             self.assertFalse([s for s in job["steps"] if "actions/checkout" in s.get("uses", "")], name)
