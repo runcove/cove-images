@@ -59,6 +59,10 @@ OUT="$STATE/out" IMG=cove-slim
 . "$IMAGE/image.env"
 [[ "$IMAGE_NAME" == "$NAME" ]] || die "image.env in $NAME names the image '$IMAGE_NAME'"
 snapshot="$(sed -n 's/^Snapshot=//p' "$IMAGE/mkosi.conf")"
+# Sources of the image's own for the build (mkosi.sandbox) must be of the same moment.
+if [[ -d "$IMAGE/mkosi.sandbox" ]] && other="$(grep -rh '^URIs:' "$IMAGE/mkosi.sandbox" | grep -v "/$snapshot\$")"; then
+    die "mkosi.sandbox in $NAME has a source that is not the archive of $snapshot: $other"
+fi
 
 # File times come from the commit, unless given.
 g=(git -c safe.directory="*" -C "$HERE")
@@ -72,7 +76,8 @@ label="$day"; [[ "$number" -le 1 ]] || label+=".$number"
 
 # mkosi's cache knows the package list and the prepare script; this knows the rest of the layer.
 layer=(shared/{slim,mkosi.sandbox} "$NAME/mkosi.images")
-[[ ! -d "$IMAGE/mkosi.sandbox" ]] || layer+=("$NAME/mkosi.sandbox")
+# mkosi.extra's rules for apt hold in the build too where mkosi.conf says so (SandboxTrees).
+for d in mkosi.sandbox mkosi.extra/etc/apt/preferences.d; do [[ ! -d "$IMAGE/$d" ]] || layer+=("$NAME/$d"); done
 inputs="$(cd "$HERE/.." && { echo "$snapshot"; find "${layer[@]}" -type f -print0 | sort -z | xargs -0 sha256sum; } | sha256sum)"
 force=(-f)
 if [[ "$FRESH" -eq 1 || "$(cat "$STATE/inputs" 2>/dev/null)" != "$inputs" ]]; then

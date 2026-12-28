@@ -13,7 +13,10 @@ systemctl mask "${units[@]}" ssh.socket >/dev/null 2>&1
 systemctl disable apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/dbus-org.freedesktop.resolve1.service
 # Sockets that start the masked systemd-resolved, so they can never work.
-systemctl disable systemd-resolved-monitor.socket systemd-resolved-varlink.socket >/dev/null 2>&1
+# Not every version of systemd has them.
+for unit in systemd-resolved-monitor.socket systemd-resolved-varlink.socket; do
+    [[ ! -e /usr/lib/systemd/system/$unit ]] || systemctl disable "$unit" >/dev/null 2>&1
+done
 systemctl enable cove-agent.socket cove-agent.service cove-journald-machineid-refresh.service \
     fstrim.timer ssh.service >/dev/null 2>&1
 systemctl unmask fstrim.service fstrim.timer >/dev/null 2>&1 || true

@@ -25,7 +25,7 @@ done
 for u in serial-getty@ttyS0.service ssh.socket cloud-init-main.service systemd-resolved.service; do
     want "$u running" no "$(systemctl is-active --quiet $u && echo yes || echo no)"
 done
-want "kernel" "$(basename "$(readlink -f /boot/vmlinuz)" | sed s/vmlinuz-//)" "$(uname -r)"
+want "kernel" "$(cd /boot && echo vmlinuz-* | sed s/^vmlinuz-//)" "$(uname -r)"
 want "root" /dev/vda1 "$(findmnt -no SOURCE /)"
 want "kernel.sysrq" 1 "$(sysctl -n kernel.sysrq)"
 # Also after udev goes over its devices again.

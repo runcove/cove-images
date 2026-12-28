@@ -1,0 +1,3 @@
+// The kernel's updates come from backports, so unattended-upgrades takes that suite too.
+// /etc/apt/preferences.d/cove-kernel leaves only the kernel in it.
+Unattended-Upgrade::Origins-Pattern { "origin=Debian Backports,codename=${distro_codename}-backports"; };
