@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """list.py: every program in an image with its licence, from the image itself.
 
-Usage: list.py <folder> > packages.tsv      <folder> is the image's file tree, or a part of it
+Usage: list.py [--image <name>] <folder> > packages.tsv      <folder> is the image's file tree, or a part of it
                                             with /usr/share/doc and /var/lib/dpkg/status
-       list.py --disk <golden.raw> > packages.tsv      (needs debugfs and about 60 MB)
+       list.py [--image <name>] --disk <golden.raw> > packages.tsv      (needs debugfs and about 60 MB)
 
-Ubuntu's packages come from dpkg's list and their copyright files; what is not a package comes
+<name> is the image's folder here; without it, ubuntu-2604-slim. The distribution's packages come from dpkg's list and their copyright files; what is not a package comes
 from downloads.tsv beside this script, which must name every tool of the pins. A copyright file
 in the machine-readable form gives the licences by name; for the others the list names the
 licence texts it refers to, or says that the text has to be read. A package without a copyright
@@ -85,9 +85,13 @@ def rows(tree):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--image", choices=sorted(p.parent.name for p in HERE.glob("*/built-in-sources.tsv")))
     ap.add_argument("--disk", action="store_true")
     ap.add_argument("path", type=pathlib.Path)
     args = ap.parse_args()
+    if args.image:
+        global BUILT_IN
+        BUILT_IN = HERE / args.image / "built-in-sources.tsv"
     pinned = {line.split("\t")[0] for line in (PINS / "licences.tsv").read_text().splitlines()}
     known = {line.split("\t")[0] for line in (HERE / "downloads.tsv").read_text().splitlines()[1:]}
     if pinned ^ (known - {"cove-agent"}):
