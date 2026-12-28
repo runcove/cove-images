@@ -2,13 +2,14 @@
 """pack.py: write an image folder as an OCI image layout, unsigned, in cove's box format.
 
 Usage: pack.py --image <folder> --out <folder> --name <name> --version <YYYY-MM-DD[.N]> --os-version <version>
-               --created <unix time>
+               --description <text> --licences <SPDX expression> --source <address> --created <unix time>
 
 <image> is what build.sh wrote: golden.raw, vmlinuz, initrd.img, boot_cmdline, sources.json. The
 layout holds one index, named by the version, with one variant (Linux, amd64, Cloud Hypervisor):
 a config that names the checksum of every part as cove stores it, then the disk, its chunk index,
 the kernel and the initrd. The disk is cut where its content says so (FastCDC), and each chunk is
-a zstd frame of its own, so a server fetches only what changed since the image it has. Needs
+a zstd frame of its own, so a server fetches only what changed since the image it has. The index
+also has the three texts a registry shows, up to 512 characters each. Needs
 Python 3.14 and numpy. Prints the index digest.
 """
 import argparse
@@ -91,7 +92,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("image", "out"):
         ap.add_argument(f"--{name}", type=pathlib.Path, required=True)
-    for name in ("name", "version"):
+    for name in ("name", "version", "description", "licences", "source"):
         ap.add_argument(f"--{name}", required=True)
     ap.add_argument("--os-version", required=True)
     ap.add_argument("--created", type=int, required=True)
@@ -99,6 +100,9 @@ def main():
     args = ap.parse_args()
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(\.\d+)?", args.version) or not re.fullmatch(r"[a-z0-9-]+", args.name):
         sys.exit("pack: the name or the version does not have the format's form")
+    for name in ("description", "licences", "source"):
+        if not 0 < len(getattr(args, name).strip()) <= 512:
+            sys.exit(f"pack: the {name} must have 1 to 512 characters")
     blobs = args.out / "blobs/sha256"
     blobs.mkdir(parents=True)
 
@@ -158,6 +162,8 @@ def main():
     created = datetime.datetime.fromtimestamp(args.created, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     index = document({"schemaVersion": 2, "mediaType": f"{OCI}.index.v1+json", "manifests": [variant], "annotations": {
         "dev.runcove.box.name": args.name, "org.opencontainers.image.created": created,
+        "org.opencontainers.image.description": args.description, "org.opencontainers.image.licenses": args.licences,
+        "org.opencontainers.image.source": args.source,
         "org.opencontainers.image.revision": sources["recipe_commit"].partition("+")[0], "org.opencontainers.image.version": args.version}},
         f"{OCI}.index.v1+json")
     (args.out / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}')

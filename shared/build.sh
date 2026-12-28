@@ -116,5 +116,6 @@ log "image: $G"; ls -ls "$G"
 [[ "$LAYOUT" -eq 1 ]] || exit 0
 rm -rf "$STATE/layout"
 python3 "$HERE/tools/pack.py" --image "$G" --out "$STATE/layout" --name "$IMAGE_NAME" --version "$label" --os-version "$OS_VERSION" \
+    --description "$IMAGE_DESCRIPTION" --licences "$IMAGE_LICENCES" --source "$IMAGE_SOURCE" \
     --created "$SOURCE_DATE_EPOCH" > "$STATE/digest"
 log "layout, unsigned: $STATE/layout $(cat "$STATE/digest")"

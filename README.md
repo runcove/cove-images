@@ -7,8 +7,13 @@ Ubuntu's base system, common command-line tools (git, a C compiler, Python, ripg
 an SSH server that takes keys only, and cove's guest agent. It has **no** SSH key, password or login
 besides root, which is locked: cove adds your key when it makes a VM.
 
-An image's address is `cove-` and the system it is based on: `cove-ubuntu-2604-slim`. It is cove's own image based on
-Ubuntu 26.04, not one of Canonical's. Inside, and in cove, its name is `ubuntu-2604-slim`.
+## The images
+
+### `cove-ubuntu-2604-slim`
+
+Ubuntu 26.04, small. It is cove's own image based on Ubuntu, not one of Canonical's. Its public address has `cove-` in
+front; inside, and in cove, its name is `ubuntu-2604-slim`. One program in it is
+[not open source](LICENCES.md#hashicorp-vault-is-not-open-source).
 
 **State:** the first image is out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2604-slim:2026-12-28`, with the checksum
 `sha256:cc7eddca6b525ea0f288c5b71c13c7c6dca8a84dca38084e3adb775eb767479a`. Anybody can fetch it without a login.
@@ -42,7 +47,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `shared/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
 | `shared/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
 | `ubuntu-2604-slim/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
-| `ubuntu-2604-slim/image.env` | what the shared scripts need to know about this image: its name, which is also the folder's, its system, its kernel package |
+| `ubuntu-2604-slim/image.env` | what the shared scripts need to know about this image: its name, which is also the folder's, its system, its kernel package, and the description, licences and source that a registry shows |
 | `shared/agent.env` | the guest agent to build with: version, and folder or address and checksum of each file |
 | `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
 | `licences/sources.py` | downloads the source package of every Ubuntu package in an image, checked against the archive's signature |
