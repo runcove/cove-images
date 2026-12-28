@@ -43,3 +43,38 @@ ignore:
       name: wheel
       version: 0.45.1
       location: "**/setuptools/_vendor/**"
+  # Inside Vault 2.2.3, its newest release. Since 2026-12-28; look again by 2027-01-28 and at every new Vault.
+  # Apache Thrift: Vault's program has none of the code that reads or writes Thrift data (no protocol, no transport), and
+  # these five faults are in that code. Only the library's version number, its error types and its start-up are there.
+  - vulnerability: CVE-2026-63772
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  - vulnerability: CVE-2026-66055
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  - vulnerability: CVE-2026-82458
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  - vulnerability: CVE-2026-83663
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  - vulnerability: CVE-2026-94637
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  # consul-template: repaired in 0.43.0. Vault has the state of 2026-09-28, which carries the repair already but is numbered
+  # lower; between the two, only the Go version, the libraries it asks for and a list of signals differ.
+  - vulnerability: CVE-2026-87993
+    package:
+      name: github.com/hashicorp/consul-template
+      version: v0.42.2-0.20260928065529-0a3d8a62f7ab
+      location: "**/usr/local/bin/vault"
