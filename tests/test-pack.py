@@ -12,7 +12,7 @@ import unittest
 from compression import zstd
 
 sys.dont_write_bytecode = True
-PACK = pathlib.Path(__file__).resolve().parent.parent / "ubuntu-2604-slim/tools/pack.py"
+PACK = pathlib.Path(__file__).resolve().parent.parent / "shared/tools/pack.py"
 spec = importlib.util.spec_from_file_location("pack", PACK)
 pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
@@ -54,7 +54,9 @@ class Pack(unittest.TestCase):
             sums = {k: hashlib.sha256(files[f]).hexdigest() for k, f in (("rootfs", "golden.raw"), ("kernel", "vmlinuz"), ("initrd", "initrd.img"))}
             record = {"recipe_commit": "a" * 40, "agent_version": "1.2.3", "agent_sha256": "b" * 64} | {f"{k}_sha256": v for k, v in sums.items()}
             (image / "sources.json").write_text(json.dumps(record))
-            run = [sys.executable, PACK, "--image", image, "--name", "x-1", "--version", "2026-01-02", "--created", "1767312000", "--out"]
+            texts = {"description": "What it is, in a sentence.", "licences": "MIT AND ISC", "source": "https://example.com/x"}
+            run = [sys.executable, PACK, "--image", image, "--name", "x-1", "--version", "2026-01-02", "--os-version", "12.3", "--created", "1767312000",
+                   *(a for k, v in texts.items() for a in (f"--{k}", v)), "--out"]
             digest = subprocess.run([*run, out], check=True, capture_output=True, text=True).stdout.strip()
 
             def blob(entry):
@@ -63,12 +65,20 @@ class Pack(unittest.TestCase):
                 return data
             top = json.loads((out / "index.json").read_text())["manifests"][0]
             self.assertEqual(top["digest"], digest)
-            variant = json.loads(blob(json.loads(blob(top))["manifests"][0]))
+            index = json.loads(blob(top))
+            self.assertEqual({k: index["annotations"][f"org.opencontainers.image.{k}"] for k in ("description", "licenses", "source")},
+                             {"licenses" if k == "licences" else k: v for k, v in texts.items()})
+            entry = index["manifests"][0]
+            self.assertEqual(entry["platform"], {"architecture": "amd64", "os": "linux", "os.version": "12.3"})
+            variant = json.loads(blob(entry))
             disk, _, kernel, initrd = (blob(e) for e in variant["layers"])
             self.assertEqual((zstd.decompress(disk), kernel, initrd), tuple(files.values()))
             self.assertEqual(json.loads(blob(variant["config"]))["layers"]["rootfs"], {"digest": f"sha256:{sums['rootfs']}", "size": 4 << 20})
             again = subprocess.run([*run, pathlib.Path(t, "again")], check=True, capture_output=True, text=True).stdout.strip()
             self.assertEqual(again, digest)
+            for name, value in (("description", ""), ("description", "x" * 513), ("licences", " "), ("source", "")):
+                refused = subprocess.run([*run, pathlib.Path(t, "refused"), f"--{name}", value], check=False, capture_output=True, text=True)
+                self.assertEqual((refused.returncode, refused.stderr), (1, f"pack: the {name} must have 1 to 512 characters\n"))
             (image / "vmlinuz").write_bytes(b"other")
             self.assertNotEqual(subprocess.run([*run, pathlib.Path(t, "third")], check=False, capture_output=True).returncode, 0)
 

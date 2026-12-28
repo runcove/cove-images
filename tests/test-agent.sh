@@ -2,7 +2,7 @@
 # test-agent.sh: agent.sh takes the right files, from a folder and from addresses, and refuses a
 # changed, a missing and an unnamed one. The files are made up; no network.
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")/../ubuntu-2604-slim" && pwd)"
+HERE="$(cd "$(dirname "$0")/../shared" && pwd)"
 T="$(mktemp -d)" && [ -d "$T" ] || exit 1
 trap 'rm -rf "$T"' EXIT
 bad=0

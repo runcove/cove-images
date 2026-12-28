@@ -19,13 +19,13 @@ want() { # <what> <expected> <actual>
 }
 systemctl is-system-running --wait >/dev/null
 want "failed units" "" "$(systemctl --failed --plain --no-legend | awk '{print $1}' | tr '\n' ' ')"
-for u in multi-user.target cove-agent.service ssh.service systemd-networkd.service cove-console.service; do
+for u in multi-user.target cove-agent.service ssh.service systemd-networkd.service cove-console.service systemd-timesyncd.service; do
     want "$u" active "$(systemctl is-active $u)"
 done
-for u in serial-getty@ttyS0.service ssh.socket cloud-init-main.service systemd-resolved.service; do
+for u in serial-getty@ttyS0.service ssh.socket cloud-init-main.service systemd-resolved.service systemd-time-wait-sync.service; do
     want "$u running" no "$(systemctl is-active --quiet $u && echo yes || echo no)"
 done
-want "kernel" "$(basename "$(readlink -f /boot/vmlinuz)" | sed s/vmlinuz-//)" "$(uname -r)"
+want "kernel" "$(cd /boot && echo vmlinuz-* | sed s/^vmlinuz-//)" "$(uname -r)"
 want "root" /dev/vda1 "$(findmnt -no SOURCE /)"
 want "kernel.sysrq" 1 "$(sysctl -n kernel.sysrq)"
 # Also after udev goes over its devices again.
@@ -35,8 +35,10 @@ want "read-ahead of the disk" 256 "$(cat /sys/block/vda/queue/read_ahead_kb)"
 want "udev rules that failed" 0 "$(journalctl -b --no-pager -o cat | grep -c 'cove.*\.rules.*\(Could not\|Failed\)')"
 want "version" "$cove_version" "$(cat /etc/cove/version)"
 want "swap" /dev/zram0 "$(swapon --noheadings --show=NAME)"
+want "vault runs" yes "$(vault version 2>&1 | grep -q "^Vault v[0-9]" && echo yes || echo no)"
 want "machine-id length" 32 "$(tr -d '\n' < /etc/machine-id | wc -c)"
 want "ssh host keys made" yes "$(ls /etc/ssh/ssh_host_ed25519_key >/dev/null 2>&1 && echo yes || echo no)"
+want "sshd, signing in by GSSAPI" "gssapiauthentication no" "$(/usr/sbin/sshd -T 2>&1 | grep "^gssapiauthentication ")"
 want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"
 if [ "$gib" -gt 0 ]; then
     growpart /dev/vda 1 && resize2fs /dev/vda1

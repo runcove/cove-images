@@ -1,10 +1,10 @@
 #!/bin/bash
-# drop-package-files.sh <tree>: remove from an unpacked disk every file that is, byte for byte, one of an
-# Ubuntu package, and the compiled copies Python made of those. What stays is what the search for secrets
+# drop-package-files.sh <tree>: remove from an unpacked disk every file that is, byte for byte, one of a
+# package, and the compiled copies Python made of those. What stays is what the search for secrets
 # has to read. Works on a copy: the tree is of no use for anything else afterwards.
 set -euo pipefail
 cd "${1:?usage: drop-package-files.sh <tree>}"
-[ -s var/lib/dpkg/status ] || { echo "drop-package-files: no Ubuntu disk in $1" >&2; exit 1; }
+[ -s var/lib/dpkg/status ] || { echo "drop-package-files: no disk with packages in $1" >&2; exit 1; }
 shopt -s nullglob
 list="$(mktemp)"; trap 'rm -f "$list"' EXIT
 # md5sum fails when any file differs or is missing, and both are normal here.

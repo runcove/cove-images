@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """list.py: every program in an image with its licence, from the image itself.
 
-Usage: list.py <folder> > packages.tsv      <folder> is the image's file tree, or a part of it
+Usage: list.py [--image <name>] <folder> > packages.tsv      <folder> is the image's file tree, or a part of it
                                             with /usr/share/doc and /var/lib/dpkg/status
-       list.py --disk <golden.raw> > packages.tsv      (needs debugfs and about 60 MB)
+       list.py [--image <name>] --disk <golden.raw> > packages.tsv      (needs debugfs and about 60 MB)
 
-Ubuntu's packages come from dpkg's list and their copyright files; what is not a package comes
+<name> is the image's folder here; without it, ubuntu-2604-slim. The distribution's packages come from dpkg's list and their copyright files; what is not a package comes
 from downloads.tsv beside this script, which must name every tool of the pins. A copyright file
 in the machine-readable form gives the licences by name; for the others the list names the
 licence texts it refers to, or says that the text has to be read. A package without a copyright
@@ -21,7 +21,8 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-PINS = HERE.parent / "ubuntu-2604-slim/mkosi.images/slim/pins"
+PINS = HERE.parent / "shared/slim/pins"
+BUILT_IN = HERE / "ubuntu-2604-slim/built-in-sources.tsv"
 
 
 def text_of(doc, name, depth=0):
@@ -76,7 +77,7 @@ def rows(tree):
         yield name, version, f"{source} {source_version.strip('()') or version}", licences(text)
     if missing:
         sys.exit(f"list: no copyright file for {', '.join(missing)}")
-    lines = [line.split("\t") for line in (HERE / "built-in-sources.tsv").read_text().splitlines() if not line.startswith("#")]
+    lines = [line.split("\t") for line in BUILT_IN.read_text().splitlines() if not line.startswith("#")]
     known = {(package, source, version) for packages, source, version, *_ in lines for package in packages.split(", ")}
     if unknown := sorted({f"{s} {v} (in {p})" for p, s, v in built - known if (s, v) not in sources}):
         sys.exit(f"list: built into a package, but not in built-in-sources.tsv: {', '.join(unknown)}")
@@ -84,9 +85,13 @@ def rows(tree):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--image", choices=sorted(p.parent.name for p in HERE.glob("*/built-in-sources.tsv")))
     ap.add_argument("--disk", action="store_true")
     ap.add_argument("path", type=pathlib.Path)
     args = ap.parse_args()
+    if args.image:
+        global BUILT_IN
+        BUILT_IN = HERE / args.image / "built-in-sources.tsv"
     pinned = {line.split("\t")[0] for line in (PINS / "licences.tsv").read_text().splitlines()}
     known = {line.split("\t")[0] for line in (HERE / "downloads.tsv").read_text().splitlines()[1:]}
     if pinned ^ (known - {"cove-agent"}):

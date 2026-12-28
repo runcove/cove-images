@@ -6,13 +6,16 @@ No image and no network. The names below are made up.
 import copy
 import importlib.util
 import pathlib
+import re
 import sys
 import unittest
 
 sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location("build_record", pathlib.Path(__file__).resolve().parent.parent / "ubuntu-2604-slim/tools/build-record.py")
+spec = importlib.util.spec_from_file_location("build_record", pathlib.Path(__file__).resolve().parent.parent / "shared/tools/build-record.py")
 br = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(br)
+ENV = pathlib.Path(__file__).resolve().parent.parent / "ubuntu-2604-slim/image.env"
+br.FORMS["kernel"] = re.search(r"^KERNEL_FORM='(.*)'$", ENV.read_text(), re.M)[1]
 
 NAMES = {"buildbox-7", "alex"}
 GOOD = {

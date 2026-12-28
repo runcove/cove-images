@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """sources.py: the source packages of an image, from the dated archive its packages came from.
 
-Usage: sources.py [--record <sources.json>] <packages.tsv> --size
-       sources.py [--record <sources.json>] <packages.tsv> --out <folder>
+Usage: sources.py [--image <name>] [--record <sources.json>] <packages.tsv> --size
+       sources.py [--image <name>] [--record <sources.json>] <packages.tsv> --out <folder>
 
-<packages.tsv> is an image's /usr/share/doc/cove-box/packages.tsv, or licences/packages.tsv. The
+<name> is the image's folder here; without it, ubuntu-2604-slim.
+<packages.tsv> is an image's /usr/share/doc/cove-box/packages.tsv, or licences/<image>/packages.tsv. The
 date is Snapshot= in mkosi.conf; with --record it comes from the image's build record, and the
 list must then name exactly the record's packages.
 
 Also fetched: the sources that are built into those packages (dpkg's Built-Using and
-Static-Built-Using), from built-in-sources.tsv beside this script, which names for each the date
+Static-Built-Using), from built-in-sources.tsv in the image's folder here, which names for each the date
 and series of the archive that has it. And the sources of the programs in program-sources.tsv, each checked
 against the size and sha256 there.
 
-The archive's lists of sources are checked against its signature (gpgv, Ubuntu's archive key), and
+The archive's lists of sources are checked against its signature (gpgv, the archive key of Ubuntu or Debian), and
 every file against the size and sha256 in those lists. --size only adds up. --out downloads: each
 source package into a folder of its own, and then sources.tsv, a line per file. A file that is there and
 right is kept, so a run that broke off can be repeated.
@@ -34,13 +35,28 @@ import urllib.error
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
-CONF = HERE.parent / "ubuntu-2604-slim/mkosi.conf"
-BUILT_IN, PROGRAMS = HERE / "built-in-sources.tsv", HERE / "program-sources.tsv"
+PROGRAMS = HERE / "program-sources.tsv"
 DATE = re.compile(r"\d{8}T\d{6}Z")
-BASE = "https://snapshot.ubuntu.com/ubuntu"
-KEYS = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
-SUITES, COMPONENTS = ("resolute", "resolute-updates", "resolute-security"), ("main", "universe")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+~_-]*")
+# For each image: the archive (Debian has its security updates in one of their own), its key, the series, the
+# components, and the field of a series' signed list that holds the series' name.
+ARCHIVES = {
+    "ubuntu-2604-slim": ("https://snapshot.ubuntu.com/ubuntu", None, "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
+                         ("resolute", "resolute-updates", "resolute-security"), ("main", "universe"), "Suite"),
+    "debian-13-slim": ("https://snapshot.debian.org/archive/debian", "https://snapshot.debian.org/archive/debian-security",
+                       "/usr/share/keyrings/debian-archive-keyring.gpg",
+                       ("trixie", "trixie-updates", "trixie-backports", "trixie-security"), ("main",), "Codename"),
+}
+
+
+def use(image):
+    """Work on this image from here on."""
+    global IMAGE, CONF, BUILT_IN, BASE, SECURITY, KEYS, SUITES, COMPONENTS, SERIES
+    IMAGE, CONF, BUILT_IN = image, HERE.parent / image / "mkosi.conf", HERE / image / "built-in-sources.tsv"
+    BASE, SECURITY, KEYS, SUITES, COMPONENTS, SERIES = ARCHIVES[image]
+
+
+use("ubuntu-2604-slim")
 
 
 def fetch(url, path):
@@ -61,7 +77,7 @@ def fetch(url, path):
 
 
 def signed(path):
-    """The text of a signed file, only if Ubuntu's archive key signed it."""
+    """The text of a signed file, only if the archive's key signed it."""
     done = subprocess.run(["gpgv", "--keyring", KEYS, "--output", "-", path], capture_output=True, check=False)
     if done.returncode:
         sys.exit(f"sources: the archive's signature is not good: {done.stderr.decode(errors='replace').strip()[-300:]}")
@@ -82,24 +98,25 @@ def stanzas(text):
             yield fields
 
 
-def index(snapshot, suites=SUITES):
-    """{(source, version): (folder in the archive, {file: (size, sha256)})} of these series."""
+def index(snapshot, suites=None):
+    """{(source, version): (its folder's address, {file: (size, sha256)})} of these series."""
     found = {}
     with tempfile.TemporaryDirectory() as t:
         part = pathlib.Path(t, "part")
-        for suite in suites:
-            fetch(f"{BASE}/{snapshot}/dists/{suite}/InRelease", part)
+        for suite in suites or SUITES:
+            root = f"{SECURITY if SECURITY and suite.endswith('-security') else BASE}/{snapshot}"
+            fetch(f"{root}/dists/{suite}/InRelease", part)
             release = next(stanzas(signed(part)))
-            if release["Suite"] != [suite]:
-                sys.exit(f"sources: the archive gave {release['Suite']} for {suite}")
+            if release[SERIES] != [suite]:
+                sys.exit(f"sources: the archive gave {release[SERIES]} for {suite}")
             sums = {name: (int(size), sha) for sha, size, name in (line.split() for line in release["SHA256"][1:])}
             for component in COMPONENTS:
                 name = f"{component}/source/Sources.xz"
-                if fetch(f"{BASE}/{snapshot}/dists/{suite}/{name}", part) != sums[name]:
+                if fetch(f"{root}/dists/{suite}/{name}", part) != sums[name]:
                     sys.exit(f"sources: {suite}/{name} is not the file the archive signed")
                 for s in stanzas(lzma.decompress(part.read_bytes()).decode()):
                     files = {name: (int(size), sha) for sha, size, name in (line.split() for line in s["Checksums-Sha256"][1:])}
-                    entry = (s["Directory"][0], files)
+                    entry = (f"{root}/{s['Directory'][0]}", files)
                     if found.setdefault((s["Package"][0], s["Version"][0]), entry)[1] != files:
                         sys.exit(f"sources: the archive has two different {s['Package'][0]} {s['Version'][0]}")
     return found
@@ -132,16 +149,21 @@ def rows(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("packages", type=pathlib.Path)
+    ap.add_argument("--image", choices=sorted(ARCHIVES), default=IMAGE)
     ap.add_argument("--record", type=pathlib.Path)
     what = ap.add_mutually_exclusive_group(required=True)
     what.add_argument("--size", action="store_true")
     what.add_argument("--out", type=pathlib.Path)
     args = ap.parse_args()
+    if args.image != IMAGE:
+        use(args.image)
 
     sources, packages = wanted(args.packages)
     snapshot = re.search(r"^Snapshot=(.*)$", CONF.read_text(), re.M)[1]
     if args.record:
         record = json.loads(args.record.read_text())
+        if record.get("recipe", IMAGE) != IMAGE:
+            sys.exit(f"sources: the build record is that of {record['recipe']}; give --image {record['recipe']}")
         snapshot = record["archive_snapshot"]
         if other := packages ^ {(p["name"], p["version"]) for p in record["packages"]}:
             sys.exit(f"sources: the list and the build record differ: {' '.join(min(other))}")
@@ -151,7 +173,7 @@ def main():
     archive = index(snapshot)
     if missing := [" ".join(s) for s in sources if s not in archive]:
         sys.exit(f"sources: not in the archive of {snapshot}: {', '.join(missing)}")
-    found = {s: (snapshot, *archive[s]) for s in sources}
+    found = {s: archive[s] for s in sources}
     names, older = {package for package, _ in packages}, {}
     for row in rows(BUILT_IN):
         pair = row["source"], row["version"]
@@ -164,9 +186,9 @@ def main():
             older[date, suite] = index(date, (suite,))
         if pair not in older[date, suite]:
             sys.exit(f"sources: not in the archive of {date} {suite}: {' '.join(pair)}")
-        found[pair] = (date, *older[date, suite][pair])
-    lines = [(s, v, name, *entry) for (s, v), (_, _, files) in sorted(found.items()) for name, entry in sorted(files.items())]
-    urls = {(s, v, name): f"{BASE}/{date}/{folder}/{name}" for (s, v), (date, folder, files) in found.items() for name in files}
+        found[pair] = older[date, suite][pair]
+    lines = [(s, v, name, *entry) for (s, v), (_, files) in sorted(found.items()) for name, entry in sorted(files.items())]
+    urls = {(s, v, name): f"{folder}/{name}" for (s, v), (folder, files) in found.items() for name in files}
     for row in rows(PROGRAMS):
         key = f"program-{row['source']}", row["version"], row["url"].rpartition("/")[2]
         lines.append((*key, int(row["size"]), row["sha256"]))

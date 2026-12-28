@@ -1,17 +1,25 @@
-# Builds the image, tests it and scans it. Runs for every pull request, and publish.yml calls it
-# for main. It has no right to sign or to write packages, whoever starts it.
+# Builds images, tests and scans them: for a pull request those it changes something for, and for main
+# the one that publish.yml names. It has no right to sign or to write packages, whoever starts it.
+#
+# main's rules require two checks by name: "Scripts, workflows and names" and "Build, start and scan the
+# image". So the names of these two jobs must stay, and neither may have a matrix or be skipped.
 name: build
 
 on:
   pull_request:
   workflow_call:
+    inputs:
+      image:
+        description: The image to build, by its folder's name
+        type: string
+        required: true
     outputs:
       digest:
         description: The checksum of the finished image (its index)
-        value: ${{ jobs.image.outputs.digest }}
+        value: ${{ jobs.build.outputs.digest }}
       version:
         description: The image's date label
-        value: ${{ jobs.image.outputs.version }}
+        value: ${{ jobs.build.outputs.version }}
 
 permissions: {}
 
@@ -21,7 +29,8 @@ defaults:
     shell: bash
 
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
+  # With the image's name: publish.yml calls this once for each, and they would cancel each other.
+  group: build-${{ github.workflow }}-${{ github.ref }}-${{ inputs.image }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -38,7 +47,8 @@ jobs:
       - name: Tools
         run: |
           apt-get -q update
-          apt-get -q install -y --no-install-recommends ca-certificates curl git fdisk e2fsprogs python3 python3-numpy shellcheck yamllint
+          apt-get -q install -y --no-install-recommends ca-certificates curl git jq fdisk e2fsprogs \
+            python3 python3-numpy python3-yaml shellcheck yamllint
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -55,7 +65,7 @@ jobs:
           "$RUNNER_TEMP/bin/zizmor" --offline .github/workflows
       - name: Tests
         run: |
-          python3 ubuntu-2604-slim/tools/update-pins.py --check
+          python3 shared/tools/update-pins.py --check
           python3 tests/test-build-record.py
           python3 tests/test-pack.py
           tests/test-image-check.sh
@@ -63,20 +73,54 @@ jobs:
           tests/test-agent.sh
           python3 tests/test-sources.py
           python3 tests/test-libraries.py
+          python3 tests/test-workflows.py
+          tests/test-changed.sh
           tests/test-check-public.sh
           tests/check-public.sh
 
-  image:
-    name: Build, start and scan the image
-    needs: checks
+  images:
+    name: Which images to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.images.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request is checked out as its merge with main: the commit before is main's.
+          fetch-depth: 2
+      - id: images
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          if [ -n "$IMAGE" ]; then
+            images="$(jq -cn '$ARGS.positional' --args "$IMAGE")"
+          else
+            images="$(.github/changed.sh HEAD^1)"
+          fi
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.image }}
+    needs: [checks, images]
+    if: needs.images.outputs.images != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.images) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
       contents: read
+    # Called by publish.yml there is one image, so these are that image's.
     outputs:
       digest: ${{ steps.result.outputs.digest }}
       version: ${{ steps.result.outputs.version }}
     env:
+      IMAGE: ${{ matrix.image }}
       STATE: /mnt/state
       # The host name inside the build container: a name of its own, so that a search finds it.
       BUILD_CONTAINER: cove-image-build-container
@@ -87,7 +131,7 @@ jobs:
           # Every commit: the date label counts those of one day.
           fetch-depth: 0
       - name: The guest agent, from a published cove release
-        run: ubuntu-2604-slim/tools/agent.sh "$RUNNER_TEMP/agent"
+        run: shared/tools/agent.sh "$RUNNER_TEMP/agent"
       - name: Build machine
         run: |
           # The machine's own disk, thrown away with it: tools that no step here uses make room.
@@ -107,21 +151,21 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /mnt/state/pkgcache
-          key: packages-${{ hashFiles('ubuntu-2604-slim/mkosi.conf', 'ubuntu-2604-slim/mkosi.images/slim/mkosi.conf') }}
+          key: packages-${{ matrix.image }}-${{ hashFiles(format('{0}/**/mkosi.conf', matrix.image)) }}
       - name: Build
         run: |
-          . ubuntu-2604-slim/agent.env
+          . shared/agent.env
           # --privileged: mkosi makes namespaces and loop-free mounts of its own. The container is
           # thrown away with the machine, and this job holds no secret and no right to write.
           docker run --rm --privileged --hostname "$BUILD_CONTAINER" -v "$PWD:/repo:ro" -v "$STATE:/state" \
             -v "$RUNNER_TEMP/agent:/agent:ro" builder \
-            /repo/ubuntu-2604-slim/build.sh --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
+            /repo/shared/build.sh "$IMAGE" --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
             --agent-notices /agent --cove-version "$COVE_VERSION" --state /state
           sudo chown -R "$(id -u):$(id -g)" "$STATE/image" "$STATE/layout" "$STATE/digest" "$STATE/pkgcache"
           df -h "$STATE"
       - name: Start test
         run: |
-          . ubuntu-2604-slim/agent.env
+          . shared/agent.env
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" -e COVE_VERSION="$COVE_VERSION" \
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/boot-test.sh /image 1500 12
@@ -136,10 +180,10 @@ jobs:
           sudo chmod -R u+rwX "$STATE/tree"
       - name: Licences
         run: |
-          licences/list.py "$STATE/tree" > "$RUNNER_TEMP/packages.tsv"
-          diff -u licences/packages.tsv "$RUNNER_TEMP/packages.tsv" > "$RUNNER_TEMP/packages.diff" || true
+          licences/list.py --image "$IMAGE" "$STATE/tree" > "$RUNNER_TEMP/packages.tsv"
+          diff -u "licences/$IMAGE/packages.tsv" "$RUNNER_TEMP/packages.tsv" > "$RUNNER_TEMP/packages.diff" || true
           {
-            echo '### Packages that differ from licences/packages.tsv'
+            echo "### Packages that differ from licences/$IMAGE/packages.tsv"
             echo '```'
             head -c 60000 "$RUNNER_TEMP/packages.diff"
             echo '```'
@@ -150,7 +194,7 @@ jobs:
           "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on high -o table
       - name: Scan for secrets
         run: |
-          # Everything but the files of Ubuntu's packages: they are public, and their documentation has
+          # Everything but the files of packages: they are public, and their documentation has
           # example keys. This removes them from the copy.
           .github/drop-package-files.sh "$STATE/tree"
           [ -s "$STATE/tree/etc/passwd" ]
@@ -170,12 +214,12 @@ jobs:
           version="$(jq -r '.manifests[0].annotations["org.opencontainers.image.ref.name"]' "$STATE/layout/index.json")"
           [[ "$version" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
           { echo "digest=$digest"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
-          echo "Image \`$version\`, \`$digest\`, not signed" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image \`$IMAGE\` \`$version\`, \`$digest\`, not signed" >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the image
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: layout
+          name: layout-${{ matrix.image }}
           path: /mnt/state/layout
           retention-days: 5
           compression-level: 0
@@ -185,4 +229,25 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /mnt/state/pkgcache
-          key: packages-${{ hashFiles('ubuntu-2604-slim/mkosi.conf', 'ubuntu-2604-slim/mkosi.images/slim/mkosi.conf') }}
+          key: packages-${{ matrix.image }}-${{ hashFiles(format('{0}/**/mkosi.conf', matrix.image)) }}
+
+  # The check that main's rules require, also when no image had to be built. It always runs: GitHub counts a
+  # skipped job as passed, and that would let a build through whose first jobs failed.
+  image:
+    name: Build, start and scan the image
+    needs: [checks, images, build]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every image that had to be built was built
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          LIST: ${{ needs.images.result }}
+          IMAGES: ${{ needs.images.outputs.images }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "checks: $CHECKS, list: $LIST, images: $IMAGES, builds: $BUILD"
+          [[ "$CHECKS" == success && "$LIST" == success ]]
+          if [[ "$IMAGES" == '[]' ]]; then [[ "$BUILD" == skipped ]]; else [[ "$BUILD" == success ]]; fi

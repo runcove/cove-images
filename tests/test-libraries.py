@@ -63,6 +63,11 @@ class Libraries(unittest.TestCase):
         source, given = texts(crate({}), exceptions={("one", "1.0.0"): ("", "", "only the word MIT")})
         self.assertEqual((source, given), ("exception", [b"one 1.0.0: only the word MIT\n"]))
 
+    def test_licence_written_in_markdown(self):
+        text = b"Apache License\n==============\n\n_Version 2.0, January 2004_\n\n### Terms and Conditions for use, reproduction\n"
+        self.assertEqual(lib.kinds(text), {"Apache-2.0"})
+        self.assertEqual(lib.kinds(POINTER), set())
+
     def test_declared_licence(self):
         have = {"MIT", "BSD"}
         for declared, answer in {"MIT": True, "Apache-2.0": False, "MIT/Apache-2.0": True, "MIT AND Apache-2.0": False,
@@ -87,6 +92,14 @@ class Libraries(unittest.TestCase):
         self.assertEqual(lib.go_modules(listing, "b v1 h1:b\n"), ("go1.27.5", [("a", "v1", "h1:a"), ("b", "v1", "h1:b"), ("d", "v2", "h1:d")]))
         with self.assertRaisesRegex(lib.Gap, "b v1 has no checksum"):
             lib.go_modules(listing, "")
+        # A module of the program's own source has no checksum; one of somebody else needs it.
+        self.assertEqual(lib.go_modules(listing + "\tdep\tx/api\t(devel)\n", "b v1 h1:b\n"), lib.go_modules(listing, "b v1 h1:b\n"))
+        with self.assertRaisesRegex(lib.Gap, "y/api .devel. has no checksum"):
+            lib.go_modules(listing + "\tdep\ty/api\t(devel)\n", "b v1 h1:b\n")
+
+    def test_source_of_vault(self):
+        self.assertEqual(lib.source_of("https://releases.hashicorp.com/vault/1.2.3/vault_1.2.3_linux_amd64.zip"),
+                         ("v1.2.3", "https://codeload.github.com/hashicorp/vault/tar.gz/refs/tags/v1.2.3"))
 
     def test_packed_file_and_pins(self):
         name = lib.identity(MIT)

@@ -1,0 +1,86 @@
+#!/bin/bash
+# Network installs that are not distro packages: mise and its tools, uv and its tools, Vault,
+# a current pip. Runs in the image after the packages; mkosi's incremental cache
+# keeps the result, so an unchanged layer never downloads these again.
+# pins/ says which version and which bytes, and anything else fails the build.
+set -euo pipefail
+[[ "$1" == final ]] || exit 0
+export PATH="/usr/local/bin:$PATH" HOME=/root MISE_YES=1 MISE_DATA_DIR=/usr/local/share/mise MISE_GLOBAL_CONFIG_FILE=/etc/mise/config.toml
+umask 022
+retry() { local i; for i in 1 2 3; do "$@" && return 0; sleep $((i * 5)); done; return 1; }
+
+PINS="$SRCDIR/shared/slim/pins"
+# shellcheck source=/dev/null
+. "$PINS/choices.env"
+# shellcheck source=/dev/null
+. "$PINS/downloads.env"
+tmp="$(mktemp -d)" && [ -e "$tmp" ] || { echo "mkosi.prepare: mktemp failed" >&2; exit 1; }
+fetch() { # <url> <sha256> <file>
+    retry curl -fsSL --proto =https --proto-redir =https -o "$3" "$1"
+    echo "$2  $3" | sha256sum -c --quiet - || { echo "$1 is not the pinned file" >&2; exit 1; }
+}
+
+# pip new enough for the relative cooldown in /etc/pip.conf, which an older one cannot read
+PIP_CONFIG_FILE=/dev/null retry pip3 install -q --require-hashes --no-deps --only-binary :all: --ignore-installed \
+    --break-system-packages --root-user-action=ignore -r "$PINS/pip.txt"
+
+fetch "$MISE_URL" "$MISE_SHA256" "$tmp/mise"
+install -m 0755 "$tmp/mise" /usr/local/bin/mise
+# The lock is there for these installs only: with it, mise takes the locked URL and checksum or
+# fails. A VM's own `mise upgrade` works as usual.
+install -m 0644 "$PINS/mise.lock" /etc/mise/mise.lock
+export MISE_LOCKFILE=1 MISE_LOCKED=1
+mkdir -p "$MISE_DATA_DIR"
+failed=""
+for tool in $(sed -n '/^\[tools\]/,/^\[/{s/^"\{0,1\}\([^ "=]*\)"\{0,1\} *=.*/\1/p}' "$MISE_GLOBAL_CONFIG_FILE"); do
+    ok=0
+    for attempt in 1 2 3; do
+        log="$(mise install "$tool" --yes 2>&1)" || true
+        # mise's exit code is not reliable: assert a non-missing row
+        if mise ls 2>/dev/null | awk -v n="$tool" 'NF && $1 == n { s = 1; if ($0 ~ /\(missing\)/) m = 1 } END { exit !(s && !m) }'; then ok=1; break; fi
+        sleep $((attempt * 5))
+    done
+    [[ $ok -eq 1 ]] || { failed+=" $tool"; printf '%s\n' "--- mise install $tool" "$log" >&2; }
+done
+mise reshim
+rm /etc/mise/mise.lock
+[[ -z "$failed" ]] || { echo "mise tools not installed:$failed" >&2; exit 1; }
+
+fetch "$UV_URL" "$UV_SHA256" "$tmp/uv.tar.gz"
+tar -xzf "$tmp/uv.tar.gz" -C "$tmp" --strip-components=1 --no-same-owner
+install -m 0755 "$tmp/uv" "$tmp/uvx" /usr/local/bin/
+
+# uv's tools for every user, each keeping the cooldown in its receipt
+export UV_TOOL_DIR=/opt/cove/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/opt/cove/uv/python
+mkdir -p "$UV_TOOL_DIR" "$UV_PYTHON_INSTALL_DIR"
+# uv carries the checksum of each Python it installs; the pins say which one that is.
+retry uv python install -q 3.12
+[[ -d "$UV_PYTHON_INSTALL_DIR/cpython-$PYTHON_VERSION-linux-x86_64-gnu" ]] || { echo "uv did not install the pinned Python $PYTHON_VERSION" >&2; exit 1; }
+PIP_CONFIG_FILE=/dev/null retry pip3 download -q --require-hashes --no-deps --only-binary :all: -d "$tmp/wheels" -r "$PINS/uv-tools.txt"
+for tool in $UV_TOOLS; do
+    # From the checked wheel, offline, so a dependency without a pin fails here. The receipt
+    # then names the tool alone, as an install from the index does, and `uv tool upgrade` works.
+    uv tool install -q --offline --python 3.12 --exclude-newer "PT${COOLDOWN_HOURS}H" "$tmp/wheels/${tool//-/_}"-*.whl
+    receipt="$UV_TOOL_DIR/$tool/uv-receipt.toml"
+    sed -i -E "s|(name = \"$tool\"), path = \"[^\"]*\"|\1|" "$receipt"
+    grep -q "requirements = \[{ name = \"$tool\" }\]" "$receipt" && ! grep -q "$tmp" "$receipt" \
+        && grep -qx "exclude-newer-span = \"PT${COOLDOWN_HOURS}H\"" "$receipt" \
+        || { echo "uv tool $tool: its receipt is not the one an install from the index leaves" >&2; cat "$receipt" >&2; exit 1; }
+done
+chmod -R a+rX,go-w /opt/cove/uv "$MISE_DATA_DIR"
+
+fetch "$VAULT_URL" "$VAULT_SHA256" "$tmp/vault.zip"
+python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("vault", sys.argv[2])' "$tmp/vault.zip" "$tmp"
+install -m 0755 "$tmp/vault" /usr/local/bin/vault
+
+# Their licence texts, which most of these downloads leave out. The packages have theirs in
+# /usr/share/doc/<package>/copyright.
+D=/usr/share/doc/cove-tools
+while IFS=$'\t' read -r name file sha url; do
+    mkdir -p "$D/${name##*/}"
+    fetch "$url" "$sha" "$D/${name##*/}/$file"
+done < "$PINS/licences.tsv"
+install -m 0644 "$PINS/licences.tsv" "$D/licences.tsv"
+# The texts of the libraries inside the Go and Rust programs (licences/libraries.py).
+install -m 0644 "$PINS/libraries.txt.xz" "$D/libraries.txt.xz"
+rm -rf "$tmp" /root/.cache

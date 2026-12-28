@@ -21,5 +21,6 @@ ripgrep	MIT OR Unlicense	yes
 sd	MIT	yes	
 starship	ISC	yes	
 uv	MIT OR Apache-2.0	yes	
+vault	BUSL-1.1	yes, with its licence text	not open source: no offer to others that competes with the vendor's paid versions; its LICENSE is in the image
 yq	MIT	yes	
 zoxide	MIT	yes	

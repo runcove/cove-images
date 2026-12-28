@@ -1,37 +1,80 @@
-# The vulnerabilities the build may pass, one each, with the reason and the day to look again.
+# The vulnerabilities the build may pass, one each, with the reason and the day to look again. For every image.
 ignore:
-  # Compares the kernel's bare version with kernel.org's releases and can't see what Ubuntu repaired in it. The
-  # same kernel is also checked as Ubuntu's package, against Ubuntu's own data, and that check stays. It hangs on
-  # the package linux-modules-<version>: without that one in the image, nothing would check the kernel. Since
-  # 2026-12-27; look again when grype reads Ubuntu's repairs for this kind.
+  # Compares the kernel's bare version with kernel.org's releases and can't see what Ubuntu or Debian repaired in
+  # it. The same kernel is also checked as their package, against their own data, and that check stays. It hangs on
+  # the package linux-modules-<version>: without that one in the image, nothing would check the kernel.
+  # For Debian's kernel, which comes from backports, that check misses faults: it compares with the repairs in Debian's
+  # normal, older kernel. So its version is compared with Debian's tracker separately, outside this repository.
+  # Since 2026-12-27; look again when grype reads their repairs for this kind.
   - package:
       type: linux-kernel
   # golang.org/x/text inside duf 0.9.1 and fzf 0.76.0. duf has no newer release, and the newest fzf still has
   # the old library. Since 2026-12-27; look again by 2027-01-27, and at every new release of the two.
+  # In duf the flawed function isn't in the program, only the library's version number is.
   - vulnerability: GO-2026-5970
     package:
       name: golang.org/x/text
       version: v0.22.0
       location: "**/installs/duf/0.9.1/duf"
+  # The same: the flawed function isn't in duf.
   - vulnerability: GO-2026-6629
     package:
       name: golang.org/x/text
       version: v0.22.0
       location: "**/installs/duf/0.9.1/duf"
+  # In fzf the function is there, but it only gets the search words the user types, not file names or lists. At
+  # worst, somebody hangs their own search.
   - vulnerability: GO-2026-5970
     package:
       name: golang.org/x/text
       version: v0.28.0
       location: "**/installs/fzf/0.76.0/fzf"
-  # Copies inside Ubuntu's package python3-setuptools, which Ubuntu repairs or not. Since 2026-12-27; look again
-  # by 2027-01-27.
+  # Copies inside Ubuntu's package python3-setuptools, which Ubuntu repairs or not; Debian's image doesn't have it. Since
+  # 2026-12-27; look again by 2027-01-27.
+  # setuptools carries the function but never calls it.
   - vulnerability: GHSA-58pv-8j8x-9vj2
     package:
       name: jaraco-context
       version: 5.3.0
       location: "**/setuptools/_vendor/**"
+  # Only in wheel's command `unpack`, which setuptools never uses.
   - vulnerability: GHSA-8rrh-rw8j-w5fx
     package:
       name: wheel
       version: 0.45.1
       location: "**/setuptools/_vendor/**"
+  # Inside Vault 2.2.3, its newest release. Since 2026-12-28; look again by 2027-01-28 and at every new Vault.
+  # Apache Thrift: Vault's program has none of the code that reads or writes Thrift data (no protocol, no transport), and
+  # these five faults are in that code. Only the library's version number, its error types and its start-up are there.
+  - vulnerability: CVE-2026-63772
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  - vulnerability: CVE-2026-66055
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  - vulnerability: CVE-2026-82458
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  - vulnerability: CVE-2026-83663
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  - vulnerability: CVE-2026-94637
+    package:
+      name: github.com/apache/thrift
+      version: v0.24.0
+      location: "**/usr/local/bin/vault"
+  # consul-template: repaired in 0.43.0. Vault has the state of 2026-09-28, which carries the repair already but is numbered
+  # lower; between the two, only the Go version, the libraries it asks for and a list of signals differ.
+  - vulnerability: CVE-2026-87993
+    package:
+      name: github.com/hashicorp/consul-template
+      version: v0.42.2-0.20260928065529-0a3d8a62f7ab
+      location: "**/usr/local/bin/vault"

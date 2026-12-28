@@ -3,7 +3,7 @@
 # find. The disks are small ext4 images made from a folder: no root, no mount, no mkosi.
 # Needs sfdisk, mkfs.ext4, debugfs and dpkg.
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")/../ubuntu-2604-slim" && pwd)"
+HERE="$(cd "$(dirname "$0")/../shared" && pwd)" IMAGE="$(cd "$(dirname "$0")/../ubuntu-2604-slim" && pwd)"
 T="$(mktemp -d)" && [ -e "$T" ] || { echo "no temporary folder" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
 bad=0
@@ -19,7 +19,7 @@ expect() {
     printf '%s\n' 'root:*:1::::::' 'daemon:*:1::::::' 'sync:*:1::::::' > etc/shadow
     cp -a "$T/expect/." ./
     echo '127.0.1.1 ubuntu' > etc/hosts
-    mkdir -p var/cache/apparmor/x.0; cp "$HERE/apparmor-features" var/cache/apparmor/x.0/.features; echo p > var/cache/apparmor/x.0/ping
+    mkdir -p var/cache/apparmor/x.0; cp "$IMAGE/apparmor-features" var/cache/apparmor/x.0/.features; echo p > var/cache/apparmor/x.0/ping
     # Names that are none of the check's business.
     mkdir -p var/log/sysstat tmp; touch var/log/wtmp; chmod 1777 tmp
     touch usr/share/doc/authorized_keys.5.gz etc/ssh/ssh_config "usr/share/doc/a b"
@@ -30,7 +30,7 @@ expect() {
     echo 'start=2048, size=16384, type=L' | sfdisk -q --label gpt "$d/disk"
     dd if="$d/fs" of="$d/disk" bs=512 seek=2048 conv=notrunc status=none
     [[ "$1" != broken-disk ]] || dd if=/dev/zero of="$d/disk" bs=512 seek=2048 count=16384 conv=notrunc status=none
-    out="$(python3 "$HERE/tools/image-check.py" --expect "$T/expect" --build-host "${host:-machine-of-the-test}" "${box[@]}" "$d/disk" 2>&1)" || rc=$?
+    out="$(python3 "$HERE/tools/image-check.py" --recipe "$IMAGE" --expect "$T/expect" --build-host "${host:-machine-of-the-test}" "${box[@]}" "$d/disk" 2>&1)" || rc=$?
     if [[ "$rc" == "$2" && "$out" == *"$3"* ]]; then echo "ok    $1"; else echo "FAIL  $1: exit $rc, wanted $2 and '$3': $out"; bad=1; fi
     rm -rf "$d"
 }
@@ -75,6 +75,9 @@ expect console-off 1 'cove-console.service is not a link' 'rm etc/systemd/system
 expect console-shared 1 '10-cove-console.conf is not the file' 'rm "etc/systemd/system/serial-getty@ttyS0.service.d/10-cove-console.conf"'
 expect sshd-changed 1 '/etc/ssh/sshd_config is not the file' 'echo "PasswordAuthentication yes" >> etc/ssh/sshd_config'
 expect sshd-socket 1 'ssh.socket is not a link to /dev/null' 'rm etc/systemd/system/ssh.socket'
+expect time-service-off 1 'systemd-timesyncd.service is not a link' 'rm etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service'
+expect time-asked-often 1 '50-cove-rarely.conf is not the file' 'echo PollIntervalMinSec=32 >> etc/systemd/timesyncd.conf.d/50-cove-rarely.conf'
+expect second-time-service 1 'chrony.service is not a link to /dev/null' 'rm etc/systemd/system/chrony.service'
 expect readahead-partitions 1 'readahead.rules is not the file' "sed -i 's/ENV{DEVTYPE}==\"disk\", //' etc/udev/rules.d/60-cove-virtio-readahead.rules"
 expect version-dev 1 '/etc/cove/version is not the file' 'echo dev > etc/cove/version'
 expect hosts-no-name 1 'no 127.0.1.1 line' 'echo 127.0.0.1 localhost > etc/hosts'
@@ -85,12 +88,13 @@ expect broken-disk 2 'ERROR' ':'
 
 # The kernel against the archive's lists.
 mkdir "$T/lists"
+archive=(--snapshot-host snapshot.ubuntu.com --kernel-package linux-image-virtual)
 printf 'Package: linux-image-virtual\nArchitecture: amd64\nVersion: %s\n\n' 7.0.0-14.14 7.0.0-56.56 > "$T/lists/snapshot.ubuntu.com_ubuntu_20260101T000000Z_x_Packages"
 status() { printf '%s\n' "mkdir -p var/lib/dpkg; printf 'Package: linux-image-virtual\nStatus: install ok installed\nVersion: $1\n\n' > var/lib/dpkg/status"; }
-box=(--lists "$T/lists" --snapshot 20260101T000000Z)
+box=("${archive[@]}" --lists "$T/lists" --snapshot 20260101T000000Z)
 expect kernel-newest 0 'image-check: ok' "$(status 7.0.0-56.56)"
 expect kernel-older 1 'the kernel is 7.0.0-48.48, and the archive has 7.0.0-56.56' "$(status 7.0.0-48.48)"
-box=(--lists "$T/lists" --snapshot 20270101T000000Z)
+box=("${archive[@]}" --lists "$T/lists" --snapshot 20270101T000000Z)
 expect kernel-other-lists 2 'not in the lists' "$(status 7.0.0-56.56)"
 
 # The notices of a folder, the source offer, no resolver, no .ssh.

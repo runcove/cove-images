@@ -112,6 +112,24 @@ class Sources(unittest.TestCase):
         self.assertIn(f"3 files, {total} bytes", self.run_it(IMAGE, "--size"))
         self.assertFalse(self.out.exists())
 
+    def test_security_archive(self):
+        """Debian has its security updates in an archive of their own, and names a series by Codename."""
+        base, field, suites = src.SECURITY, src.SERIES, src.SUITES
+        self.addCleanup(lambda: (setattr(src, "SECURITY", base), setattr(src, "SERIES", field), setattr(src, "SUITES", suites)))
+        src.SECURITY, src.SERIES = (self.t / "safe").as_uri(), "Codename"
+        for old in suites:
+            release = self.t / "archive" / DATE / "dists" / old / "InRelease"
+            release.write_text(release.read_text().replace("Suite:", "Suite: other\nCodename:"))
+        (self.t / "safe" / DATE / "dists").mkdir(parents=True)
+        (self.t / "archive" / DATE / "dists/resolute-security").rename(self.t / "safe" / DATE / "dists/resolute-security")
+        self.pool.rename(self.t / "safe" / DATE / "pool")
+        src.SUITES = ("resolute-security",)
+        self.assertIn("2 source packages, 3 files", self.run_it())
+
+    def test_record_of_another_image(self):
+        self.record.write_text(json.dumps(json.loads(self.record.read_text()) | {"recipe": "debian-13-slim"}))
+        self.refused("give --image debian-13-slim")
+
     def test_missing_package(self):
         self.record.write_text(self.record.read_text().replace('"5"', '"6"'))
         self.refused("not in the archive of 20260102T030405Z: two 1:3-1", IMAGE.replace("two-bin\t5", "two-bin\t6").replace("1:2-1", "1:3-1"))
@@ -176,7 +194,7 @@ class Sources(unittest.TestCase):
         self.refused("tool-1.crate does not have the size and checksum")
 
     def test_programs_are_those_of_the_image(self):
-        pins = REAL.parent.parent / "ubuntu-2604-slim/mkosi.images/slim/pins"
+        pins = REAL.parent.parent / "shared/slim/pins"
         text = lzma.decompress((pins / "libraries.txt.xz").read_bytes()).decode()
         lock, downloads = (pins / "mise.lock").read_text(), (pins / "downloads.env").read_text()
         for row in src.rows(REAL):
@@ -197,8 +215,8 @@ class BuiltInList(unittest.TestCase):
             (tree / "usr/share/doc/one/copyright").write_text("public domain")
             (tree / "var/lib/dpkg").mkdir(parents=True)
             (tree / "var/lib/dpkg/status").write_text(f"Package: one\nStatus: install ok installed\nVersion: 1\n{field}\n")
-            lst.HERE = tree
-            (tree / "built-in-sources.tsv").write_text(BUILT + "one\tin\t1:2-1\tMIT\tx\tno\n")
+            lst.BUILT_IN = tree / "built-in-sources.tsv"
+            lst.BUILT_IN.write_text(BUILT + "one\tin\t1:2-1\tMIT\tx\tno\n")
             return list(lst.rows(tree))
 
     def test_known(self):
