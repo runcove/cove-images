@@ -5,20 +5,21 @@
 set -euo pipefail
 
 # --- services ---------------------------------------------------
+# What must work here says why when it does not: only its ordinary output is dropped.
 # Disable before masking: openssh-server's postinst links ssh.socket into
 # ssh.service.requires/, and a masked socket there keeps sshd from ever starting.
-systemctl disable ssh.socket >/dev/null 2>&1
+systemctl disable ssh.socket >/dev/null
 mapfile -t units < "$SRCDIR/shared/mask.list"
-systemctl mask "${units[@]}" ssh.socket >/dev/null 2>&1
+systemctl mask "${units[@]}" ssh.socket >/dev/null
 systemctl disable apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/dbus-org.freedesktop.resolve1.service
 # Sockets that start the masked systemd-resolved, so they can never work.
 # Not every version of systemd has them.
 for unit in systemd-resolved-monitor.socket systemd-resolved-varlink.socket; do
-    [[ ! -e /usr/lib/systemd/system/$unit ]] || systemctl disable "$unit" >/dev/null 2>&1
+    [[ ! -e /usr/lib/systemd/system/$unit ]] || systemctl disable "$unit" >/dev/null
 done
 systemctl enable cove-agent.socket cove-agent.service cove-journald-machineid-refresh.service \
-    fstrim.timer ssh.service systemd-timesyncd.service >/dev/null 2>&1
+    fstrim.timer ssh.service systemd-timesyncd.service >/dev/null
 systemctl unmask fstrim.service fstrim.timer >/dev/null 2>&1 || true
 # Ubuntu's cloud image turns networkd on; its package does not. These three links are what the
 # cloud image has: `systemctl enable` would turn on four more units with it.
@@ -30,7 +31,7 @@ ln -sfn /lib/systemd/system/systemd-networkd-wait-online.service "$W/network-onl
 # The emergency console: a root shell on ttyS0, always on. The drop-ins
 # 10-cove-console.conf in mkosi.extra keep the login prompt and systemd's first-boot questions
 # off that line.
-systemctl enable cove-console.service >/dev/null 2>&1
+systemctl enable cove-console.service >/dev/null
 
 # Ubuntu's dynamic MOTD is replaced by cove's fastfetch (00-cove-motd.sh)
 chmod -x /etc/update-motd.d/* 2>/dev/null || true
