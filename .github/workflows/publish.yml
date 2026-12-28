@@ -1,15 +1,20 @@
-# Builds main and, once it is switched on, puts the image into the registry and signs it.
+# Builds the images that changed on main and, once it is switched on, puts them into the registry and signs them.
 #
 # THE SWITCH: the repository variable PUBLISH_AND_SIGN. Only the exact value "yes" switches
 # publishing and signing on; without it this only builds. A private repository never signs, even
 # with the switch: a signature puts the repository's name into a public log for good.
 #
-# Five jobs, so that the one that may sign runs nothing of the recipe:
-#   name     reads the image's public name from image.env, so that no build can choose it
-#   build    runs the recipe, tests, scans; may write nothing
-#   publish  copies the finished image into the registry, under its checksum only
-#   sign     gets the checksum, the name and the date, nothing else, and is the only one with an identity
-#   label    puts the date label on it, last: a label never shows an image whose signature was not checked
+# The work is split, so that the job that may sign runs nothing of the recipe:
+#   images           lists the images that changed since the last published one (.github/changed.sh)
+#   build-<image>    runs the recipe, tests, scans; may write nothing
+#   publish          copies the finished images into the registry, under their checksum only
+#   sign             gets checksum, name and date, nothing else, and is the only one with an identity
+#   label            puts the date label on, last: a label never shows an image whose signature was not checked
+# The last three run once for each image. When one image's build fails, none of that push is published.
+#
+# Each image has a build job of its own here, not a matrix: the jobs of a matrix write into the same outputs,
+# so one image's build could set the checksum of another. A NEW IMAGE needs such a job, its place in the
+# `needs` of the last three, and in IMAGES below. tests/test-workflows.py looks for all of them.
 #
 # What is pushed and signed is an OCI index: a list with one entry per processor type. It has
 # amd64 only today; another type becomes a further entry of the same index, with one signature.
@@ -27,6 +32,11 @@ on:
 
 permissions: {}
 
+env:
+  # Every image, by its folder's name. Its public name is that with "cove-" in front. The jobs that write take
+  # no other name.
+  IMAGES: debian-13-slim ubuntu-2604-slim
+
 # With pipefail, which the default shell line lacks.
 defaults:
   run:
@@ -37,61 +47,82 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  name:
-    name: Read the image's name
+  images:
+    name: Which images changed
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
-      name: ${{ steps.name.outputs.name }}
+      images: ${{ steps.images.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: name
+          # Every commit: the last published image may be older than the push before.
+          fetch-depth: 0
+      - id: images
+        env:
+          OWNER: ${{ github.repository_owner }}
         run: |
-          name="$(sed -n 's/^IMAGE_NAME=//p' ubuntu-2604-slim/image.env)"
-          [[ "$name" =~ ^[a-z0-9-]+$ ]]
-          echo "name=cove-$name" >> "$GITHUB_OUTPUT" # the address; the name inside the image has no "cove-"
+          images="$(.github/changed.sh --published "$OWNER")"
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
 
-  build:
+  build-debian-13-slim:
+    needs: images
+    if: contains(fromJSON(needs.images.outputs.images), 'debian-13-slim')
     uses: ./.github/workflows/build.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
+    with:
+      image: debian-13-slim
+    permissions:
+      contents: read
+
+  build-ubuntu-2604-slim:
+    needs: images
+    if: contains(fromJSON(needs.images.outputs.images), 'ubuntu-2604-slim')
+    uses: ./.github/workflows/build.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
+    with:
+      image: ubuntu-2604-slim
     permissions:
       contents: read
 
   publish:
-    name: Put the image into the registry
-    needs: [name, build]
-    if: vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    name: Put ${{ matrix.image }} into the registry
+    needs: [images, build-debian-13-slim, build-ubuntu-2604-slim]
+    # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
+    if: >-
+      !failure() && !cancelled() && needs.images.outputs.images != '[]' &&
+      vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.images) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: publish
     permissions:
       packages: write
-    outputs:
-      image: ${{ steps.push.outputs.image }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: layout
+          name: layout-${{ matrix.image }}
           path: layout
       - name: Copy
-        id: push
         env:
-          DIGEST: ${{ needs.build.outputs.digest }}
-          VERSION: ${{ needs.build.outputs.version }}
-          NAME: ${{ needs.name.outputs.name }}
+          DIGEST: ${{ needs[format('build-{0}', matrix.image)].outputs.digest }}
+          VERSION: ${{ needs[format('build-{0}', matrix.image)].outputs.version }}
+          FOLDER: ${{ matrix.image }}
           OWNER: ${{ github.repository_owner }}
           TOKEN: ${{ github.token }}
           ORAS: https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
           ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
         run: |
+          [[ "$FOLDER" =~ ^[a-z0-9-]+$ && " $IMAGES " == *" $FOLDER "* ]]
+          image="ghcr.io/${OWNER,,}/cove-$FOLDER"
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
           curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/oras.tar.gz" "$ORAS"
           echo "$ORAS_SHA256  $RUNNER_TEMP/oras.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
-          image="ghcr.io/${OWNER,,}/$NAME"
           "$RUNNER_TEMP/oras" login ghcr.io -u "$OWNER" --password-stdin <<< "$TOKEN"
           # A date label never moves. The second commit of a day has a label of its own (build.sh). The job
           # "label" checks this again; here it stops before anything is signed.
@@ -101,12 +132,18 @@ jobs:
           "$RUNNER_TEMP/oras" cp --from-oci-layout "layout@$DIGEST" "$image@$DIGEST"
           "$RUNNER_TEMP/oras" manifest fetch "$image@$DIGEST" \
             | jq -e '.mediaType == "application/vnd.oci.image.index.v1+json" and (.manifests | length) >= 1' > /dev/null
-          echo "image=$image" >> "$GITHUB_OUTPUT"
 
   sign:
-    name: Sign the checksum
-    needs: [name, build, publish]
-    if: vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    name: Sign ${{ matrix.image }}
+    needs: [images, build-debian-13-slim, build-ubuntu-2604-slim, publish]
+    # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
+    if: >-
+      !failure() && !cancelled() && needs.images.outputs.images != '[]' &&
+      vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.images) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: publish
@@ -118,39 +155,46 @@ jobs:
     steps:
       - name: Sign, and check the signature
         env:
-          DIGEST: ${{ needs.build.outputs.digest }}
-          IMAGE: ${{ needs.publish.outputs.image }}
-          NAME: ${{ needs.name.outputs.name }}
-          VERSION: ${{ needs.build.outputs.version }}
+          DIGEST: ${{ needs[format('build-{0}', matrix.image)].outputs.digest }}
+          FOLDER: ${{ matrix.image }}
+          VERSION: ${{ needs[format('build-{0}', matrix.image)].outputs.version }}
           COSIGN: https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
           COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish.yml@refs/heads/main
           TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
         run: |
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$NAME" =~ ^[a-z0-9-]+$ && "$IMAGE" == "ghcr.io/${OWNER,,}/$NAME" ]]
-          [[ "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
+          [[ "$FOLDER" =~ ^[a-z0-9-]+$ && " $IMAGES " == *" $FOLDER "* ]]
+          name="cove-$FOLDER" image="ghcr.io/${OWNER,,}/cove-$FOLDER"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
           curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/cosign" "$COSIGN"
           echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum -c -
           chmod 0755 "$RUNNER_TEMP/cosign"
           "$RUNNER_TEMP/cosign" login ghcr.io -u "$OWNER" --password-stdin <<< "$TOKEN"
           # What is signed says what it is: name, date and processor type.
           "$RUNNER_TEMP/cosign" sign --yes --bundle "$RUNNER_TEMP/signature.json" \
-            -a name="$NAME" -a version="$VERSION" -a arch=amd64 "$IMAGE@$DIGEST"
+            -a name="$name" -a version="$VERSION" -a arch=amd64 "$image@$DIGEST"
           "$RUNNER_TEMP/cosign" verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity "$IDENTITY" -a name="$NAME" -a version="$VERSION" -a arch=amd64 "$IMAGE@$DIGEST" > /dev/null
-          echo "$IMAGE@$DIGEST"
-          echo "Signed: \`$IMAGE@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+            --certificate-identity "$IDENTITY" -a name="$name" -a version="$VERSION" -a arch=amd64 "$image@$DIGEST" > /dev/null
+          echo "$image@$DIGEST"
+          echo "Signed: \`$image@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signature
+          name: signature-${{ matrix.image }}
           path: ${{ runner.temp }}/signature.json
           if-no-files-found: error
 
   label:
-    name: Put the date label on it
-    needs: [name, build, publish, sign]
-    if: vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    name: Put the date label on ${{ matrix.image }}
+    needs: [images, build-debian-13-slim, build-ubuntu-2604-slim, publish, sign]
+    # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
+    if: >-
+      !failure() && !cancelled() && needs.images.outputs.images != '[]' &&
+      vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.images) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: publish
@@ -159,27 +203,27 @@ jobs:
     steps:
       - name: Label
         env:
-          DIGEST: ${{ needs.build.outputs.digest }}
-          VERSION: ${{ needs.build.outputs.version }}
-          IMAGE: ${{ needs.publish.outputs.image }}
-          NAME: ${{ needs.name.outputs.name }}
+          DIGEST: ${{ needs[format('build-{0}', matrix.image)].outputs.digest }}
+          VERSION: ${{ needs[format('build-{0}', matrix.image)].outputs.version }}
+          FOLDER: ${{ matrix.image }}
           OWNER: ${{ github.repository_owner }}
           TOKEN: ${{ github.token }}
           ORAS: https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
           ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
         run: |
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$NAME" =~ ^[a-z0-9-]+$ && "$IMAGE" == "ghcr.io/${OWNER,,}/$NAME" ]]
-          [[ "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
+          [[ "$FOLDER" =~ ^[a-z0-9-]+$ && " $IMAGES " == *" $FOLDER "* ]]
+          image="ghcr.io/${OWNER,,}/cove-$FOLDER"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
           curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/oras.tar.gz" "$ORAS"
           echo "$ORAS_SHA256  $RUNNER_TEMP/oras.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
           "$RUNNER_TEMP/oras" login ghcr.io -u "$OWNER" --password-stdin <<< "$TOKEN"
           # A date label never moves. Only "not found" means that it is free, not any other failure.
-          if there="$("$RUNNER_TEMP/oras" resolve "$IMAGE:$VERSION" 2> "$RUNNER_TEMP/why")"; then
-            [ "$there" = "$DIGEST" ] || { echo "::error::$IMAGE:$VERSION exists already and is another image"; exit 1; }
+          if there="$("$RUNNER_TEMP/oras" resolve "$image:$VERSION" 2> "$RUNNER_TEMP/why")"; then
+            [ "$there" = "$DIGEST" ] || { echo "::error::$image:$VERSION exists already and is another image"; exit 1; }
           elif ! grep -q 'not found$' "$RUNNER_TEMP/why"; then
             cat "$RUNNER_TEMP/why"; exit 1
           fi
-          "$RUNNER_TEMP/oras" tag "$IMAGE@$DIGEST" "$VERSION"
-          [ "$("$RUNNER_TEMP/oras" resolve "$IMAGE:$VERSION")" = "$DIGEST" ]
-          echo "Label: \`$IMAGE:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/oras" tag "$image@$DIGEST" "$VERSION"
+          [ "$("$RUNNER_TEMP/oras" resolve "$image:$VERSION")" = "$DIGEST" ]
+          echo "Label: \`$image:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
