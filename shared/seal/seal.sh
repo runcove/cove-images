@@ -1,12 +1,13 @@
 #!/bin/sh
 # seal.sh: the last changes inside the image, before its checks. Runs as root in the image.
-#   - the source offer for the Ubuntu packages, and the list of them with exact versions;
+#   - the source offer for the distribution's packages, and the list of them with exact versions;
 #   - cloud-init off for good, its network configuration and its state gone;
 #   - the data network card left to cove-agent;
 #   - the build's leftovers gone: download caches, shell history, lock files, journals;
 #   - no ~/.ssh anywhere: the image has no key of anybody;
 #   - refused: a private key, or another file that must be different in every VM. Such a file
 #     means a build step made it, and that step is the thing to change.
+# SYSTEM and SOURCE_PAGE come from the image's image.env.
 set -eu
 
 # --- source offer -------------------------------------------------------------------------
@@ -42,13 +43,14 @@ The pointers below are a convenience; the offer above is the binding one.
 
 The source of each is also available, for as long as the archive keeps it, from:
 
-  https://launchpad.net/ubuntu/+source/<source-package>/<source-version>   (Ubuntu)
+  @SOURCE_PAGE@   (@SYSTEM@)
   apt-get source <source-package>=<source-version>   (with deb-src enabled)
 
 Software that did not come from the package archive (cove-agent, tools installed by
 mise, and the like) is not covered by this file. /usr/share/doc/cove-tools and
 /usr/share/doc/cove-box hold its licences.
 EOF_SOURCES
+sed -i -e "s|@SOURCE_PAGE@|${SOURCE_PAGE:?}|" -e "s|@SYSTEM@|${SYSTEM:?}|" "$doc/SOURCES"
 
 # --- cloud-init: off -----------------------------------------------------------------------
 mkdir -p /etc/cloud/cloud.cfg.d

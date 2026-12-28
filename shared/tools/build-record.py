@@ -3,6 +3,7 @@
 
 Usage: build-record.py --recipe <the image's folder here> --image <folder> --lists <folder>
                        --agent <cove-agent> --agent-version <x.y.z> --recipe-commit <commit> --mkosi <version>
+                       --snapshot-host <host> --kernel-form <regular expression>
 
 The config is part of what the image's signature covers. It names each input with its sha256: every Ubuntu package on the finished disk, what
 the pins name (mise and its tools, uv, its Python and tools, pip), cove-agent, the
@@ -37,8 +38,8 @@ FORMS = {
     "recipe": r"[a-z0-9-]+", "archive_snapshot": r"\d{8}T\d{6}Z",
     "recipe_commit": COMMIT, "agent_version": r"\d+\.\d+\.\d+", "sha256": SHA, "version": VERSION,
     "mkosi": r"\d+(\.\d+)*", "name": r"[A-Za-z0-9:/_.+-]+", "architecture": r"amd64|all", "url": r"https://[A-Za-z0-9./_%+=-]+",
-    "agent_sha256": SHA, "rootfs_sha256": SHA, "kernel_sha256": SHA, "initrd_sha256": SHA, "kernel": r"\d+\.\d+\.\d+-\d+-[a-z]+",
-}
+    "agent_sha256": SHA, "rootfs_sha256": SHA, "kernel_sha256": SHA, "initrd_sha256": SHA,
+}  # "kernel" is the image's own: --kernel-form
 
 
 def own_names():
@@ -148,9 +149,10 @@ def main():
     ap = argparse.ArgumentParser()
     for name in ("recipe", "image", "lists", "agent"):
         ap.add_argument(f"--{name}", type=pathlib.Path, required=True)
-    for name in ("agent-version", "recipe-commit", "mkosi"):
+    for name in ("agent-version", "recipe-commit", "mkosi", "snapshot-host", "kernel-form"):
         ap.add_argument(f"--{name}", required=True)
     args = ap.parse_args()
+    FORMS["kernel"] = args.kernel_form
 
     spec = importlib.util.spec_from_file_location("image_check", HERE / "tools/image-check.py")
     image_check = importlib.util.module_from_spec(spec)
@@ -159,7 +161,7 @@ def main():
     status = image_check.tool("debugfs", "-R", "cat /var/lib/dpkg/status", image_check.Disk(args.image / "golden.raw").fs).decode()
 
     snapshot = re.search(r"^Snapshot=(.*)$", (args.recipe / "mkosi.conf").read_text(), re.M)[1]
-    lists = [f.read_text() for f in sorted(args.lists.glob(f"snapshot.ubuntu.com_ubuntu_{snapshot}_*_Packages"))]
+    lists = [f.read_text() for f in sorted(args.lists.glob(f"{args.snapshot_host}_*_{snapshot}_*_Packages"))]
     found, wrong = packages(status, lists)
     kernels = [p["name"].removeprefix("linux-image-") for p in found if re.match(r"linux-image-\d", p["name"])]
     if len(kernels) != 1:

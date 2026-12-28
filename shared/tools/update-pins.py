@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""update-pins.py: pin what the slim image takes from outside Ubuntu's archive.
+"""update-pins.py: pin what the slim image takes from outside the distribution's archive.
 
 Usage: update-pins.py            (Linux x86_64, needs the network; writes slim/pins/)
 

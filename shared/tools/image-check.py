@@ -2,7 +2,7 @@
 """image-check.py: refuse a finished disk that would let somebody in, or that carries a key.
 
 Usage: image-check.py --recipe <the image's folder here> --expect <folder> [--notices <folder> [--licences <licences.tsv>]]
-                      [--lists <folder>] [--build-host <name>] <disk.raw>
+                      [--lists <folder> --snapshot-host <host> --kernel-package <name>] [--build-host <name>] <disk.raw>
 
 build.sh runs it on the disk mkosi wrote, before the disk gets its golden name. It reads the
 ext4 file system itself (debugfs, no mount, no root), so it sees what ships, whatever put it
@@ -27,7 +27,7 @@ It is also refused:
     read-ahead rule) is missing or different;
   - with --lists, when its kernel is not the newest one of the archive's package lists.
 With --notices the disk must also hold the notices of that folder, byte for byte, each licence text
-of the pins, a copyright file for every Ubuntu package, the source offer and the package list,
+of the pins, a copyright file for every package, the source offer and the package list,
 an empty /etc/resolv.conf, and no .ssh for root.
 The seal (seal-authorized-keys.sh) has checks of its own.
 
@@ -148,10 +148,10 @@ def check_expected(disk, expect, held):
     return wrong
 
 
-def check_kernel(status, lists, snapshot):
+def check_kernel(status, lists, snapshot, host, package):
     """The kernel package is the newest one in the archive's lists of that moment."""
-    package, seen = "linux-image-virtual", []
-    for file in sorted(lists.glob(f"snapshot.ubuntu.com_ubuntu_{snapshot}_*_Packages")):
+    seen = []
+    for file in sorted(lists.glob(f"{host}_*_{snapshot}_*_Packages")):
         seen += re.findall(rf"^Package: {package}\n(?:.+\n)*?Version: (\S+)$", file.read_text(), re.M)
     have = re.search(rf"^Package: {package}\n(?:.+\n)*?Version: (\S+)$", status, re.M)
     if not seen or not have:
@@ -199,7 +199,7 @@ def check_build_host(disk, name):
             for place in sorted(disk.holding(name.encode()), key=str)]
 
 
-def check(disk, recipe, expect, notices=None, licences=None, lists=None, snapshot=""):
+def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive=()):
     wrong, accounts, files, held, compiled = [], {}, {}, {}, []
     for path, inode, mode in disk.walk():
         folder, _, name = path.rpartition("/")
@@ -237,7 +237,7 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, snapsho
     if features != [(recipe / "apparmor-features").read_bytes()] or len(compiled) < 2:
         wrong.append("/var/cache/apparmor does not hold the profiles compiled for apparmor-features")
     if lists:
-        wrong += check_kernel(disk.read(held["/var/lib/dpkg/status"][0]), lists, snapshot)
+        wrong += check_kernel(disk.read(held["/var/lib/dpkg/status"][0]), lists, *archive)
 
     if notices:
         wrong += check_notices(disk, notices, files) + check_licences(disk, licences, files)
@@ -269,12 +269,17 @@ def main():
     ap.add_argument("--expect", type=pathlib.Path, required=True)
     ap.add_argument("--lists", type=pathlib.Path)
     ap.add_argument("--snapshot", default="*")
+    ap.add_argument("--snapshot-host")
+    ap.add_argument("--kernel-package")
     ap.add_argument("--build-host", default=os.uname().nodename)
     ap.add_argument("disk")
     args = ap.parse_args()
+    if args.lists and not (args.snapshot_host and args.kernel_package):
+        ap.error("--lists needs --snapshot-host and --kernel-package")
     try:
         disk = Disk(args.disk)
-        wrong = check(disk, args.recipe, args.expect, args.notices, args.licences, args.lists, args.snapshot) + check_build_host(disk, args.build_host)
+        wrong = check(disk, args.recipe, args.expect, args.notices, args.licences, args.lists,
+                      (args.snapshot, args.snapshot_host, args.kernel_package)) + check_build_host(disk, args.build_host)
     except (Unreadable, OSError, ValueError, KeyError) as e:
         print(f"image-check: ERROR: {e}", file=sys.stderr)
         return 2

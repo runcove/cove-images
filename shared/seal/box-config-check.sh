@@ -17,8 +17,8 @@
 # COVE_BOX_ROOT is put before every path, and only with COVE_SEAL_TEST=1: mkosi.finalize uses it.
 set -eu
 
-# The hosts an apt source or a tool's configuration may name.
-PUBLIC_HOSTS=" archive.ubuntu.com security.ubuntu.com registry.npmjs.org registry.yarnpkg.com pypi.org files.pythonhosted.org crates.io index.crates.io static.crates.io "
+# The hosts an apt source or a tool's configuration may name. APT_HOSTS comes from the image's image.env.
+PUBLIC_HOSTS=" ${APT_HOSTS:?} registry.npmjs.org registry.yarnpkg.com pypi.org files.pythonhosted.org crates.io index.crates.io static.crates.io "
 
 R=${COVE_BOX_ROOT:-}
 [ -z "$R" ] || [ "${COVE_SEAL_TEST:-}" = 1 ] || { echo "box-config-check: COVE_BOX_ROOT is set without COVE_SEAL_TEST=1; this image must not ship" >&2; exit 2; }

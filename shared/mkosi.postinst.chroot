@@ -83,7 +83,8 @@ done
 . "$SRCDIR/image/image.env"
 echo "${IMAGE_NAME:?}" > /etc/cove/image-variant
 echo "${COVE_VERSION:?}" > /etc/cove/version
-sed -i "s/@BUILD_DATE@/${COVE_BUILD_DATE:?}/" /root/AGENTS.md /etc/skel/AGENTS.md
+sed -i -e "s/@BUILD_DATE@/${COVE_BUILD_DATE:?}/" -e "s/@SYSTEM@/${SYSTEM:?}/" -e "s/@SYSTEM_PACKAGE@/${SYSTEM_PACKAGE:?}/" \
+    -e "s/@BASE@/${IMAGE_NAME%-*}/" /root/AGENTS.md /etc/skel/AGENTS.md
 
 # --- AppArmor's profiles, compiled ahead ---------------------------------------------------
 # Compiling them took half of the time to a VM's first login. The result depends on what the
@@ -115,7 +116,7 @@ done
 # cloud-init off, the data network card left to cove-agent, no key of anybody; then sshd's
 # whole configuration, and a check that the image holds exactly that.
 R="$SRCDIR/shared/seal"
-sh "$R/seal.sh"
+SYSTEM="$SYSTEM" SOURCE_PAGE="${SOURCE_PAGE:?}" sh "$R/seal.sh"
 sh "$R/sshd-enforce.sh" install debian --root /
 mkdir -p /run/sshd
 sh "$R/seal-authorized-keys.sh" --no-root-key

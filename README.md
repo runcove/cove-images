@@ -42,7 +42,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `shared/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
 | `shared/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
 | `ubuntu-2604-slim/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
-| `ubuntu-2604-slim/image.env` | the image's name; the folder has the same |
+| `ubuntu-2604-slim/image.env` | what the shared scripts need to know about this image: its name, which is also the folder's, its system, its kernel package |
 | `shared/agent.env` | the guest agent to build with: version, and folder or address and checksum of each file |
 | `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
 | `licences/sources.py` | downloads the source package of every Ubuntu package in an image, checked against the archive's signature |

@@ -85,12 +85,13 @@ expect broken-disk 2 'ERROR' ':'
 
 # The kernel against the archive's lists.
 mkdir "$T/lists"
+archive=(--snapshot-host snapshot.ubuntu.com --kernel-package linux-image-virtual)
 printf 'Package: linux-image-virtual\nArchitecture: amd64\nVersion: %s\n\n' 7.0.0-14.14 7.0.0-56.56 > "$T/lists/snapshot.ubuntu.com_ubuntu_20260101T000000Z_x_Packages"
 status() { printf '%s\n' "mkdir -p var/lib/dpkg; printf 'Package: linux-image-virtual\nStatus: install ok installed\nVersion: $1\n\n' > var/lib/dpkg/status"; }
-box=(--lists "$T/lists" --snapshot 20260101T000000Z)
+box=("${archive[@]}" --lists "$T/lists" --snapshot 20260101T000000Z)
 expect kernel-newest 0 'image-check: ok' "$(status 7.0.0-56.56)"
 expect kernel-older 1 'the kernel is 7.0.0-48.48, and the archive has 7.0.0-56.56' "$(status 7.0.0-48.48)"
-box=(--lists "$T/lists" --snapshot 20270101T000000Z)
+box=("${archive[@]}" --lists "$T/lists" --snapshot 20270101T000000Z)
 expect kernel-other-lists 2 'not in the lists' "$(status 7.0.0-56.56)"
 
 # The notices of a folder, the source offer, no resolver, no .ssh.

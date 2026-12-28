@@ -15,11 +15,11 @@ default to "persistent until told otherwise."
 
 ## Updates
 
-Ubuntu's automatic updates are switched off in this image, and nothing takes their place.
+@SYSTEM@'s automatic updates are switched off in this image, and nothing takes their place.
 Update the VM yourself: `sudo apt update && sudo apt full-upgrade`. A new kernel runs only after the
 VM was stopped and started again.
 
-That leaves out what isn't an Ubuntu package. For mise and its tools: `sudo mise self-update && sudo mise upgrade`.
+That leaves out what isn't @SYSTEM_PACKAGE@. For mise and its tools: `sudo mise self-update && sudo mise upgrade`.
 uv, its Python, pip and invoke stay as they are in the image; a newer image brings newer ones.
 
 ## Reserved systemd unit names
@@ -52,7 +52,7 @@ you ship inside this VM (e.g. `my-agent.service`, not `cove-agent.service`):
 > loading.
 <!-- BEGIN COVE TIER: slim -->
 ## Tier: slim  (built @BUILD_DATE@)
-Base: ubuntu-2604
+Base: @BASE@
 Installed: openssh-server cloud-init kmod rsync curl ca-certificates sudo neovim zsh socat netcat-openbsd lsof strace iproute2 ncdu kitty-terminfo stress-ng
 Shell: bash (default), zsh available (if installed in this distro)
 Prompt: starship (config `/etc/starship.toml`)

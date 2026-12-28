@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """pack.py: write an image folder as an OCI image layout, unsigned, in cove's box format.
 
-Usage: pack.py --image <folder> --out <folder> --name <name> --version <YYYY-MM-DD[.N]> --created <unix time>
+Usage: pack.py --image <folder> --out <folder> --name <name> --version <YYYY-MM-DD[.N]> --os-version <version>
+               --created <unix time>
 
 <image> is what build.sh wrote: golden.raw, vmlinuz, initrd.img, boot_cmdline, sources.json. The
 layout holds one index, named by the version, with one variant (Linux, amd64, Cloud Hypervisor):
@@ -92,6 +93,7 @@ def main():
         ap.add_argument(f"--{name}", type=pathlib.Path, required=True)
     for name in ("name", "version"):
         ap.add_argument(f"--{name}", required=True)
+    ap.add_argument("--os-version", required=True)
     ap.add_argument("--created", type=int, required=True)
     ap.add_argument("--level", type=int, default=12)
     args = ap.parse_args()
@@ -151,7 +153,7 @@ def main():
         "layers": stored, "sources": sources}, f"{BOX}.box.config.v1+json")
     variant = document({"schemaVersion": 2, "mediaType": f"{OCI}.manifest.v1+json", "artifactType": f"{BOX}.box.v1",
                         "config": config, "layers": layers}, f"{OCI}.manifest.v1+json")
-    variant |= {"artifactType": f"{BOX}.box.v1", "platform": {"architecture": "amd64", "os": "linux", "os.version": "26.04"},
+    variant |= {"artifactType": f"{BOX}.box.v1", "platform": {"architecture": "amd64", "os": "linux", "os.version": args.os_version},
                 "annotations": {"dev.runcove.box.cpu-baseline": "generic", "dev.runcove.box.vmm": "cloud-hypervisor"}}
     created = datetime.datetime.fromtimestamp(args.created, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     index = document({"schemaVersion": 2, "mediaType": f"{OCI}.index.v1+json", "manifests": [variant], "annotations": {

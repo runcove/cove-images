@@ -54,7 +54,7 @@ class Pack(unittest.TestCase):
             sums = {k: hashlib.sha256(files[f]).hexdigest() for k, f in (("rootfs", "golden.raw"), ("kernel", "vmlinuz"), ("initrd", "initrd.img"))}
             record = {"recipe_commit": "a" * 40, "agent_version": "1.2.3", "agent_sha256": "b" * 64} | {f"{k}_sha256": v for k, v in sums.items()}
             (image / "sources.json").write_text(json.dumps(record))
-            run = [sys.executable, PACK, "--image", image, "--name", "x-1", "--version", "2026-01-02", "--created", "1767312000", "--out"]
+            run = [sys.executable, PACK, "--image", image, "--name", "x-1", "--version", "2026-01-02", "--os-version", "12.3", "--created", "1767312000", "--out"]
             digest = subprocess.run([*run, out], check=True, capture_output=True, text=True).stdout.strip()
 
             def blob(entry):
@@ -63,7 +63,9 @@ class Pack(unittest.TestCase):
                 return data
             top = json.loads((out / "index.json").read_text())["manifests"][0]
             self.assertEqual(top["digest"], digest)
-            variant = json.loads(blob(json.loads(blob(top))["manifests"][0]))
+            entry = json.loads(blob(top))["manifests"][0]
+            self.assertEqual(entry["platform"], {"architecture": "amd64", "os": "linux", "os.version": "12.3"})
+            variant = json.loads(blob(entry))
             disk, _, kernel, initrd = (blob(e) for e in variant["layers"])
             self.assertEqual((zstd.decompress(disk), kernel, initrd), tuple(files.values()))
             self.assertEqual(json.loads(blob(variant["config"]))["layers"]["rootfs"], {"digest": f"sha256:{sums['rootfs']}", "size": 4 << 20})

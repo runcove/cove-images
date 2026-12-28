@@ -94,6 +94,7 @@ echo "$inputs" > "$STATE/inputs"
 lists="$(echo "$STATE"/cache/*.metadata.cache/lib/apt/lists)"
 rm -rf "$STATE/expect"; "$HERE/tools/expect.sh" "$STATE/expect" "$COVE_VERSION"
 python3 "$HERE/tools/image-check.py" --recipe "$IMAGE" --expect "$STATE/expect" --lists "$lists" --snapshot "$snapshot" \
+    --snapshot-host "$SNAPSHOT_HOST" --kernel-package "$KERNEL_PACKAGE" \
     --notices "$STATE/in/notices" "$OUT/$IMG.raw" || die "the image was refused"
 
 G="$STATE/image"
@@ -104,10 +105,11 @@ install -m 0644 "$OUT/$IMG.vmlinuz" "$G/vmlinuz"
 install -m 0644 "$OUT/$IMG.initrd" "$G/initrd.img"
 install -m 0644 "$HERE/boot_cmdline" "$G/boot_cmdline"
 python3 "$HERE/tools/build-record.py" --recipe "$IMAGE" --image "$G" --lists "$lists" --agent "$AGENT" --agent-version "$AGENT_VERSION" \
-    --recipe-commit "$commit" --mkosi "$MKOSI_VERSION" > "$G/sources.json" || die "no build record, so no image"
+    --recipe-commit "$commit" --mkosi "$MKOSI_VERSION" \
+    --snapshot-host "$SNAPSHOT_HOST" --kernel-form "$KERNEL_FORM" > "$G/sources.json" || die "no build record, so no image"
 log "image: $G"; ls -ls "$G"
 [[ "$LAYOUT" -eq 1 ]] || exit 0
 rm -rf "$STATE/layout"
-python3 "$HERE/tools/pack.py" --image "$G" --out "$STATE/layout" --name "$IMAGE_NAME" --version "$label" \
+python3 "$HERE/tools/pack.py" --image "$G" --out "$STATE/layout" --name "$IMAGE_NAME" --version "$label" --os-version "$OS_VERSION" \
     --created "$SOURCE_DATE_EPOCH" > "$STATE/digest"
 log "layout, unsigned: $STATE/layout $(cat "$STATE/digest")"

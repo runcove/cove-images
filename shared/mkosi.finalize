@@ -3,15 +3,18 @@
 # The files mkosi bind-mounts into the image while scripts run are written here, and what
 # mkosi itself changes after the postinst script is put right.
 set -euo pipefail
+# shellcheck source=/dev/null
+. "$SRCDIR/image/image.env"
+host="$(sed -n 's/^Hostname=//p' "$SRCDIR/image/mkosi.conf")"
 E="$BUILDROOT/etc"
 # An empty file, not a link: systemd-resolved is masked, and cove-agent writes the VM's
 # resolvers here at boot.
 rm -f "$E/resolv.conf"
 : > "$E/resolv.conf"
 # cove-agent writes the VM's name into the 127.0.1.1 line, and adds none where there is none.
-cat > "$E/hosts" <<'HOSTS'
+cat > "$E/hosts" <<HOSTS
 127.0.0.1 localhost
-127.0.1.1 ubuntu
+127.0.1.1 ${host:?no Hostname= in mkosi.conf}
 
 # The following lines are desirable for IPv6 capable hosts
 ::1 ip6-localhost ip6-loopback
@@ -29,7 +32,7 @@ rmdir "$E/systemd/user-preset" "$BUILDROOT/boot/loader" 2>/dev/null || true
 chmod 0700 "$BUILDROOT/root"
 rmdir "$BUILDROOT/root/.ssh" 2>/dev/null || [[ ! -e "$BUILDROOT/root/.ssh" ]]
 # No resolver, proxy, mirror or host of whoever built it.
-COVE_BOX_ROOT="$BUILDROOT" COVE_SEAL_TEST=1 sh "$SRCDIR/shared/seal/box-config-check.sh"
+COVE_BOX_ROOT="$BUILDROOT" COVE_SEAL_TEST=1 APT_HOSTS="${APT_HOSTS:?}" sh "$SRCDIR/shared/seal/box-config-check.sh"
 # systemd-sysusers rewrites these root:root; PAM's helper reads them as group shadow.
 gid="$(awk -F: '$1 == "shadow" {print $3}' "$E/group")"
 chown "0:${gid:?no shadow group}" "$E"/{shadow,gshadow}{,-}
