@@ -5,12 +5,12 @@ Usage: build-record.py --recipe <the image's folder here> --image <folder> --lis
                        --agent <cove-agent> --agent-version <x.y.z> --recipe-commit <commit> --mkosi <version>
                        --snapshot-host <host> --kernel-form <regular expression>
 
-The config is part of what the image's signature covers. It names each input with its sha256: every Ubuntu package on the finished disk, what
+The config is part of what the image's signature covers. It names each input with its sha256: every package on the finished disk, what
 the pins name (mise and its tools, uv, its Python and tools, Vault, pip), cove-agent, the
 recipe's commit and the archive date the rest comes from; also the disk, kernel and initrd they became.
 
 The packages are read from the disk, not from the build's log. Each must be in the lists apt
-checked against Ubuntu's key for the snapshot in mkosi.conf (--lists), which give its sha256.
+checked against the archive's key for the snapshot in mkosi.conf (--lists), which give its sha256.
 
 An image is public, so the record may name nothing internal. Each value has the one form its key
 allows, a download comes from a host in HOSTS, and a value that holds this machine's name, its
@@ -91,7 +91,7 @@ def refusals(record, names):
             wrong.append(f"{where} {why}: {value!r}")
 
     for k, v in record.items():
-        # A package's name and version are in Ubuntu's own list (packages()), so public; and a
+        # A package's name and version are in the archive's own list (packages()), so public; and a
         # version such as 10.0.0.1 is no address.
         look(k, v, k, public=k == "packages")
     return wrong

@@ -73,7 +73,7 @@ fetch "$VAULT_URL" "$VAULT_SHA256" "$tmp/vault.zip"
 python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("vault", sys.argv[2])' "$tmp/vault.zip" "$tmp"
 install -m 0755 "$tmp/vault" /usr/local/bin/vault
 
-# Their licence texts, which most of these downloads leave out. Ubuntu's packages have theirs in
+# Their licence texts, which most of these downloads leave out. The packages have theirs in
 # /usr/share/doc/<package>/copyright.
 D=/usr/share/doc/cove-tools
 while IFS=$'\t' read -r name file sha url; do

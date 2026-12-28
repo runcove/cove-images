@@ -1,9 +1,9 @@
-# The vulnerabilities the build may pass, one each, with the reason and the day to look again.
+# The vulnerabilities the build may pass, one each, with the reason and the day to look again. For every image.
 ignore:
-  # Compares the kernel's bare version with kernel.org's releases and can't see what Ubuntu repaired in it. The
-  # same kernel is also checked as Ubuntu's package, against Ubuntu's own data, and that check stays. It hangs on
+  # Compares the kernel's bare version with kernel.org's releases and can't see what Ubuntu or Debian repaired in
+  # it. The same kernel is also checked as their package, against their own data, and that check stays. It hangs on
   # the package linux-modules-<version>: without that one in the image, nothing would check the kernel. Since
-  # 2026-12-27; look again when grype reads Ubuntu's repairs for this kind.
+  # 2026-12-27; look again when grype reads their repairs for this kind.
   - package:
       type: linux-kernel
   # golang.org/x/text inside duf 0.9.1 and fzf 0.76.0. duf has no newer release, and the newest fzf still has
@@ -27,8 +27,8 @@ ignore:
       name: golang.org/x/text
       version: v0.28.0
       location: "**/installs/fzf/0.76.0/fzf"
-  # Copies inside Ubuntu's package python3-setuptools, which Ubuntu repairs or not. Since 2026-12-27; look again
-  # by 2027-01-27.
+  # Copies inside Ubuntu's package python3-setuptools, which Ubuntu repairs or not; Debian's image doesn't have it. Since
+  # 2026-12-27; look again by 2027-01-27.
   # setuptools carries the function but never calls it.
   - vulnerability: GHSA-58pv-8j8x-9vj2
     package:

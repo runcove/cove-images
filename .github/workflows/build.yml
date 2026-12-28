@@ -150,7 +150,7 @@ jobs:
           "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on high -o table
       - name: Scan for secrets
         run: |
-          # Everything but the files of Ubuntu's packages: they are public, and their documentation has
+          # Everything but the files of packages: they are public, and their documentation has
           # example keys. This removes them from the copy.
           .github/drop-package-files.sh "$STATE/tree"
           [ -s "$STATE/tree/etc/passwd" ]
