@@ -55,7 +55,7 @@ jobs:
           "$RUNNER_TEMP/bin/zizmor" --offline .github/workflows
       - name: Tests
         run: |
-          python3 ubuntu-2604-slim/tools/update-pins.py --check
+          python3 shared/tools/update-pins.py --check
           python3 tests/test-build-record.py
           python3 tests/test-pack.py
           tests/test-image-check.sh
@@ -87,7 +87,7 @@ jobs:
           # Every commit: the date label counts those of one day.
           fetch-depth: 0
       - name: The guest agent, from a published cove release
-        run: ubuntu-2604-slim/tools/agent.sh "$RUNNER_TEMP/agent"
+        run: shared/tools/agent.sh "$RUNNER_TEMP/agent"
       - name: Build machine
         run: |
           # The machine's own disk, thrown away with it: tools that no step here uses make room.
@@ -110,18 +110,18 @@ jobs:
           key: packages-${{ hashFiles('ubuntu-2604-slim/mkosi.conf', 'ubuntu-2604-slim/mkosi.images/slim/mkosi.conf') }}
       - name: Build
         run: |
-          . ubuntu-2604-slim/agent.env
+          . shared/agent.env
           # --privileged: mkosi makes namespaces and loop-free mounts of its own. The container is
           # thrown away with the machine, and this job holds no secret and no right to write.
           docker run --rm --privileged --hostname "$BUILD_CONTAINER" -v "$PWD:/repo:ro" -v "$STATE:/state" \
             -v "$RUNNER_TEMP/agent:/agent:ro" builder \
-            /repo/ubuntu-2604-slim/build.sh --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
+            /repo/shared/build.sh ubuntu-2604-slim --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
             --agent-notices /agent --cove-version "$COVE_VERSION" --state /state
           sudo chown -R "$(id -u):$(id -g)" "$STATE/image" "$STATE/layout" "$STATE/digest" "$STATE/pkgcache"
           df -h "$STATE"
       - name: Start test
         run: |
-          . ubuntu-2604-slim/agent.env
+          . shared/agent.env
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" -e COVE_VERSION="$COVE_VERSION" \
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/boot-test.sh /image 1500 12
@@ -137,9 +137,9 @@ jobs:
       - name: Licences
         run: |
           licences/list.py "$STATE/tree" > "$RUNNER_TEMP/packages.tsv"
-          diff -u licences/packages.tsv "$RUNNER_TEMP/packages.tsv" > "$RUNNER_TEMP/packages.diff" || true
+          diff -u licences/ubuntu-2604-slim/packages.tsv "$RUNNER_TEMP/packages.tsv" > "$RUNNER_TEMP/packages.diff" || true
           {
-            echo '### Packages that differ from licences/packages.tsv'
+            echo '### Packages that differ from licences/ubuntu-2604-slim/packages.tsv'
             echo '```'
             head -c 60000 "$RUNNER_TEMP/packages.diff"
             echo '```'

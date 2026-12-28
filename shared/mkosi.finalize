@@ -29,7 +29,7 @@ rmdir "$E/systemd/user-preset" "$BUILDROOT/boot/loader" 2>/dev/null || true
 chmod 0700 "$BUILDROOT/root"
 rmdir "$BUILDROOT/root/.ssh" 2>/dev/null || [[ ! -e "$BUILDROOT/root/.ssh" ]]
 # No resolver, proxy, mirror or host of whoever built it.
-COVE_BOX_ROOT="$BUILDROOT" COVE_SEAL_TEST=1 sh "$SRCDIR/recipe/seal/box-config-check.sh"
+COVE_BOX_ROOT="$BUILDROOT" COVE_SEAL_TEST=1 sh "$SRCDIR/shared/seal/box-config-check.sh"
 # systemd-sysusers rewrites these root:root; PAM's helper reads them as group shadow.
 gid="$(awk -F: '$1 == "shadow" {print $3}' "$E/group")"
 chown "0:${gid:?no shadow group}" "$E"/{shadow,gshadow}{,-}

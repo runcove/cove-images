@@ -3,7 +3,7 @@
 # find. The disks are small ext4 images made from a folder: no root, no mount, no mkosi.
 # Needs sfdisk, mkfs.ext4, debugfs and dpkg.
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")/../ubuntu-2604-slim" && pwd)"
+HERE="$(cd "$(dirname "$0")/../shared" && pwd)" IMAGE="$(cd "$(dirname "$0")/../ubuntu-2604-slim" && pwd)"
 T="$(mktemp -d)" && [ -e "$T" ] || { echo "no temporary folder" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
 bad=0
@@ -19,7 +19,7 @@ expect() {
     printf '%s\n' 'root:*:1::::::' 'daemon:*:1::::::' 'sync:*:1::::::' > etc/shadow
     cp -a "$T/expect/." ./
     echo '127.0.1.1 ubuntu' > etc/hosts
-    mkdir -p var/cache/apparmor/x.0; cp "$HERE/apparmor-features" var/cache/apparmor/x.0/.features; echo p > var/cache/apparmor/x.0/ping
+    mkdir -p var/cache/apparmor/x.0; cp "$IMAGE/apparmor-features" var/cache/apparmor/x.0/.features; echo p > var/cache/apparmor/x.0/ping
     # Names that are none of the check's business.
     mkdir -p var/log/sysstat tmp; touch var/log/wtmp; chmod 1777 tmp
     touch usr/share/doc/authorized_keys.5.gz etc/ssh/ssh_config "usr/share/doc/a b"
@@ -30,7 +30,7 @@ expect() {
     echo 'start=2048, size=16384, type=L' | sfdisk -q --label gpt "$d/disk"
     dd if="$d/fs" of="$d/disk" bs=512 seek=2048 conv=notrunc status=none
     [[ "$1" != broken-disk ]] || dd if=/dev/zero of="$d/disk" bs=512 seek=2048 count=16384 conv=notrunc status=none
-    out="$(python3 "$HERE/tools/image-check.py" --expect "$T/expect" --build-host "${host:-machine-of-the-test}" "${box[@]}" "$d/disk" 2>&1)" || rc=$?
+    out="$(python3 "$HERE/tools/image-check.py" --recipe "$IMAGE" --expect "$T/expect" --build-host "${host:-machine-of-the-test}" "${box[@]}" "$d/disk" 2>&1)" || rc=$?
     if [[ "$rc" == "$2" && "$out" == *"$3"* ]]; then echo "ok    $1"; else echo "FAIL  $1: exit $rc, wanted $2 and '$3': $out"; bad=1; fi
     rm -rf "$d"
 }

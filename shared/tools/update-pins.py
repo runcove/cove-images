@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """update-pins.py: pin what the slim image takes from outside Ubuntu's archive.
 
-Usage: update-pins.py            (Linux x86_64, needs the network; writes mkosi.images/slim/pins/)
+Usage: update-pins.py            (Linux x86_64, needs the network; writes slim/pins/)
 
 For mise and its tools, uv, its Python and its tools, and pip it writes one version and one sha256
-each, which the build then insists on (mkosi.images/slim/mkosi.prepare.chroot). It takes the newest
+each, which the build then insists on (slim/mkosi.prepare.chroot). It takes the newest
 release that is older than the recipe's cooldown (COOLDOWN_HOURS in pins/choices.env), and refuses
 a download whose bytes do not have the published checksum. For each it also pins the licence files
 at the root of its source at that version (licences.tsv). Run licences/libraries.py after it: the
@@ -24,7 +24,7 @@ import tempfile
 import tomllib
 import urllib.request
 
-SLIM = pathlib.Path(__file__).resolve().parent.parent / "mkosi.images/slim"
+SLIM = pathlib.Path(__file__).resolve().parent.parent / "slim"
 PINS, MISE = SLIM / "pins", SLIM / "mkosi.skeleton/etc/mise/config.toml"
 MISE_KEY = "platforms.linux-x64"
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """image-check.py: refuse a finished disk that would let somebody in, or that carries a key.
 
-Usage: image-check.py --expect <folder> [--notices <folder> [--licences <licences.tsv>]]
+Usage: image-check.py --recipe <the image's folder here> --expect <folder> [--notices <folder> [--licences <licences.tsv>]]
                       [--lists <folder>] [--build-host <name>] <disk.raw>
 
 build.sh runs it on the disk mkosi wrote, before the disk gets its golden name. It reads the
@@ -47,7 +47,6 @@ import sys
 NO_LOGIN = {"/usr/sbin/nologin", "/sbin/nologin", "/usr/bin/nologin", "/bin/false", "/usr/bin/false"}
 ZFS = re.compile(r"(.*zfs.*|spl)\.ko(\.[a-z0-9]+)?")
 HOST_KEY = re.compile(r"ssh_host_.*key(\.pub)?")
-FEATURES = pathlib.Path(__file__).resolve().parent.parent / "apparmor-features"
 LINE = re.compile(rb"/(\d+)/(\d{6})/(\d+)/(\d+)/(.*)/(\d*)/")
 
 
@@ -200,7 +199,7 @@ def check_build_host(disk, name):
             for place in sorted(disk.holding(name.encode()), key=str)]
 
 
-def check(disk, expect, notices=None, licences=None, lists=None, snapshot=""):
+def check(disk, recipe, expect, notices=None, licences=None, lists=None, snapshot=""):
     wrong, accounts, files, held, compiled = [], {}, {}, {}, []
     for path, inode, mode in disk.walk():
         folder, _, name = path.rpartition("/")
@@ -235,7 +234,7 @@ def check(disk, expect, notices=None, licences=None, lists=None, snapshot=""):
     if "/etc/hosts" not in held or not re.search(r"^127\.0\.1\.1\s", disk.read(held["/etc/hosts"][0]), re.M):
         wrong.append("/etc/hosts has no 127.0.1.1 line for the VM's name")
     features = [disk.raw(inode) for name, inode in compiled if name == ".features"]
-    if features != [FEATURES.read_bytes()] or len(compiled) < 2:
+    if features != [(recipe / "apparmor-features").read_bytes()] or len(compiled) < 2:
         wrong.append("/var/cache/apparmor does not hold the profiles compiled for apparmor-features")
     if lists:
         wrong += check_kernel(disk.read(held["/var/lib/dpkg/status"][0]), lists, snapshot)
@@ -264,8 +263,9 @@ def check(disk, expect, notices=None, licences=None, lists=None, snapshot=""):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--recipe", type=pathlib.Path, required=True)
     ap.add_argument("--notices", type=pathlib.Path)
-    ap.add_argument("--licences", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parent.parent / "mkosi.images/slim/pins/licences.tsv")
+    ap.add_argument("--licences", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parent.parent / "slim/pins/licences.tsv")
     ap.add_argument("--expect", type=pathlib.Path, required=True)
     ap.add_argument("--lists", type=pathlib.Path)
     ap.add_argument("--snapshot", default="*")
@@ -274,7 +274,7 @@ def main():
     args = ap.parse_args()
     try:
         disk = Disk(args.disk)
-        wrong = check(disk, args.expect, args.notices, args.licences, args.lists, args.snapshot) + check_build_host(disk, args.build_host)
+        wrong = check(disk, args.recipe, args.expect, args.notices, args.licences, args.lists, args.snapshot) + check_build_host(disk, args.build_host)
     except (Unreadable, OSError, ValueError, KeyError) as e:
         print(f"image-check: ERROR: {e}", file=sys.stderr)
         return 2

@@ -9,7 +9,7 @@ export PATH="/usr/local/bin:$PATH" HOME=/root MISE_YES=1 MISE_DATA_DIR=/usr/loca
 umask 022
 retry() { local i; for i in 1 2 3; do "$@" && return 0; sleep $((i * 5)); done; return 1; }
 
-PINS="$SRCDIR/recipe/mkosi.images/slim/pins"
+PINS="$SRCDIR/shared/slim/pins"
 # shellcheck source=/dev/null
 . "$PINS/choices.env"
 # shellcheck source=/dev/null

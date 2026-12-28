@@ -3,9 +3,10 @@
 # boot_cmdline, sources.json (what it was made from) and an OCI layout, unsigned. Runs on Linux
 # x86_64 as an ordinary user, who needs a range in /etc/subuid and /etc/subgid.
 #
-#   build.sh --agent <cove-agent> --agent-version <x.y.z> --agent-notices <folder>
+#   build.sh <image> --agent <cove-agent> --agent-version <x.y.z> --agent-notices <folder>
 #            --cove-version <x.y.z> --state <folder> [--fresh] [--no-layout] [-- <mkosi arguments>]
 #
+# <image>: the name of its folder beside this one, such as ubuntu-2604-slim.
 # --agent: cove's guest agent, only from a published release of cove. --agent-notices: the
 # NOTICE, LICENSE and THIRD-PARTY-NOTICES of that release.
 # <state> holds mkosi's caches and the output, so a second run is quick. --fresh builds the
@@ -17,6 +18,9 @@ MKOSI_VERSION=27.1
 die() { echo "build: ERROR: $*" >&2; exit 1; }
 log() { echo "build: $(date +%H:%M:%S) $*"; }
 
+NAME="${1:-}"; [[ $# -eq 0 ]] || shift
+[[ "$NAME" =~ ^[a-z0-9-]+$ && -s "$HERE/../$NAME/image.env" ]] || die "the first argument must be the name of an image's folder"
+IMAGE="$(cd "$HERE/../$NAME" && pwd)"
 AGENT="" AGENT_VERSION="" NOTICES="" COVE_VERSION="" STATE="" FRESH=0 LAYOUT=1 EXTRA=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -39,7 +43,7 @@ for f in NOTICE LICENSE THIRD-PARTY-NOTICES; do [[ -s "$NOTICES/$f" ]] || die "-
 [[ "$(uname -m)" == x86_64 ]] || die "x86_64 only"
 [[ "$(mkosi --version)" == "mkosi $MKOSI_VERSION" ]] || die "mkosi $MKOSI_VERSION is needed on PATH"
 # mkosi copies these files with their modes into the image.
-[[ -z "$(find "$HERE" -type f -perm /022 -print -quit)" ]] || die "files here are writable by others; run: chmod -R go-w $HERE"
+[[ -z "$(find "$HERE" "$IMAGE" -type f -perm /022 -print -quit)" ]] || die "files here are writable by others; run: chmod -R go-w $HERE $IMAGE"
 python3 "$HERE/tools/update-pins.py" --check
 python3 "$HERE/../licences/libraries.py" --check
 
@@ -52,9 +56,9 @@ mkdir -p "$STATE"/{cache,pkgcache,out,ws,in}
 STATE="$(cd "$STATE" && pwd)"
 OUT="$STATE/out" IMG=cove-slim
 # shellcheck source=/dev/null
-. "$HERE/image.env"
-[[ "$IMAGE_NAME" =~ ^[a-z0-9-]+$ ]] || die "image.env has no name of small letters, digits and dashes"
-snapshot="$(sed -n 's/^Snapshot=//p' "$HERE/mkosi.conf")"
+. "$IMAGE/image.env"
+[[ "$IMAGE_NAME" == "$NAME" ]] || die "image.env in $NAME names the image '$IMAGE_NAME'"
+snapshot="$(sed -n 's/^Snapshot=//p' "$IMAGE/mkosi.conf")"
 
 # File times come from the commit, unless given.
 g=(git -c safe.directory="*" -C "$HERE")
@@ -64,10 +68,12 @@ commit="$("${g[@]}" rev-parse HEAD)"
 # The label: the day, and from the second commit of main on that day also a number: 2027-01-31.2
 number="$("${g[@]}" log --first-parent --format=%ct | awk -v d="$((SOURCE_DATE_EPOCH / 86400))" 'int($1 / 86400) == d { n++ } END { print n + 0 }')"
 label="$day"; [[ "$number" -le 1 ]] || label+=".$number"
-[[ -z "$("${g[@]}" status --porcelain -- "$HERE")" ]] || commit+="+changes"
+[[ -z "$("${g[@]}" status --porcelain -- "$HERE" "$IMAGE")" ]] || commit+="+changes"
 
 # mkosi's cache knows the package list and the prepare script; this knows the rest of the layer.
-inputs="$(cd "$HERE" && { echo "$snapshot"; find mkosi.images mkosi.sandbox -type f -print0 | sort -z | xargs -0 sha256sum; } | sha256sum)"
+layer=(shared/{slim,mkosi.sandbox} "$NAME/mkosi.images")
+[[ ! -d "$IMAGE/mkosi.sandbox" ]] || layer+=("$NAME/mkosi.sandbox")
+inputs="$(cd "$HERE/.." && { echo "$snapshot"; find "${layer[@]}" -type f -print0 | sort -z | xargs -0 sha256sum; } | sha256sum)"
 force=(-f)
 if [[ "$FRESH" -eq 1 || "$(cat "$STATE/inputs" 2>/dev/null)" != "$inputs" ]]; then
     log "building the package layer afresh"
@@ -77,7 +83,7 @@ fi
 rm -rf "$STATE/in"; mkdir -p "$STATE/in/notices"
 install -m 0755 "$AGENT" "$STATE/in/cove-agent"
 install -m 0644 "$NOTICES"/{NOTICE,LICENSE,THIRD-PARTY-NOTICES} "$STATE/in/notices/"
-"${in_ns[@]}" mkosi -C "$HERE" --output-directory="$OUT" \
+"${in_ns[@]}" mkosi -C "$IMAGE" --output-directory="$OUT" \
     --cache-directory="$STATE/cache" --package-cache-directory="$STATE/pkgcache" \
     --workspace-directory="$STATE/ws" --build-sources="$STATE/in/notices:notices" \
     --environment="COVE_VERSION=$COVE_VERSION" --environment="COVE_BUILD_DATE=$day" \
@@ -87,7 +93,7 @@ echo "$inputs" > "$STATE/inputs"
 # The disk as it will ship, whatever put it together: no key, no password, no other login.
 lists="$(echo "$STATE"/cache/*.metadata.cache/lib/apt/lists)"
 rm -rf "$STATE/expect"; "$HERE/tools/expect.sh" "$STATE/expect" "$COVE_VERSION"
-python3 "$HERE/tools/image-check.py" --expect "$STATE/expect" --lists "$lists" --snapshot "$snapshot" \
+python3 "$HERE/tools/image-check.py" --recipe "$IMAGE" --expect "$STATE/expect" --lists "$lists" --snapshot "$snapshot" \
     --notices "$STATE/in/notices" "$OUT/$IMG.raw" || die "the image was refused"
 
 G="$STATE/image"
@@ -97,7 +103,7 @@ mv "$OUT/$IMG.raw" "$G/golden.raw"
 install -m 0644 "$OUT/$IMG.vmlinuz" "$G/vmlinuz"
 install -m 0644 "$OUT/$IMG.initrd" "$G/initrd.img"
 install -m 0644 "$HERE/boot_cmdline" "$G/boot_cmdline"
-python3 "$HERE/tools/build-record.py" --image "$G" --lists "$lists" --agent "$AGENT" --agent-version "$AGENT_VERSION" \
+python3 "$HERE/tools/build-record.py" --recipe "$IMAGE" --image "$G" --lists "$lists" --agent "$AGENT" --agent-version "$AGENT_VERSION" \
     --recipe-commit "$commit" --mkosi "$MKOSI_VERSION" > "$G/sources.json" || die "no build record, so no image"
 log "image: $G"; ls -ls "$G"
 [[ "$LAYOUT" -eq 1 ]] || exit 0

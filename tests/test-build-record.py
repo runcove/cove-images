@@ -10,7 +10,7 @@ import sys
 import unittest
 
 sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location("build_record", pathlib.Path(__file__).resolve().parent.parent / "ubuntu-2604-slim/tools/build-record.py")
+spec = importlib.util.spec_from_file_location("build_record", pathlib.Path(__file__).resolve().parent.parent / "shared/tools/build-record.py")
 br = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(br)
 

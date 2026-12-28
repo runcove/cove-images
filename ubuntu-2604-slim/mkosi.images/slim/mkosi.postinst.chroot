@@ -1,17 +1,8 @@
 #!/bin/bash
-# mkosi runs `systemctl preset-all` on every image after this script, and with the distro's
-# presets that enables units Ubuntu's own packages leave off (rsync, systemd-sysext, the TPM
-# lock units). First match wins, so this keeps every unit as its package's install script set
-# it. Not earlier: those scripts ask the presets themselves. mkosi.finalize removes it.
-set -euo pipefail
-for kind in system user; do
-    mkdir -p "/etc/systemd/$kind-preset"
-    echo 'ignore *' > "/etc/systemd/$kind-preset/00-cove-build.preset"
-done
-
 # The ZFS module comes with Ubuntu's kernel, whose packages need its package. Its licence (CDDL)
 # beside the kernel's (GPL) is disputed, so the image goes without it. No file system here is ZFS.
 # The build stops when nothing was there to delete: then the module has moved, or is gone.
+set -euo pipefail
 for dir in /usr/lib/modules/*/; do
     kernel="$(basename "$dir")"
     zfs() { find "$dir" -regextype posix-extended -regex '.*/([^/]*zfs[^/]*|spl)\.ko(\.[a-z0-9]+)?'; }

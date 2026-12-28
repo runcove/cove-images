@@ -21,7 +21,8 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-PINS = HERE.parent / "ubuntu-2604-slim/mkosi.images/slim/pins"
+PINS = HERE.parent / "shared/slim/pins"
+BUILT_IN = HERE / "ubuntu-2604-slim/built-in-sources.tsv"
 
 
 def text_of(doc, name, depth=0):
@@ -76,7 +77,7 @@ def rows(tree):
         yield name, version, f"{source} {source_version.strip('()') or version}", licences(text)
     if missing:
         sys.exit(f"list: no copyright file for {', '.join(missing)}")
-    lines = [line.split("\t") for line in (HERE / "built-in-sources.tsv").read_text().splitlines() if not line.startswith("#")]
+    lines = [line.split("\t") for line in BUILT_IN.read_text().splitlines() if not line.startswith("#")]
     known = {(package, source, version) for packages, source, version, *_ in lines for package in packages.split(", ")}
     if unknown := sorted({f"{s} {v} (in {p})" for p, s, v in built - known if (s, v) not in sources}):
         sys.exit(f"list: built into a package, but not in built-in-sources.tsv: {', '.join(unknown)}")

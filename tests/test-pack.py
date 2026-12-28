@@ -12,7 +12,7 @@ import unittest
 from compression import zstd
 
 sys.dont_write_bytecode = True
-PACK = pathlib.Path(__file__).resolve().parent.parent / "ubuntu-2604-slim/tools/pack.py"
+PACK = pathlib.Path(__file__).resolve().parent.parent / "shared/tools/pack.py"
 spec = importlib.util.spec_from_file_location("pack", PACK)
 pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)

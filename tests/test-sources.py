@@ -176,7 +176,7 @@ class Sources(unittest.TestCase):
         self.refused("tool-1.crate does not have the size and checksum")
 
     def test_programs_are_those_of_the_image(self):
-        pins = REAL.parent.parent / "ubuntu-2604-slim/mkosi.images/slim/pins"
+        pins = REAL.parent.parent / "shared/slim/pins"
         text = lzma.decompress((pins / "libraries.txt.xz").read_bytes()).decode()
         lock, downloads = (pins / "mise.lock").read_text(), (pins / "downloads.env").read_text()
         for row in src.rows(REAL):
@@ -197,8 +197,8 @@ class BuiltInList(unittest.TestCase):
             (tree / "usr/share/doc/one/copyright").write_text("public domain")
             (tree / "var/lib/dpkg").mkdir(parents=True)
             (tree / "var/lib/dpkg/status").write_text(f"Package: one\nStatus: install ok installed\nVersion: 1\n{field}\n")
-            lst.HERE = tree
-            (tree / "built-in-sources.tsv").write_text(BUILT + "one\tin\t1:2-1\tMIT\tx\tno\n")
+            lst.BUILT_IN = tree / "built-in-sources.tsv"
+            lst.BUILT_IN.write_text(BUILT + "one\tin\t1:2-1\tMIT\tx\tno\n")
             return list(lst.rows(tree))
 
     def test_known(self):

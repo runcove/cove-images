@@ -39,7 +39,7 @@ import urllib.request
 import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-PINS = HERE.parent / "ubuntu-2604-slim/mkosi.images/slim/pins"
+PINS = HERE.parent / "shared/slim/pins"
 NAME = "libraries.txt.xz"
 GNU, MUSL = "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"
 # The target and options each project's own release job builds with.

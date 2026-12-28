@@ -11,7 +11,7 @@
 # "public-author: Name <address>" in it is no word: this one identity may commit, although a word fits it.
 # The four files of cove's guest agent in cove-agent/ are those of a cove release and are read there, not
 # here: a program holds such words as "PRIVATE KEY", and its notices hold addresses. They are skipped only
-# while that folder holds just them, each with its checksum in ubuntu-2604-slim/agent.env. Any other file
+# while that folder holds just them, each with its checksum in shared/agent.env. Any other file
 # that was ever in that folder is read.
 # What is refused is named by its kind and its place only, never by its text: the log of this check may be public.
 set -euo pipefail
@@ -25,10 +25,10 @@ bad=0
 agent=cove-agent/cove-agent-x86_64-unknown-linux-musl
 agent_files=(cove-agent/{LICENSE,NOTICE,THIRD-PARTY-NOTICES} "$agent")
 released() { # are the files in cove-agent/ just the four that agent.env names?
-    [[ -s ubuntu-2604-slim/agent.env ]] || return 1
+    [[ -s shared/agent.env ]] || return 1
     [[ "$(git ls-files --cached --others cove-agent | LC_ALL=C sort)" == "$(printf '%s\n' "${agent_files[@]}")" ]] || return 1
     (   # shellcheck source=/dev/null
-        . ubuntu-2604-slim/agent.env
+        . shared/agent.env
         printf '%s  %s\n' "$LICENSE_SHA256" cove-agent/LICENSE "$NOTICE_SHA256" cove-agent/NOTICE \
             "$THIRD_PARTY_NOTICES_SHA256" cove-agent/THIRD-PARTY-NOTICES "$AGENT_SHA256" "$agent" | sha256sum -c --strict --status - )
 }

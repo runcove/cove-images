@@ -7,11 +7,11 @@ Apache License, Version 2.0 (see LICENSE).
 The licence covers the recipe in this repository. An image built from it also holds software of
 others, each part under its own licence: see LICENCES.md.
 
-ubuntu-2604-slim/mkosi.extra/usr/share/terminfo holds the terminal description of Ghostty,
+shared/mkosi.extra/usr/share/terminfo holds the terminal description of Ghostty,
   Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors, under the MIT licence:
   https://github.com/ghostty-org/ghostty/blob/main/LICENSE
 
-ubuntu-2604-slim/mkosi.extra/etc/systemd/system/cove-console.service is modelled on systemd's
+shared/mkosi.extra/etc/systemd/system/cove-console.service is modelled on systemd's
   debug-shell.service (LGPL-2.1-or-later): https://github.com/systemd/systemd
 
 Ubuntu is a trademark of Canonical Ltd. This project is not made, approved or supported by

@@ -19,12 +19,12 @@ See also [What isn't there yet](#what-isnt-there-yet).
 On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/subgid`, with about
 15 GB free. No VM, no KVM and no root is needed.
 
-    ubuntu-2604-slim/tools/agent.sh agent
-    ubuntu-2604-slim/build.sh \
+    shared/tools/agent.sh agent
+    shared/build.sh ubuntu-2604-slim \
         --agent agent/cove-agent --agent-version <x.y.z> --agent-notices agent \
         --cove-version <x.y.z> --state <folder>
 
-- **`--agent` is cove's guest agent, only from a published cove release.** `tools/agent.sh` gets it, with that
+- **`--agent` is cove's guest agent, only from a published cove release.** `shared/tools/agent.sh` gets it, with that
   release's `NOTICE`, `LICENSE` and `THIRD-PARTY-NOTICES`, from the addresses or the folder in `agent.env`, and
   compares every checksum. The agent runs as root in every VM.
 - [mkosi](https://github.com/systemd/mkosi) 27.1 (commit `ecf7f5702bb2052b7a69cab3fe7d37bc3b9ad77b`) must be on `PATH`.
@@ -36,13 +36,14 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 
 | Path | What it is |
 |---|---|
-| `ubuntu-2604-slim/mkosi.images/slim/` | the packages and downloads, kept between builds |
-| `ubuntu-2604-slim/mkosi.conf`, `mkosi.extra/`, `mkosi.postinst.chroot`, `mkosi.finalize` | configuration, on top of the packages |
-| `ubuntu-2604-slim/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
-| `ubuntu-2604-slim/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
+| `ubuntu-2604-slim/` | what is this image's own: its archive and date (`mkosi.conf`), its packages (`mkosi.images/slim/`), its name |
+| `shared/slim/` | the downloads, on top of the packages; both are kept between builds |
+| `shared/mkosi.conf`, `mkosi.extra/`, `mkosi.postinst.chroot`, `mkosi.finalize` | configuration, on top of the packages |
+| `shared/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
+| `shared/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
 | `ubuntu-2604-slim/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
-| `ubuntu-2604-slim/image.env` | the image's name; no other file has it. The folder's name may differ |
-| `ubuntu-2604-slim/agent.env` | the guest agent to build with: version, and folder or address and checksum of each file |
+| `ubuntu-2604-slim/image.env` | the image's name; the folder has the same |
+| `shared/agent.env` | the guest agent to build with: version, and folder or address and checksum of each file |
 | `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
 | `licences/sources.py` | downloads the source package of every Ubuntu package in an image, checked against the archive's signature |
 | `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
@@ -50,10 +51,10 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 
 ## Where everything comes from
 
-- **Ubuntu's packages:** `Snapshot=` in `mkosi.conf` fixes the archive at one moment, and apt checks every package
+- **Ubuntu's packages:** `Snapshot=` in the image's `mkosi.conf` fixes the archive at one moment, and apt checks every package
   against Ubuntu's key.
-- **Everything else** (mise and its tools, uv, Python, pip): `mkosi.images/slim/pins/` has one version and one
-  sha256 each, and the build stops on any other bytes. `tools/update-pins.py` moves them to the newest
+- **Everything else** (mise and its tools, uv, Python, pip): `shared/slim/pins/` has one version and one
+  sha256 each, and the build stops on any other bytes. `shared/tools/update-pins.py` moves them to the newest
   releases that are at least three days old.
 - **Every image carries a list** of all of it with checksums, in its configuration under `sources`.
 

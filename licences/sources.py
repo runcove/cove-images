@@ -4,12 +4,12 @@
 Usage: sources.py [--record <sources.json>] <packages.tsv> --size
        sources.py [--record <sources.json>] <packages.tsv> --out <folder>
 
-<packages.tsv> is an image's /usr/share/doc/cove-box/packages.tsv, or licences/packages.tsv. The
+<packages.tsv> is an image's /usr/share/doc/cove-box/packages.tsv, or licences/<image>/packages.tsv. The
 date is Snapshot= in mkosi.conf; with --record it comes from the image's build record, and the
 list must then name exactly the record's packages.
 
 Also fetched: the sources that are built into those packages (dpkg's Built-Using and
-Static-Built-Using), from built-in-sources.tsv beside this script, which names for each the date
+Static-Built-Using), from built-in-sources.tsv in the image's folder here, which names for each the date
 and series of the archive that has it. And the sources of the programs in program-sources.tsv, each checked
 against the size and sha256 there.
 
@@ -34,8 +34,9 @@ import urllib.error
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
-CONF = HERE.parent / "ubuntu-2604-slim/mkosi.conf"
-BUILT_IN, PROGRAMS = HERE / "built-in-sources.tsv", HERE / "program-sources.tsv"
+IMAGE = "ubuntu-2604-slim"
+CONF = HERE.parent / IMAGE / "mkosi.conf"
+BUILT_IN, PROGRAMS = HERE / IMAGE / "built-in-sources.tsv", HERE / "program-sources.tsv"
 DATE = re.compile(r"\d{8}T\d{6}Z")
 BASE = "https://snapshot.ubuntu.com/ubuntu"
 KEYS = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"

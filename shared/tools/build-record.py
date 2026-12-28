@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """build-record.py: what a box was built from, as the JSON that goes into the box's config.
 
-Usage: build-record.py --image <folder> --lists <folder> --legal <folder> --agent <cove-agent>
-                       --recipe-commit <commit> --mkosi <version>
+Usage: build-record.py --recipe <the image's folder here> --image <folder> --lists <folder>
+                       --agent <cove-agent> --agent-version <x.y.z> --recipe-commit <commit> --mkosi <version>
 
 The config is part of what the image's signature covers. It names each input with its sha256: every Ubuntu package on the finished disk, what
 the pins name (mise and its tools, uv, its Python and tools, pip), cove-agent, the
@@ -30,7 +30,7 @@ import tomllib
 import urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
-PINS = HERE / "mkosi.images/slim/pins"
+PINS = HERE / "slim/pins"
 HOSTS = {"github.com", "gitlab.com", "pypi.org"}
 SHA, COMMIT, VERSION = r"[0-9a-f]{64}", r"[0-9a-f]{40}(\+changes)?", r"[0-9A-Za-z.+:~_-]+"
 FORMS = {
@@ -146,7 +146,7 @@ def sha256(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    for name in ("image", "lists", "agent"):
+    for name in ("recipe", "image", "lists", "agent"):
         ap.add_argument(f"--{name}", type=pathlib.Path, required=True)
     for name in ("agent-version", "recipe-commit", "mkosi"):
         ap.add_argument(f"--{name}", required=True)
@@ -158,14 +158,14 @@ def main():
     spec.loader.exec_module(image_check)
     status = image_check.tool("debugfs", "-R", "cat /var/lib/dpkg/status", image_check.Disk(args.image / "golden.raw").fs).decode()
 
-    snapshot = re.search(r"^Snapshot=(.*)$", (HERE / "mkosi.conf").read_text(), re.M)[1]
+    snapshot = re.search(r"^Snapshot=(.*)$", (args.recipe / "mkosi.conf").read_text(), re.M)[1]
     lists = [f.read_text() for f in sorted(args.lists.glob(f"snapshot.ubuntu.com_ubuntu_{snapshot}_*_Packages"))]
     found, wrong = packages(status, lists)
     kernels = [p["name"].removeprefix("linux-image-") for p in found if re.match(r"linux-image-\d", p["name"])]
     if len(kernels) != 1:
         wrong.append(f"the disk has {len(kernels)} kernels, and one is expected")
 
-    record = {"recipe": HERE.name, "recipe_commit": args.recipe_commit, "mkosi": args.mkosi, "archive_snapshot": snapshot,
+    record = {"recipe": args.recipe.resolve().name, "recipe_commit": args.recipe_commit, "mkosi": args.mkosi, "archive_snapshot": snapshot,
               "agent_version": args.agent_version, "agent_sha256": sha256(args.agent)}
     record |= {"kernel": "".join(kernels[:1]), "kernel_sha256": sha256(args.image / "vmlinuz"),
                "initrd_sha256": sha256(args.image / "initrd.img"), "rootfs_sha256": sha256(args.image / "golden.raw"),

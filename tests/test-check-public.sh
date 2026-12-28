@@ -42,12 +42,12 @@ expect clean-tag 0 'check-public: ok' 'git tag -a v1 -m one'
 # shellcheck disable=SC2329  # the cases below call it through eval
 agent() {
     local A=cove-agent-x86_64-unknown-linux-musl f
-    mkdir -p cove-agent ubuntu-2604-slim
+    mkdir -p cove-agent shared
     for f in LICENSE NOTICE THIRD-PARTY-NOTICES "$A"; do echo "secretname $f" > "cove-agent/$f"; done
     for f in LICENSE NOTICE THIRD-PARTY-NOTICES "$A"; do
         case "$f" in THIRD*) echo -n THIRD_PARTY_NOTICES ;; cove*) echo -n AGENT ;; *) echo -n "$f" ;; esac
         echo "_SHA256=$(sha256sum "cove-agent/$f" | cut -d' ' -f1)"
-    done > ubuntu-2604-slim/agent.env
+    done > shared/agent.env
     git add .; git commit -qm agent
 }
 expect agent 0 'check-public: ok' agent

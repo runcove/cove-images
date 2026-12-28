@@ -8,7 +8,7 @@ set -euo pipefail
 # Disable before masking: openssh-server's postinst links ssh.socket into
 # ssh.service.requires/, and a masked socket there keeps sshd from ever starting.
 systemctl disable ssh.socket >/dev/null 2>&1
-mapfile -t units < "$SRCDIR/recipe/mask.list"
+mapfile -t units < "$SRCDIR/shared/mask.list"
 systemctl mask "${units[@]}" ssh.socket >/dev/null 2>&1
 systemctl disable apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/dbus-org.freedesktop.resolve1.service
@@ -66,7 +66,7 @@ ZSH
 mkdir -p /etc/systemd/system-generators
 ln -sfn /dev/null /etc/systemd/system-generators/systemd-gpt-auto-generator
 
-# As mkosi.images/slim/mkosi.postinst.chroot: mkosi's preset-all must not undo the unit state
+# As slim/mkosi.postinst.chroot: mkosi's preset-all must not undo the unit state
 # above, nor enable cloud-init again after the seal below.
 for kind in system user; do
     mkdir -p "/etc/systemd/$kind-preset"
@@ -80,7 +80,7 @@ done
 
 # --- what this image is ------------------------------------------------------------------------
 # shellcheck source=/dev/null
-. "$SRCDIR/recipe/image.env"
+. "$SRCDIR/image/image.env"
 echo "${IMAGE_NAME:?}" > /etc/cove/image-variant
 echo "${COVE_VERSION:?}" > /etc/cove/version
 sed -i "s/@BUILD_DATE@/${COVE_BUILD_DATE:?}/" /root/AGENTS.md /etc/skel/AGENTS.md
@@ -92,7 +92,7 @@ sed -i "s/@BUILD_DATE@/${COVE_BUILD_DATE:?}/" /root/AGENTS.md /etc/skel/AGENTS.m
 # boot compiles the profiles as before.
 rm -rf /var/cache/apparmor
 mkdir -p /var/cache/apparmor
-apparmor_parser --skip-kernel-load --write-cache --kernel-features="$SRCDIR/recipe/apparmor-features" \
+apparmor_parser --skip-kernel-load --write-cache --kernel-features="$SRCDIR/image/apparmor-features" \
     --cache-loc=/var/cache/apparmor /etc/apparmor.d
 
 # --- gates: fail the build rather than ship a VM that boots degraded --------------------
@@ -114,7 +114,7 @@ done
 # --- the seal ---------------------------------------------------------------------------------
 # cloud-init off, the data network card left to cove-agent, no key of anybody; then sshd's
 # whole configuration, and a check that the image holds exactly that.
-R="$SRCDIR/recipe/seal"
+R="$SRCDIR/shared/seal"
 sh "$R/seal.sh"
 sh "$R/sshd-enforce.sh" install debian --root /
 mkdir -p /run/sshd
