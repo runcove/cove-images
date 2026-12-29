@@ -7,8 +7,7 @@ set -euo pipefail
 . "$SRCDIR/image/image.env"
 host="$(sed -n 's/^Hostname=//p' "$SRCDIR/image/mkosi.conf")"
 E="$BUILDROOT/etc"
-# An empty file, not a link: systemd-resolved is masked, and cove-agent writes the VM's
-# resolvers here at boot.
+# An empty file, not a link: systemd-resolved is masked. What a VM uses is put in below, after the check.
 rm -f "$E/resolv.conf"
 : > "$E/resolv.conf"
 # cove-agent writes the VM's name into the 127.0.1.1 line, and adds none where there is none.
@@ -33,6 +32,10 @@ chmod 0700 "$BUILDROOT/root"
 rmdir "$BUILDROOT/root/.ssh" 2>/dev/null || [[ ! -e "$BUILDROOT/root/.ssh" ]]
 # No resolver, proxy, mirror or host of whoever built it.
 COVE_BOX_ROOT="$BUILDROOT" COVE_SEAL_TEST=1 APT_HOSTS="${APT_HOSTS:?}" sh "$SRCDIR/shared/seal/box-config-check.sh"
+# Two public resolvers, for a server whose settings name none, and the file cove's container builds ask for.
+for f in etc/resolv.conf etc/ssh/sshd_config.d/00-cove-hardening.conf; do
+    install -D -m 0644 "$SRCDIR/shared/last/$f" "$BUILDROOT/$f"
+done
 # systemd-sysusers rewrites these root:root; PAM's helper reads them as group shadow.
 gid="$(awk -F: '$1 == "shadow" {print $3}' "$E/group")"
 chown "0:${gid:?no shadow group}" "$E"/{shadow,gshadow}{,-}

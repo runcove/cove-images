@@ -28,7 +28,7 @@ It is also refused:
   - with --lists, when its kernel is not the newest one of the archive's package lists.
 With --notices the disk must also hold the notices of that folder, byte for byte, each licence text
 of the pins, a copyright file for every package, the source offer and the package list,
-an empty /etc/resolv.conf, and no .ssh for root.
+and no .ssh for root.
 The seal (seal-authorized-keys.sh) has checks of its own.
 
 Exit 0: clean. 1: refused, a line per reason. 2: the disk could not be read, so nothing is
@@ -186,8 +186,6 @@ def check_notices(disk, notices, files):
         if doc + name not in files or disk.raw(files[doc + name]) != (notices / name).read_bytes():
             wrong.append(f"{doc}{name} is not the given file")
     wrong += [f"{doc}{n} is missing or empty" for n in ("SOURCES", "packages.tsv") if doc + n not in files or not disk.raw(files[doc + n])]
-    if "/etc/resolv.conf" not in files or disk.raw(files["/etc/resolv.conf"]):
-        wrong.append("/etc/resolv.conf is not an empty file")
     return wrong
 
 
@@ -209,7 +207,7 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive
             compiled.append((name, inode))
         if path in ("/etc/passwd", "/etc/shadow") and mode & 0o170000 == 0o100000:
             accounts[name] = disk.read(inode).splitlines()
-        if notices and (path in ("/etc/resolv.conf", "/var/lib/dpkg/status") or folder.startswith("/usr/share/doc")) and mode & 0o170000 == 0o100000:
+        if notices and (path == "/var/lib/dpkg/status" or folder.startswith("/usr/share/doc")) and mode & 0o170000 == 0o100000:
             files[path] = inode
         if notices and folder.startswith("/usr/share/doc") and mode & 0o170000 == 0o120000:
             files[path] = inode

@@ -47,12 +47,16 @@ cp "$shared"/seal/*.sh "$in/"
 in_tree sh /run/layer-seal/seal.sh
 in_tree sh /run/layer-seal/seal-authorized-keys.sh --no-root-key
 in_tree sh /run/layer-seal/sshd-enforce.sh verify debian --root / --user root
-# What podman writes into a container, back as the base has it.
-for f in etc/resolv.conf etc/hosts etc/hostname; do
+# What podman writes into a container, back as the base has it. The resolvers come below, after the check.
+rm -f "$R/etc/resolv.conf"; : > "$R/etc/resolv.conf"
+for f in etc/hosts etc/hostname; do
     rm -f "$R/$f"; [[ ! -e "$base/$f" ]] || cp -a "$base/$f" "$R/$f"
 done
 : > "$R/etc/machine-id"
 COVE_BOX_ROOT="$R" COVE_SEAL_TEST=1 APT_HOSTS="${APT_HOSTS:?}" sh "$shared/seal/box-config-check.sh"
+# The same two files as ../mkosi.finalize puts into the base last.
+last_files=(etc/resolv.conf etc/ssh/sshd_config.d/00-cove-hardening.conf)
+for f in "${last_files[@]}"; do install -D -m 0644 "$shared/last/$f" "$R/$f"; done
 umount "$R/proc" "$R/run"; umount -l "$R/dev"
 part "clean, seal and check"
 
@@ -72,4 +76,7 @@ sfdisk -d "$disk" | sed -E -e '/^last-lba:/d' -e "s/, size= *[0-9]+/, size= $((m
 mke2fs -q -t ext4 -F -b 4096 -U "$uuid" -L "$label" -m 1 -E "offset=$start,lazy_itable_init=1,root_owner=0:0" -d "$R" "$new" "$((mib * 256))"
 part "write the file system"
 e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the new file system has errors" >&2; exit 1; }
+for f in "${last_files[@]}"; do
+    debugfs -R "cat /$f" "$new?offset=$start" 2>/dev/null | cmp -s - "$shared/last/$f" || refuse "/$f on the disk is not shared/last/$f"
+done
 part "check the file system"

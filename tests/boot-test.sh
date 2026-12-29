@@ -39,6 +39,8 @@ want "vault runs" yes "$(vault version 2>&1 | grep -q "^Vault v[0-9]" && echo ye
 want "machine-id length" 32 "$(tr -d '\n' < /etc/machine-id | wc -c)"
 want "ssh host keys made" yes "$(ls /etc/ssh/ssh_host_ed25519_key >/dev/null 2>&1 && echo yes || echo no)"
 want "sshd, signing in by GSSAPI" "gssapiauthentication no" "$(/usr/sbin/sshd -T 2>&1 | grep "^gssapiauthentication ")"
+want "resolvers of a VM that is given none" "1.1.1.1 1.0.0.1 " "$(awk '$1 == "nameserver" {print $2}' /etc/resolv.conf | tr '\n' ' ')"
+want "the file cove's container builds need" "root:root 644" "$(stat -c '%U:%G %a' /etc/ssh/sshd_config.d/00-cove-hardening.conf)"
 want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"
 if [ "$gib" -gt 0 ]; then
     growpart /dev/vda 1 && resize2fs /dev/vda1

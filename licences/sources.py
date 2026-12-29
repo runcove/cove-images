@@ -45,7 +45,7 @@ ARCHIVES = {
                          ("resolute", "resolute-updates", "resolute-security"), ("main", "universe"), "Suite"),
     "debian-13-slim": ("https://snapshot.debian.org/archive/debian", "https://snapshot.debian.org/archive/debian-security",
                        "/usr/share/keyrings/debian-archive-keyring.gpg",
-                       ("trixie", "trixie-updates", "trixie-backports", "trixie-security"), ("main",), "Codename"),
+                       ("trixie", "trixie-updates", "trixie-security"), ("main",), "Codename"),
 }
 
 
