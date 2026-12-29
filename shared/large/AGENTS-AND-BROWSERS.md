@@ -3,9 +3,17 @@
 ## In the image
 
 Codex 0.180.0, Gemini CLI 0.74.1, Goose 1.61.1, Aider 0.86.2, agent-browser 0.41.1 and agent-desktop 1.2.0 (Apache-2.0);
-pi 1.12.0 (MIT). Their licence texts are in `/usr/share/doc/cove-agents/`. `parts.tsv` there lists the
-npm and Python packages they bring, with each one's licence and where its text is. Not listed yet: the libraries
-built into the ready-made programs (Codex, Goose, agent-browser, agent-desktop).
+pi 1.12.0 (MIT). In `/usr/share/doc/cove-agents/` are:
+
+- their own licence texts, a folder for each;
+- `parts.tsv`: the npm and Python packages they bring, with each one's licence and where its text is;
+- `libraries.txt.xz` (read it with `xzless`): the libraries built into the ready-made programs Codex, Goose, agent-browser and
+  agent-desktop, a line for each and every text once, and the texts of the seven packages that bring none.
+  [agent-libraries.py](agent-libraries.py) writes it from the lock files of exactly these versions.
+
+Codex also brings its own copies of Bubblewrap (LGPL-2.0-or-later) and, for its voice mode, of GLib, GStreamer and libintl (LGPL-2.1-or-later) as
+separate files. Their texts and the addresses of their sources are in its folder under `/opt/cove/agents/npm`, in `codex-resources/voice`;
+Bubblewrap's source is in [Codex's own](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs/vendor/bubblewrap).
 
 ## Not in the image: fetched from the maker on the first call
 
