@@ -7,8 +7,8 @@
 #                                    commit can't be read or isn't in this history, has to be built.
 #
 # With --large first, the large images, which are built on a published one (BASE in their image.env); without
-# it, the others. shared/large/ and build-large.yml count for the first only, and shared/slim/, mkosi's files and
-# build.yml for the second.
+# it, the others. shared/large/, .github/large/ and build-large.yml count for the first only, and shared/slim/,
+# mkosi's files and build.yml for the second.
 #
 # Why not compare with the push before: while one push is published only one more waits, and a newer one takes
 # its place. What the dropped push changed would never be built.
@@ -23,7 +23,7 @@ is_image() { git cat-file -e "HEAD:$1/image.env" 2> /dev/null || git cat-file -e
 # Every file is one, except those named here, so a new file is one until somebody writes otherwise.
 differs() {
     local file top
-    local -a other=('shared/large/*' .github/workflows/build-large.yml)
+    local -a other=('shared/large/*' '.github/large/*' .github/workflows/build-large.yml)
     [[ "$large" = 0 ]] || other=('shared/slim/*' 'shared/mkosi*' shared/build.sh .github/workflows/build.yml)
     while IFS= read -r -d '' file; do
         for top in "${other[@]}"; do

@@ -10,9 +10,10 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "publish")}
+FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "build-large", "publish")}
 # Without the large images (BASE), which build.yml and publish.yml do not make.
 FOLDERS = sorted(p.parent.name for p in ROOT.glob("*/image.env") if not re.search("^BASE=", p.read_text(), re.M))
+LARGE = sorted(p.parent.name for p in ROOT.glob("*/image.env") if p.parent.name not in FOLDERS)
 LAST = ("publish", "sign", "label")
 
 
@@ -69,8 +70,33 @@ class Workflows(unittest.TestCase):
         write = {"publish": {"packages": "write"}, "sign": {"id-token": "write", "packages": "write"}, "label": {"packages": "write"}}
         for name, job in FLOWS["publish"]["jobs"].items():
             self.assertEqual(job["permissions"], write.get(name, {"contents": "read"}), name)
+        for name, job in FLOWS["build-large"]["jobs"].items():
+            self.assertEqual(job["permissions"], {"contents": "read"}, name)
         for name, job in FLOWS["build"]["jobs"].items():
             self.assertEqual(job["permissions"], {} if name == "image" else {"contents": "read"}, name)
+
+    def test_the_large_images(self):
+        flow = FLOWS["build-large"]
+        # Only a pull request or a person starts it, and nobody can call it from a workflow that publishes.
+        self.assertEqual(set(flow[True]), {"pull_request", "workflow_dispatch"})
+        self.assertEqual(flow[True]["workflow_dispatch"]["inputs"]["image"]["options"], LARGE)
+        text = (ROOT / ".github/workflows/build-large.yml").read_text()
+        for word in ("secrets.", "github.token", "docker push", "podman push", "upload-artifact", "actions/cache"):
+            self.assertNotIn(word, text)
+        for name, job in flow["jobs"].items():
+            self.assertIn("timeout-minutes", job, name)
+        self.assertIn("changed.sh --large", flow["jobs"]["images"]["steps"][-1]["run"])
+        steps = flow["jobs"]["build"]["steps"]
+        self.assertTrue(all("timeout-minutes" in s for s in steps if "run" in s))
+        # The room is looked at after the clean-up and before the first download, and too little of it ends the job.
+        first = next(s["run"] for s in steps if "run" in s)
+        self.assertLess(first.index("sudo rm -rf"), first.index("df --output"))
+        self.assertLess(first.index("df --output"), first.index("pip"))
+        check = "\n".join(l for l in first.splitlines() if l.startswith(("free=", '[ "$free"')))
+        for room, code in ((44, 1), (45, 0)):
+            done = subprocess.run(["bash", "-ec", f"df() {{ echo ' Avail'; echo ' {room}G'; }}; {check}"], check=False,
+                                  capture_output=True, env={"PATH": os.environ["PATH"], "STATE": "/"})
+            self.assertEqual(done.returncode, code, room)
 
     def test_only_a_push_to_main_publishes(self):
         self.assertEqual(FLOWS["publish"][True], {"push": {"branches": ["main"]}})  # YAML 1.1 reads "on" as true
