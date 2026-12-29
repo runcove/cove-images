@@ -1,0 +1,81 @@
+# The desktop's in-browser viewer (voxl, /usr/local/bin/voxl), run as the desktop's own user.
+# Started and stopped only by `cove-desktop on | off` (/usr/local/libexec/cove/cove-desktop);
+# never enabled (no [Install] section). Installed only on images that build the viewer
+# (install_desktop_viewer).
+#
+# Which port: its own, 6080 (the --port below), never port 80, which stays the user's. The
+# marker's viewer_port line (desktop_viewer_port in distros/tier-defaults.yml) and VIEWER_PORT in
+# cove-desktop name the same port, and tests/test-desktop-viewer-unit.sh fails if the three differ;
+# cove serves the desktop at the VM's -desktop address, proxied to this port.
+#
+# Who can use it: it listens on 0.0.0.0:6080 with its own login off, so whoever reaches that port
+# gets the desktop. The gate is outside the program, twice, and Cove's login proxy sits on the
+# gateway side of it: (1) before it starts, `on` installs a firewall table (inet cove_desktop)
+# that lets only loopback and the VM's default gateway reach tcp port 6080; (2) this unit's own
+# IPAddressDeny=any / IPAddressAllow=localhost, plus a runtime drop-in
+# (/run/systemd/system/cove-desktop-viewer.service.d/10-gateway.conf, IPAddressAllow=<gateway>/32)
+# that `on` writes and `off` removes. The unit's filter is a cgroup one that `nft flush ruleset`
+# or a start of nftables.service cannot remove; the table is kept as the second wall. A start
+# by hand without the drop-in fails its AssertPathExists. `on` also refuses to start it while
+# another program listens on port 6080, and refuses to start the desktop at all while one of the desktop's own
+# sockets or processes listens on port 80. Do not start it by hand.
+# IPAddressDeny=any also blocks the viewer's own outgoing connections to anywhere but the
+# gateway and loopback, which it does not need: its sound is a unix socket, its screen is a
+# unix socket.
+#
+# What it may do is pinned by the flags below, and tests/test-desktop-viewer-unit.sh fails if
+# any of them changes. Clipboard, file transfers (upload and download), microphone and window
+# resize are on, by the operator's decision of 16 Dec 2026; audio is on; there is no
+# --allowed-origins (the viewer then answers only its own page). The test still pins every
+# flag, so changing any of them is a change to this unit and to the test together. The one
+# optional flag, --allowed-hosts, comes from a host name `on` has checked
+# (/etc/cove/desktop-host, lowercase letters, digits, dots and hyphens) and wrote to the
+# environment file below; with no such file the variable is empty and the flag is absent.
+# The same file names the desktop user's sound socket (PULSE_SERVER), whose path holds the
+# desktop's uid, which the unit cannot know.
+[Unit]
+Description=cove desktop: the in-browser viewer, on its own port 6080
+AssertPathExists=/run/cove-desktop/Xauthority
+AssertPathExists=/run/cove-desktop/viewer.env
+AssertPathExists=/run/systemd/system/cove-desktop-viewer.service.d/10-gateway.conf
+After=cove-desktop-screen.service
+
+[Service]
+Type=simple
+User=cove-desktop
+Group=cove-desktop
+Environment=DISPLAY=:1 XAUTHORITY=/run/cove-desktop/Xauthority HOME=/var/lib/cove-desktop
+EnvironmentFile=/run/cove-desktop/viewer.env
+ExecStart=/usr/local/bin/voxl --addr=0.0.0.0 --port=6080 --enable-basic-auth=false --audio-enabled=true --microphone-enabled=true --microphone-fifo=/run/cove-desktop/mic/voxl-mic.fifo --enable-clipboard=true --file-transfers=upload,download --enable-resize=true $VOXL_HOST_ARG
+# Port 6080 is above 1023: it binds with no capability, so it keeps none.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+# Hardening: it needs the screen's sockets in /tmp/.X11-unix, shared memory, the cookie and the
+# sound socket, and writes only uploads (TLS off), so the file system is read-only except the
+# one folder voxl saves uploads in (its default --upload-dir, Downloads, under its home), which
+# `cove-desktop on` makes, owned by the desktop user and mode 0700, before it starts the viewer.
+# The viewer's whole home is not writable: an upload aimed anywhere else fails. The microphone
+# needs no write access: it opens a pipe that already exists (see the flag above).
+ProtectSystem=strict
+ReadWritePaths=/var/lib/cove-desktop/Downloads
+# Not ProtectHome=: it would also hide /run/user, where the desktop user's sound server
+# socket is (PULSE_SERVER in viewer.env). The users' homes are hidden by name instead.
+InaccessiblePaths=-/home -/root
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Not PrivateTmp= (the screen's socket is in /tmp/.X11-unix and on the abstract name). Not
+# MemoryDenyWriteExecute=: not known that voxl and its x264 and ffmpeg libraries never map
+# memory writable and executable, and only a live run would show it.
+Restart=on-failure
+RestartSec=1

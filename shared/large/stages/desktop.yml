@@ -1,0 +1,42 @@
+# The desktop stage: an Xfce desktop on a screen of its own, seen in a browser. It is off until somebody
+# runs `cove-desktop on`. There is no browser in it. Run by ../layer.sh, after the runtimes stage.
+#
+# LARGE_RELEASE_FILES in the environment names a folder of files that stand in for the release's downloads.
+# layer-inputs: desktop files/common.sh files/packages.sh
+- name: "desktop"
+  hosts: layer
+  gather_facts: false
+  vars:
+    run: /run/cove-stage
+    release: "{{ lookup('ansible.builtin.env', 'LARGE_RELEASE_FILES') }}"
+  tasks:
+    - name: Wait for the container
+      ansible.builtin.wait_for_connection: {timeout: 120}
+    - name: Hand in the scripts and the pins, outside the tree
+      ansible.builtin.copy: {src: "{{ item }}", dest: "{{ run }}/", mode: preserve}
+      loop: [desktop/, files/common.sh, files/packages.sh, "{{ image }}/image.env"]
+    - name: Hand in the release's files that are here already
+      ansible.builtin.copy: {src: "{{ release }}/", dest: "{{ run }}/release/", mode: "0644"}
+      when: release | length > 0
+    - name: Make the desktop's user
+      ansible.builtin.command: "bash {{ run }}/user.sh"
+      changed_when: true
+    - name: Install the distribution's packages
+      ansible.builtin.command: "bash {{ run }}/packages.sh DESKTOP_PACKAGES --no-install-recommends"
+      changed_when: true
+    - name: Install the viewer and the screen server
+      ansible.builtin.command: "bash {{ run }}/release.sh"
+      changed_when: true
+    - name: Set up the session
+      ansible.builtin.command: "bash {{ run }}/session.sh"
+      changed_when: true
+    # The scripts are in tests/large-vm, which the test brings along. The order counts.
+    - name: Name what only a VM can show
+      ansible.builtin.debug:
+        msg: "vm-check: {{ item }}"
+      loop:
+        - "/usr/local/libexec/cove/check-desktop-off # The desktop is off after the start"
+        - "bash /run/vm-checks/desktop-on.sh # Any user switches the desktop on, and its session runs"
+        - "bash /run/vm-checks/desktop-viewer.sh # The viewer answers on its port, and to nobody else"
+        - "bash /run/vm-checks/desktop-screen.sh # The screen server is ours and scrolls smoothly"
+        - "cove-desktop off && /usr/local/libexec/cove/check-desktop-off # The desktop goes off and leaves nothing"

@@ -1,6 +1,7 @@
 #!/bin/bash
 # test-large-vm.sh <image folder> [<seconds>]: start a finished large image in qemu and run its vm-checks, the
-# commands that the stages left for a real VM (one per line, "<command> # <why>"). boot-test.sh
+# commands that the stages left for a real VM (one per line, "<command> # <why>"), with the scripts of
+# large-vm/ beside them in /run/vm-checks. boot-test.sh
 # looks at the start itself and at what every image has; this one doesn't repeat it. The disk is not
 # written to. The network is qemu's own: the VM can't be reached, and nothing it does leaves this machine.
 # Exit 0: every check passed, and no unit failed, before and after them.
@@ -9,7 +10,7 @@ G="$(cd "${1:?usage: test-large-vm.sh <image folder> [<seconds>]}" && pwd)" limi
 [[ -s "$G/vm-checks" ]] || { echo "$G has no vm-checks" >&2; exit 1; }
 work="$(mktemp -d)" && [ -e "$work" ] || { echo "no temporary folder" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/in"; cp "$G/vm-checks" "$work/in/"
+mkdir "$work/in"; cp "$G/vm-checks" "$(dirname "$0")"/large-vm/* "$work/in/"
 cat > "$work/in/run.sh" <<'CHECK'
 cd "$(dirname "$0")" || exit
 bad=0
@@ -19,6 +20,11 @@ failed() { # <when>
 }
 systemctl is-system-running --wait > /dev/null
 failed "after the start"
+# The desktop wants a default route, which cove gives a VM.
+if ! ip route show default | grep -q .; then
+    nic="$(basename "$(find /sys/class/net -mindepth 1 -maxdepth 1 ! -name lo ! -name 'docker*' ! -name 'podman*' | sort | head -1)")"
+    ip link set "$nic" up; ip address add 198.51.100.15/24 dev "$nic"; ip route add default via 198.51.100.2
+fi
 n=0
 while IFS= read -r line; do
     n=$((n + 1))
@@ -48,7 +54,7 @@ accel=(-accel tcg -cpu max); [[ ! -w /dev/kvm ]] || accel=(-accel kvm -cpu host)
 timeout "$limit" qemu-system-x86_64 -M q35 "${accel[@]}" -smp 4 -m 6144 -nodefaults -no-reboot \
     -display none -serial "file:$work/console" -serial "file:$work/check" -snapshot \
     -drive "file=$G/golden.raw,format=raw,if=virtio" -drive "file=$work/in.tar,format=raw,if=virtio" \
-    -netdev user,id=n,restrict=on -device virtio-net-pci,netdev=n \
+    -netdev user,id=n,restrict=on,net=198.51.100.0/24 -device virtio-net-pci,netdev=n \
     -kernel "$G/vmlinuz" -initrd "$G/initrd.img" \
     -append "$(cat "$G/boot_cmdline") systemd.wants=vm-checks.service systemd.default_device_timeout_sec=600" \
     -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.vm-checks.service=$(base64 -w0 "$work/unit")" </dev/null \
