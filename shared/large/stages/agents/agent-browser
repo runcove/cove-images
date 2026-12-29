@@ -14,8 +14,14 @@ if [ -z "${COVE_DESKTOP_STEP_IN:-}" ] && [ "${AGENT_BROWSER_HEADED:-}" != false 
     exec "$lib/desktop-carry" agent-browser "$@"
   fi
 fi
-if [ -z "${AGENT_BROWSER_EXECUTABLE_PATH:-}" ]; then
-  AGENT_BROWSER_EXECUTABLE_PATH=$("$lib/first-call/first-call" --get chromium-headless-shell) || exit 1
-  export AGENT_BROWSER_EXECUTABLE_PATH
+own=0
+for a in "$@"; do case $a in --executable-path | --executable-path=*) own=1 ;; esac; done
+if [ "$own" = 0 ] && [ -z "${AGENT_BROWSER_EXECUTABLE_PATH:-}" ]; then
+  browser=$("$lib/first-call/first-call" --get chromium-headless-shell) || exit 1
+  case $browser in
+    /opt/cove/*) export AGENT_BROWSER_EXECUTABLE_PATH="$browser" ;;
+    # browser-run takes a browser that isn't root's only from the command line: this is the caller's own copy.
+    *) set -- --executable-path "$browser" "$@" ;;
+  esac
 fi
 exec "$lib/browser-run" "$real" "$@"

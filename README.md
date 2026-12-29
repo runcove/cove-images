@@ -7,6 +7,8 @@ the system's base, common command-line tools (git, a C compiler, Python, ripgrep
 an SSH server that takes keys only, and cove's guest agent. It has **no** SSH key, password or login
 besides root, which is locked: cove adds your key when it makes a VM.
 
+The coding agents and browsers of the large images: [shared/large/AGENTS-AND-BROWSERS.md](shared/large/AGENTS-AND-BROWSERS.md).
+
 ## The images
 
 ### `cove-ubuntu-2604-slim`

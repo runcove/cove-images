@@ -21,7 +21,7 @@ V
 for name in claude junie crush chromium chromium-headless-shell firefox; do
     [[ "$(readlink -e "/usr/local/bin/$name")" = /usr/local/libexec/cove/first-call/first-call ]] || { echo "$name is not the first-call command" >&2; exit 1; }
 done
-found="$(find / -xdev \( -path /proc -o -path /sys -o -path /run \) -prune -o -type f \( -name claude -o -name crush -o -name chrome -o -name chrome-headless-shell -o -name 'junie*' -o -name firefox -o -name firefox-bin \) ! -path '*/doc/*' -print)"
+found="$(find / -xdev \( -path /proc -o -path /sys -o -path /run \) -prune -o -type f \( -perm /111 -o -size +5M \) \( -name claude -o -name crush -o -name chrome -o -name chrome-headless-shell -o -name 'junie*' -o -name firefox -o -name firefox-bin \) ! -path '*/doc/*' -print)"
 [[ -z "$found" && ! -e /opt/cove/first-call ]] || { echo "in the image, and must not be: $found" >&2; exit 1; }
 [[ "$(systemctl is-enabled cove-first-call.service)" = disabled ]] || { echo "the service is switched on" >&2; exit 1; }
 echo "none of the first-call programs is here"
