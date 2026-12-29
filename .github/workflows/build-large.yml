@@ -45,6 +45,7 @@ jobs:
           python3 tests/test-large-inputs.py
           tests/test-large-release.sh
           tests/test-first-call.sh
+          python3 shared/large/agent-libraries.py --check
       - id: images
         env:
           IMAGE: ${{ inputs.image }}

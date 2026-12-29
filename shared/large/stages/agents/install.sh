@@ -84,8 +84,10 @@ echo 'check_for_update_on_startup = false' > /etc/codex/managed_config.toml
 echo '{"$schema":"https://opencode.ai/config.json","autoupdate":false}' > /etc/opencode/opencode.json
 echo AIDER_CHECK_UPDATE=false >> /etc/environment
 
-# The licence texts of the parts: each npm and Python package's own.
-python3 -I "$RUN/parts.py" "$m" "$A"/aider/lib/python*/site-packages > "$doc/parts.tsv"
+# The licence texts of the parts: each npm and Python package's own, and a file with those of the libraries that are
+# built into the programs or whose package has none (../../agent-libraries.py wrote it).
+install -m 0644 "$PINS/agents/libraries.txt.xz" "$doc/libraries.txt.xz"
+python3 -I "$RUN/parts.py" "$m" "$A"/aider/lib/python*/site-packages "$doc" > "$doc/parts.tsv"
 chown -R -h root:root "$A" "$doc" /usr/local/lib/agent-browser /usr/local/lib/agent-desktop
 find "$A" ! -type l -perm /022 -exec chmod go-w {} +
 bash "$RUN/check.sh"
