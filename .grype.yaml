@@ -1,8 +1,8 @@
 # The vulnerabilities the build may pass, one each, with the reason and the day to look again. For every image.
 ignore:
   # Compares the kernel's bare version with kernel.org's releases and can't see what Ubuntu or Debian repaired in
-  # it. The same kernel is also checked as their package, against their own data, and that check stays. It hangs on
-  # the package linux-modules-<version>: without that one in the image, nothing would check the kernel.
+  # it. The same kernel is also checked against their own data, and that check stays: Ubuntu's by its package
+  # linux-modules-<version>, Debian's by .github/scan-kernel.sh.
   # Since 2026-12-27; look again when grype reads their repairs for this kind.
   - package:
       type: linux-kernel
