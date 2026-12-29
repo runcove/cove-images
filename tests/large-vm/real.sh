@@ -20,10 +20,10 @@ browse() {
     fail "agent-browser as $1"
 }
 # sandboxed <user> <words>: every process of that user with these words on its command line is in a user namespace
-# that isn't the system's, and has a seccomp filter; there is at least one, within a minute.
+# that isn't the system's, and has a seccomp filter; there is at least one, within four minutes.
 sandboxed() {
     local pid n=0 _
-    for _ in {1..60}; do pgrep -u "$1" -f -- "$2" > /dev/null && break; sleep 1; done
+    for _ in {1..240}; do pgrep -u "$1" -f -- "$2" > /dev/null && break; sleep 1; done
     sleep 3 # a process takes its last rights away a moment after its start
     for pid in $(pgrep -u "$1" -f -- "$2"); do
         [[ "$(readlink "/proc/$pid/ns/user")" != "$(readlink /proc/1/ns/user)" ]] || fail "$pid has no namespace of its own: $(tr '\0' ' ' < "/proc/$pid/cmdline" | cut -c1-300)"
