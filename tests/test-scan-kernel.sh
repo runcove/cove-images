@@ -29,4 +29,6 @@ tree debian 13 -; want 1 "no installed kernel" "no kernel package stops the buil
 tree debian 13 6.12.122-1 "deinstall ok config-files"; want 1 "no installed kernel" "a removed kernel package doesn't count"
 tree debian 14 6.12.122-1 "$ok"; want 1 "nothing known" "a lookup that knows nothing stops the build"
 tree ubuntu 26.04 -; want 0 "own scan" "Ubuntu is left to the image's scan"
+tree fedora 44 -; want 1 "nobody has checked" "another system stops the build"
+tree "" "" -; want 1 "nobody has checked" "an image without a name stops the build"
 exit "$fails"

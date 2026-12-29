@@ -7,7 +7,11 @@ set -euo pipefail
 grype="${1:?usage: scan-kernel.sh <grype> <tree>}" tree="${2:?usage: scan-kernel.sh <grype> <tree>}"
 field() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$tree/etc/os-release"; }
 os="$(field ID) $(field VERSION_ID)"
-[ "${os% *}" = debian ] || { echo "scan-kernel: ${os% *}: the kernel is in the image's own scan"; exit 0; }
+case "${os% *}" in
+    debian) ;;
+    ubuntu) echo "scan-kernel: ubuntu: the kernel is in the image's own scan"; exit 0 ;;
+    *) echo "scan-kernel: '${os% *}': nobody has checked yet how its kernel can be looked up" >&2; exit 1 ;;
+esac
 versions="$(awk -v RS= -F'\n' '/^Package: linux-image-[0-9]/ && /\nStatus: install ok installed\n/ {
     for (i = 1; i <= NF; i++) if ($i ~ /^Version: /) print substr($i, 10) }' "$tree/var/lib/dpkg/status" | sort -u)"
 [ -n "$versions" ] || { echo "scan-kernel: no installed kernel package in the image" >&2; exit 1; }
