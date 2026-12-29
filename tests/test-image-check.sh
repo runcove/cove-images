@@ -97,10 +97,10 @@ expect kernel-older 1 'the kernel is 7.0.0-48.48, and the archive has 7.0.0-56.5
 box=("${archive[@]}" --lists "$T/lists" --snapshot 20270101T000000Z)
 expect kernel-other-lists 2 'not in the lists' "$(status 7.0.0-56.56)"
 
-# The notices of a folder, the source offer, no resolver, no .ssh.
+# The notices of a folder, the source offer, the resolvers, no .ssh.
 L="$T/legal"; mkdir "$L"; for f in NOTICE LICENSE THIRD-PARTY-NOTICES; do echo "the $f" > "$L/$f"; done
 D=usr/share/doc/cove-box
-filled="mkdir $D; cp $L/* $D/; echo s | tee $D/SOURCES > $D/packages.tsv; : > etc/resolv.conf"
+filled="mkdir $D; cp $L/* $D/; echo s | tee $D/SOURCES > $D/packages.tsv"
 # One tool with a licence text, one package with a copyright file and one that links to its folder.
 printf 'owner:x/tool\tLICENSE\t%s\thttps://example.com/LICENSE\n' "$(echo the tool | sha256sum | cut -d' ' -f1)" > "$T/licences.tsv"
 echo libraries > "$T/libraries.txt.xz"
@@ -119,7 +119,9 @@ expect box-other-libraries 1 'libraries.txt.xz is not the pinned file' "$filled;
 expect box-no-copyright 1 'the package one has no copyright file' "$filled; rm usr/share/doc/one/copyright"
 expect box-no-doc-link 1 'the package two has no copyright file' "$filled; rm usr/share/doc/two"
 expect box-no-offer 1 'SOURCES is missing or empty' "$filled; : > $D/SOURCES"
-expect box-resolver 1 'resolv.conf is not an empty file' "$filled; echo nameserver 192.0.2.1 > etc/resolv.conf"
+expect box-resolver 1 '/etc/resolv.conf' "$filled; echo nameserver 192.0.2.1 > etc/resolv.conf"
+expect box-no-resolver 1 '/etc/resolv.conf' "$filled; : > etc/resolv.conf"
+expect box-no-container-file 1 '00-cove-hardening.conf' "$filled; rm etc/ssh/sshd_config.d/00-cove-hardening.conf"
 
 [[ "$bad" == 0 ]] && echo "test-image-check: PASS"
 exit "$bad"

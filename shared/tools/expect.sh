@@ -1,7 +1,7 @@
 #!/bin/bash
 # expect.sh <folder> <cove version>: write the files and links the finished disk must hold exactly
 # so, whatever a later step does. image-check.py compares: the emergency console and what keeps
-# others off its line, sshd's configuration and unit, the read-ahead rule, the version, the one time
+# others off its line, sshd's configuration and unit, the resolvers, the read-ahead rule, the version, the one time
 # service and how often it asks.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)" D="${1:?usage: expect.sh <folder> <cove version>}" V="${2:?}"
@@ -11,6 +11,7 @@ for f in etc/systemd/timesyncd.conf.d/50-cove-rarely.conf etc/systemd/system-pre
     $S/cove-console.service $S/{serial-getty@ttyS0,systemd-firstboot,systemd-homed-firstboot}.service.d/10-cove-console.conf; do
     install -D -m 0644 "$HERE/mkosi.extra/$f" "$D/$f"
 done
+for f in etc/resolv.conf etc/ssh/sshd_config.d/00-cove-hardening.conf; do install -D -m 0644 "$HERE/last/$f" "$D/$f"; done
 mkdir -p "$D"/etc/{ssh,default,cove} "$D/$S"/{sysinit,multi-user}.target.wants
 render() { sh "$HERE/seal/sshd-enforce.sh" render debian --part "$1"; }
 render config > "$D/etc/ssh/sshd_config"
