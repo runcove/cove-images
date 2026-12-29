@@ -17,7 +17,7 @@
         - {from: ../mise.toml, to: ""}
         - {from: "{{ image }}/image.env", to: ""}
     - name: Install the distribution's packages
-      ansible.builtin.command: "bash {{ run }}/packages.sh"
+      ansible.builtin.command: "bash {{ run }}/packages.sh RUNTIME_PACKAGES"
       changed_when: true
     - name: Install mise's tools
       ansible.builtin.command: "bash {{ run }}/mise-tools.sh"
