@@ -1,18 +1,31 @@
 #!/bin/bash
 # fetch-base.sh <image folder> <empty or new folder>: fetch the published image that a large image
 # is built on (BASE and BASE_DIGEST in its image.env) from ghcr.io, without a login. Every part is
-# checked against the digest of the index. It writes golden.raw, vmlinuz, initrd.img and
-# boot_cmdline. The signature is not checked here. Needs curl, jq and zstd.
+# checked against the digest of the index, and the index's signature before anything else: it must
+# come from this repository's publishing workflow (pins/cosign.env). It writes golden.raw, vmlinuz,
+# initrd.img and boot_cmdline. Needs curl, jq and zstd.
 set -euo pipefail
 shopt -s inherit_errexit
 die() { echo "fetch-base: ERROR: $*" >&2; exit 1; }
 # shellcheck source=/dev/null
 . "${1:?usage: fetch-base.sh <image folder> <new folder>}/image.env"
+# shellcheck source=/dev/null
+. "$(dirname "$0")/pins/cosign.env"
 out="${2:?usage: fetch-base.sh <image folder> <new folder>}"
 [[ "${BASE:-}" =~ ^[a-z0-9.-]+$ && "${BASE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "image.env needs BASE and BASE_DIGEST"
 mkdir -p "$out"; [[ -z "$(ls -A "$out")" ]] || die "$out is not empty"
 name="${BASE_OWNER:-runcove}/cove-$BASE"
 ask() { curl -fsSL --proto '=https' --retry 3 "$@"; }
+T="$(mktemp -d)" && [[ -d "$T" ]] || die "no temporary folder"
+trap 'rm -rf "$T"' EXIT
+ask --proto-redir '=https' --max-time 600 -o "$T/cosign" "$COSIGN_URL"
+echo "$COSIGN_SHA256  $T/cosign" | sha256sum -c --quiet - || die "cosign is not the pinned program"
+chmod 0755 "$T/cosign"
+# Its own empty folder for a login: none is needed, and one of the caller's must not play a part.
+mkdir "$T/docker"
+DOCKER_CONFIG="$T/docker" "$T/cosign" verify --certificate-oidc-issuer "$SIGNER_ISSUER" --certificate-identity "$SIGNER" \
+    -a name="cove-$BASE" -a arch=amd64 "ghcr.io/$name@$BASE_DIGEST" > "$T/signature" 2> "$T/log" \
+    || { tail -5 "$T/log" >&2; die "$name@$BASE_DIGEST has no signature of $SIGNER"; }
 token="$(ask --max-time 60 "https://ghcr.io/token?scope=repository:$name:pull" | jq -er .token)" || die "no anonymous token for $name"
 part() { # <manifests | blobs> <digest> <file>
     ask --max-time 1800 -H @<(echo "Authorization: Bearer $token") -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
@@ -30,4 +43,4 @@ part blobs "$(layer initrd.v1)" "$out/initrd.img"
 part blobs "$(layer rootfs.raw.v1+zstd)" "$out/disk.zst"
 zstd -q -d --sparse "$out/disk.zst" -o "$out/golden.raw"; rm "$out/disk.zst"
 jq -er .boot.cmdline "$out/config.json" > "$out/boot_cmdline"
-echo "fetch-base: $name@$BASE_DIGEST"
+echo "fetch-base: $name@$BASE_DIGEST, signed by $SIGNER"
