@@ -12,7 +12,6 @@ done <<'V'
 codex 0.180.0
 gemini 0.74.1
 goose 1.61.1
-aider 0.86.2
 pi 1.12.0
 agent-browser 0.41.1
 agent-desktop 1.2.0

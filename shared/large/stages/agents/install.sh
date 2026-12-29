@@ -1,6 +1,6 @@
 #!/bin/bash
 # The coding agents that may be passed on, each at its pinned version, and the first-call commands for the others.
-# Nothing of npm's install scripts runs. npm checks each package against package-lock.json, uv against aider.txt.
+# Nothing of npm's install scripts runs. npm checks each package against package-lock.json.
 # shellcheck source-path=SCRIPTDIR source=../files/common.sh
 . "$(dirname "$0")/common.sh"
 export HOME="$tmp/home" MISE_DATA_DIR=/usr/local/share/mise MISE_GLOBAL_CONFIG_FILE=/etc/mise/config.toml
@@ -20,12 +20,6 @@ for p in gemini pi; do
     printf '#!/bin/sh\nexec /usr/local/share/mise/shims/node %s "$@"\n' "$(readlink -e "$m/.bin/$p")" > "/usr/local/bin/$p"
     chmod 755 "/usr/local/bin/$p"
 done
-
-# Aider
-export UV_PYTHON_INSTALL_DIR=/opt/cove/uv/python UV_CACHE_DIR="$tmp/uv" UV_LINK_MODE=copy
-retry uv venv -q --managed-python --python 3.12 "$A/aider"
-retry uv pip install -q --python "$A/aider/bin/python" --require-hashes --only-binary :all: --no-deps -r "$PINS/agents/aider.txt"
-ln -sfn "$A/aider/bin/aider" /usr/local/bin/aider
 
 # Goose, agent-desktop, agent-browser
 fetch https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-x86_64-unknown-linux-gnu.tar.bz2 \
@@ -79,12 +73,11 @@ mkdir -p /etc/codex /etc/opencode
 echo 'check_for_update_on_startup = false' > /etc/codex/managed_config.toml
 # shellcheck disable=SC2016 # a name, not a variable
 echo '{"$schema":"https://opencode.ai/config.json","autoupdate":false}' > /etc/opencode/opencode.json
-echo AIDER_CHECK_UPDATE=false >> /etc/environment
 
-# The licence texts of the parts: each npm and Python package's own, and a file with those of the libraries that are
+# The licence texts of the parts: each npm package's own, and a file with those of the libraries that are
 # built into the programs or whose package has none (../../agent-libraries.py wrote it).
 install -m 0644 "$PINS/agents/libraries.txt.xz" "$doc/libraries.txt.xz"
-python3 -I "$RUN/parts.py" "$m" "$A"/aider/lib/python*/site-packages "$doc" > "$doc/parts.tsv"
+python3 -I "$RUN/parts.py" "$m" "$doc" > "$doc/parts.tsv"
 chown -R -h root:root "$A" "$doc" /usr/local/lib/agent-browser /usr/local/lib/agent-desktop
 find "$A" ! -type l -perm /022 -exec chmod go-w {} +
 bash "$RUN/check.sh"

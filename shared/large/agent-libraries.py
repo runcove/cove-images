@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""agent-libraries.py: the licence texts of the libraries built into the ready-made agents, and those that an npm or
-Python package of the others lacks.
+"""agent-libraries.py: the licence texts of the libraries built into the ready-made agents, and those that an npm
+package of the others lacks.
 
 Usage: agent-libraries.py --work <folder>     write pins/agents/libraries.txt.xz (needs the network and cargo)
        agent-libraries.py --check             does that file fit the pins? The build runs this first
@@ -61,10 +61,10 @@ def pinned():
 
 
 def lacking():
-    """[(npm package, version)] and tokenizers from Aider's list."""
+    """[(npm package, version)]"""
     packages = lock()
     pairs = {(n, p["version"]) for n in LACKING for k, p in packages.items() if k.endswith(f"node_modules/{n}")}
-    return sorted(pairs) + [("tokenizers", re.search(r"^tokenizers==(\S+)", (PINS / "aider.txt").read_text(), re.M)[1])]
+    return sorted(pairs)
 
 
 def checked(get, url, integrity):
@@ -148,13 +148,7 @@ def own_folders(name, version, archive):
 def libraries_of(name, url, sha, get, work):
     version = pinned()[name][0]
     if name == "packages without a text":
-        rows = []
-        for package, number in lacking():
-            if package == "tokenizers":
-                rows.append((package, number, lambda _get, v=number: ("Apache-2.0", {}, ("huggingface/tokenizers", f"v{v}", ""))))
-            else:
-                rows.append((package, number, lambda g, a=(package, number, None): npm_library(g, *a)))
-        return "npm and Python", rows
+        return "npm", [(n, v, lambda g, a=(n, v, None): npm_library(g, *a)) for n, v in lacking()]
     download = checked(get, url, sha)
     repo, tag, folder, target, options = RUST[name]
     archive = get(f"https://codeload.github.com/{repo}/tar.gz/refs/tags/{tag.format(version)}")

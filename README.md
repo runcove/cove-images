@@ -124,6 +124,8 @@ its data is as old as the image: `apt update` leaves out the 80 MB it is made fr
 
 - A cove release that fetches these images from the registry.
 - Images for ARM, the large images with coding agents and a desktop, and other distributions.
+- Aider: its newest release (0.86.2, February 2026) pins Python libraries with known weaknesses. It comes back once a
+  release no longer does.
 - A build that gives the same bytes on every machine.
 
 ## Licence

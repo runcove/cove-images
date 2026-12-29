@@ -1,7 +1,7 @@
 # Licences of the coding agents in the large images
 
 No licence here forbids passing a program on. In the image, `/usr/share/doc/cove-agents/` has a folder with each
-agent's own licence, `parts.tsv` for the npm and Python packages, and `libraries.txt.xz` (read it with `xzless`)
+agent's own licence, `parts.tsv` for the npm packages, and `libraries.txt.xz` (read it with `xzless`)
 for the libraries that are built into the ready-made programs: a line for each, and every text once.
 
 | Program | Licence | Built-in libraries | Texts |
@@ -10,7 +10,7 @@ for the libraries that are built into the ready-made programs: a line for each, 
 | Goose 1.61.1 | Apache-2.0 | 762 | its folder, `libraries.txt.xz` |
 | agent-browser 0.41.1 | Apache-2.0 | 261 | its folder, `libraries.txt.xz` |
 | agent-desktop 1.2.0 | Apache-2.0 | 143 | its folder, `libraries.txt.xz` |
-| Gemini CLI, Aider | Apache-2.0 | npm and Python packages | `parts.tsv`; for packages without a text, `libraries.txt.xz` |
+| Gemini CLI | Apache-2.0 | npm packages | `parts.tsv`; for packages without a text, `libraries.txt.xz` |
 | pi | MIT | npm packages | the same |
 
 ## With a condition to know
