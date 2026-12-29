@@ -14,5 +14,5 @@ mkdir -p "$RUN/lists/partial"
 apt=(apt-get -q -y -o "Dir::Etc::SourceList=$RUN/stage.sources" -o Dir::Etc::SourceParts=- -o "Dir::State::Lists=$RUN/lists" -o Acquire::Retries=5)
 retry "${apt[@]}" update --error-on=any
 read -r -d '' -a packages <<< "$RUNTIME_PACKAGES" || true
-retry "${apt[@]}" install --no-install-recommends "${packages[@]}"
+retry "${apt[@]}" install "${packages[@]}"
 apt-get clean
