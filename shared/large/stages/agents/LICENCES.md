@@ -1,0 +1,37 @@
+# Licences of the coding agents in the large images
+
+No licence here forbids passing a program on. In the image, `/usr/share/doc/cove-agents/` has a folder with each
+agent's own licence, `parts.tsv` for the npm and Python packages, and `libraries.txt.xz` (read it with `xzless`)
+for the libraries that are built into the ready-made programs: a line for each, and every text once.
+
+| Program | Licence | Built-in libraries | Texts |
+|---|---|---|---|
+| Codex 0.180.0 | Apache-2.0 | 1,040, and 72 in the ripgrep that it brings | its folder, `libraries.txt.xz` |
+| Goose 1.61.1 | Apache-2.0 | 762 | its folder, `libraries.txt.xz` |
+| agent-browser 0.41.1 | Apache-2.0 | 261 | its folder, `libraries.txt.xz` |
+| agent-desktop 1.2.0 | Apache-2.0 | 143 | its folder, `libraries.txt.xz` |
+| Gemini CLI, Aider | Apache-2.0 | npm and Python packages | `parts.tsv`; for packages without a text, `libraries.txt.xz` |
+| pi | MIT | npm packages | the same |
+
+## With a condition to know
+
+| Part | Licence | What it means | Where |
+|---|---|---|---|
+| Bubblewrap in Codex, a program of its own (`bwrap`) | LGPL-2.0-or-later | Whoever passes it on offers its source | [Codex's source](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs/vendor/bubblewrap); its text is in `libraries.txt.xz` |
+| GLib, GStreamer and libintl for Codex's voice mode, as separate shared libraries | LGPL-2.1-or-later | The same, and a user may put a changed library in their place | `NOTICE.md`, `licenses` and `sources.json` (addresses and checksums of the source) in `codex-resources/voice` of Codex's package |
+| `ansi_colours` 1.2.3 in Goose | LGPL-3.0-or-later | Whoever passes it on says where its source is, and a user may change it and build Goose again; all of Goose's source is open | `libraries.txt.xz`: the text, and how a library's source address is made |
+| `symphonia` and its parts in Codex and Goose; `option-ext` in Codex, Goose and agent-browser; `colored` in Goose; `nucleo` in Codex; Rust's `fortanix-sgx-abi`, which is for another system | MPL-2.0 | Whoever passes them on says where their source is | the same; `nucleo` is from [its repository](https://github.com/helix-editor/nucleo) |
+| axe-core in agent-browser (`axe.min.js`) | MPL-2.0 | The same | [its repository](https://github.com/dequelabs/axe-core); the text is in `libraries.txt.xz` |
+
+Where a library gives a choice, the freer licence is used here: BSD-3-Clause for libcap in `bwrap` and for zstd,
+Apache-2.0 for `self_cell`, the Academic Free License 2.1 for D-Bus in Goose. The GPL-3.0 text in Codex's
+`rust-stemmers` is for a word list of that library's tests, which is not in the program.
+
+## How the list is made
+
+[agent-libraries.py](../../agent-libraries.py) reads the lock file of exactly the released version. What no lock file
+names is in [agent-library-parts.tsv](../../agent-library-parts.tsv): V8, which is in Codex's `codex-code-mode-host`,
+with what is built into it. For a library without a text,
+[agent-library-exceptions.tsv](../../agent-library-exceptions.tsv) says what upstream states. The list may name more
+than a program holds. C code inside a Rust library is covered by the licence files in that library's package, not
+checked file by file.
