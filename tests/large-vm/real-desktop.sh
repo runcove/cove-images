@@ -9,7 +9,7 @@ wait_for() { local _; for _ in {1..90}; do ! window "$1" > /dev/null || return 0
 cove-desktop on > /dev/null
 for _ in {1..60}; do pgrep -u cove-desktop -x xfce4-panel > /dev/null && break; sleep 1; done
 begin=$SECONDS
-systemd-run --quiet --user --machine=cove-desktop@ --collect gtk-launch xfce4-web-browser
+systemd-run --quiet --user --machine=cove-desktop@ --collect -p KillMode=process gtk-launch xfce4-web-browser
 wait_for "Mozilla Firefox"; echo "Firefox's window after $((SECONDS - begin)) s"
 sandboxed cove-desktop "-contentproc.* tab"
 [[ ! -e /var/lib/cove-desktop/$USERS/firefox ]] || fail "a copy of its own, although root's is there"

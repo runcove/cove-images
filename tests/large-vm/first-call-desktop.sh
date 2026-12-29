@@ -7,14 +7,15 @@ set -euo pipefail
 . /run/vm-checks/stand-ins.sh
 fail() { echo "FAIL: $*"; tail -20 "$S/requests" "$S"/said.* 2>/dev/null; agent-desktop list-windows | head -c 1500; exit 1; }
 until_ok() { local _; for _ in {1..80}; do ! "$@" > /dev/null 2>&1 || return 0; sleep 0.5; done; return 1; }
-window() { agent-desktop list-windows | grep -qF "$1"; }
-no_window() { ! window "$1"; }
-menu() { systemd-run --quiet --user --machine=cove-desktop@ --collect gtk-launch xfce4-web-browser; }
+window() { agent-desktop list-windows > /run/windows && grep -qF "$1" /run/windows; }
+no_window() { agent-desktop list-windows > /run/windows && ! grep -qF "$1" /run/windows; }
+menu() { systemd-run --quiet --user --machine=cove-desktop@ --collect -p KillMode=process gtk-launch xfce4-web-browser; }
 cleanup() { cove-desktop off > /dev/null || true; stand_ins_off; }
 trap cleanup EXIT
 stand_ins firefox chromium
 cove-desktop on > /dev/null
 until_ok pgrep -u cove-desktop -x xfce4-panel || fail "no desktop"
+until_ok agent-desktop list-windows || fail "no list of windows"
 
 echo "-- a wrong file"
 printf 'SHA256=%064d\n' 0 >> "$PINS/firefox.env"

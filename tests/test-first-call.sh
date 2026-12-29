@@ -70,6 +70,8 @@ kill -KILL -- "-$!"; wait "$!" 2>/dev/null || true
 [[ ! -e "$mine/slow/1" ]] || fail "half a program"
 pin slow "$W/tool" "$sum"; [[ "$("$T/slow" 2> "$T/err")" = "tool runs: " ]] || fail "after the kill"
 [[ -z "$(find "$mine/slow" -name 'new.*')" ]] || fail "leftovers"; ok "killed halfway, and the next call works and tidies up"
+pin firefox "$W/tool" "$sum"; ln -s "$T/lib/first-call" "$T/x-www-browser"
+[[ "$("$T/x-www-browser" 2> "$T/err")" = "tool runs: " ]] || fail "x-www-browser"; ok "the desktop's name for the browser is Firefox"
 pin two "$W/tool" "$sum"; : > "$T/requests"
 "$T/two" > "$T/a" 2> "$T/err" & a=$!; "$T/two" > "$T/b" 2>> "$T/err"; wait "$a"
 [[ "$(cat "$T/a" "$T/b" | sort -u)" = "tool runs: " && "$(grep -c /tool "$T/requests")" = 1 ]] || fail "two at once"; ok "two at once: one download, both run"

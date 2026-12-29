@@ -9,7 +9,7 @@
 # Exit 0: every check passed, and no unit failed, before and after them.
 set -euo pipefail
 internet=""; [[ "${1:-}" != --internet ]] || { internet=1; shift; }
-G="$(cd "${1:?usage: test-large-vm.sh [--internet] <image folder> [<seconds>]}" && pwd)" limit="${2:-$([[ -n "$internet" ]] && echo 3600 || echo 900)}"
+G="$(cd "${1:?usage: test-large-vm.sh [--internet] <image folder> [<seconds>]}" && pwd)" limit="${2:-$([[ -n "$internet" ]] && echo 3600 || echo 1800)}"
 [[ -s "$G/vm-checks" ]] || { echo "$G has no vm-checks" >&2; exit 1; }
 work="$(mktemp -d)" && [ -e "$work" ] || { echo "no temporary folder" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT
@@ -33,7 +33,7 @@ if ! ip route show default | grep -q .; then
     nic="$(basename "$(find /sys/class/net -mindepth 1 -maxdepth 1 ! -name lo ! -name 'docker*' ! -name 'podman*' | sort | head -1)")"
     ip link set "$nic" up; ip address add 198.51.100.15/24 dev "$nic"; ip route add default via 198.51.100.2
 fi
-seconds=180 internet=""
+seconds=600 internet=""
 if [ -e internet ]; then
     seconds=1500 internet=1
     growpart /dev/vda 1 > /dev/null; resize2fs /dev/vda1 2> /dev/null

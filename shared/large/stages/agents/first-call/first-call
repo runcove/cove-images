@@ -27,6 +27,7 @@ uid="$(id -u)" callers_path="$PATH"
 unset TAR_OPTIONS UNZIP UNZIPOPT XZ_OPT XZ_DEFAULTS GNUPGHOME
 [[ "$uid" != 0 ]] || PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 self="$(basename "$0")" name=""
+[[ "$self" != x-www-browser ]] || self=firefox # the desktop's menu entry comes in under this name
 say() { echo "$name: $*" >&2; }
 die() { say "$*. Nothing was installed; the next call tries again."; exit 1; }
 
