@@ -9,18 +9,28 @@ built into the ready-made programs (Codex, Goose, OpenCode, agent-browser, agent
 
 ## Not in the image: fetched from the maker on the first call
 
-The command is there. Its first call says what it fetches, from where and under which terms, fetches that one version and runs it.
+The command is there. Its first call says what it fetches, from where and under which terms, fetches it and runs it.
 
 | Command | Maker | Version and address | Checked by | Terms |
 |---|---|---|---|---|
 | `claude` | Anthropic | 2.1.352, `downloads.claude.ai` | SHA-256, Anthropic's signature | [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) |
-| `junie` | JetBrains | 4171.6, `github.com/JetBrains/junie` | SHA-256 | [JetBrains' terms](https://github.com/JetBrains/junie/blob/main/LICENSE.md) |
-| `crush` | Charmbracelet | 1.2.1, `github.com/charmbracelet/crush` | SHA-256 | [FSL-1.1-MIT](https://github.com/charmbracelet/crush/blob/v1.2.1/LICENSE.md) |
+| `junie` | JetBrains | 4171.6, `github.com/JetBrains/junie` | SHA-256; JetBrains signs nothing for it | [JetBrains' terms](https://www.jetbrains.com/legal/docs/terms/jetbrains-ai-service/) |
+| `crush` | Charmbracelet | 1.2.1, `github.com/charmbracelet/crush` | SHA-256, on the list that Charmbracelet's release workflow signed (checked when the image is built) | [FSL-1.1-MIT](https://github.com/charmbracelet/crush/blob/v1.2.1/LICENSE.md) |
 | `chromium`, `chromium-headless-shell` | Google, served by Playwright | 158.0.8127.18, `cdn.playwright.dev` | SHA-256 | [Google Chrome's terms](https://www.google.com/chrome/terms/) |
-| `firefox`, also the desktop's Web Browser | Mozilla | 162.0, `archive.mozilla.org` | SHA-256, Mozilla's signature | [Firefox's terms](https://www.mozilla.org/about/legal/terms/firefox/) |
+| `firefox`, also the desktop's Web Browser | Mozilla | the current one, at least 162.0, `archive.mozilla.org` | Mozilla's signature on its list of SHA-256 checksums | [Firefox's terms](https://www.mozilla.org/about/legal/terms/firefox/) |
 
 - **Who gets it:** what root fetches is in `/opt/cove/first-call`, for every user. What another user fetches is in that user's
   `~/.local/share/cove/first-call`, for that user alone: nobody can change what somebody else runs.
+- **On Ubuntu the three browsers are always root's.** AppArmor there limits user namespaces, which a browser's sandbox is made of. A
+  profile gives them to the browsers in `/opt/cove/first-call` alone. A profile for a place in somebody's home would give
+  them to whatever that user puts there, and so end the limit for everybody. So a user's first call has root fetch the
+  browser, for every user, through a sudo rule for exactly these three commands. Where sudo is refused, it says what root has to run.
+- **Newer versions:** Firefox updates itself in a user's own copy; root's shared copy doesn't, and root renews it with `first-call --renew firefox`.
+  All others stay at the version in the table, Chromium without any security updates, until a new image brings newer ones or
+  somebody installs one in its maker's own way. For a browser that is, as root, `apt install ./google-chrome-stable_current_amd64.deb` with
+  [Google's package](https://www.google.com/chrome/), or [Mozilla's archive](https://www.mozilla.org/firefox/all/) unpacked to `/opt/firefox`.
+  Ubuntu's own profiles know both places.
+- **Root** runs only what is in `/opt/cove/first-call`, also when its `HOME` is a user's (after `sudo -E`, for example).
 - **When something is wrong** (no internet, wrong checksum or signature) nothing is installed, the command says so and fails. The next call tries again.
 - **Beforehand:** `systemctl enable --now cove-first-call` fetches all of them for every user, after the network is up. It is off by default.
 - The addresses and checksums are in [stages/agents/first-call](stages/agents/first-call).

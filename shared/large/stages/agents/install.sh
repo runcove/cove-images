@@ -63,16 +63,25 @@ for k in claude:31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE firefox:14F26682D0916CD
     gpg --homedir "$g" --batch --export "${k#*:}" > "$F/pins/${k%%:*}.gpg"; gpgconf --homedir "$g" --kill all
     [[ -s "$F/pins/${k%%:*}.gpg" ]] || { echo "the key of ${k%%:*} is not the expected one" >&2; exit 1; }
 done
+bash "$RUN/crush-signature.sh" "$F/pins/crush.env"
 for f in "$F"/pins/*.env; do n="$(basename "$f" .env)"; [[ ! -e "/usr/local/bin/$n" ]]; ln -s "$F/first-call" "/usr/local/bin/$n"; done
 ln -s "$F/first-call" /usr/local/bin/first-call
 install -m 0644 "$RUN/first-call/cove-first-call.service" /etc/systemd/system/ # not switched on
+# The desktop's menu entry "Web Browser" asks for x-www-browser. Any browser's package has a higher number and wins.
+update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/firefox 5
+if grep -qx 'ID=ubuntu' /etc/os-release; then # which limits user namespaces; first-call says the rest
+    install -m 0644 "$RUN/first-call/apparmor" /etc/apparmor.d/cove-first-call
+    apparmor_parser --skip-kernel-load --skip-cache --debug /etc/apparmor.d/cove-first-call > /dev/null
+    c="$F/first-call --get"
+    echo "ALL ALL=(root) NOPASSWD: $c chromium, $c chromium-headless-shell, $c firefox" > "$tmp/sudo"
+    visudo -cqf "$tmp/sudo"; install -m 0440 "$tmp/sudo" /etc/sudoers.d/cove-first-call
+fi
 
-# No agent updates itself: a new image brings the new one.
-mkdir -p /etc/codex /etc/opencode /etc/firefox/policies
+# No agent in the image updates itself: a new image brings the new one.
+mkdir -p /etc/codex /etc/opencode
 echo 'check_for_update_on_startup = false' > /etc/codex/managed_config.toml
 # shellcheck disable=SC2016 # a name, not a variable
 echo '{"$schema":"https://opencode.ai/config.json","autoupdate":false}' > /etc/opencode/opencode.json
-echo '{"policies":{"DisableAppUpdate":true}}' > /etc/firefox/policies/policies.json
 echo AIDER_CHECK_UPDATE=false >> /etc/environment
 
 # The licence texts of the parts: each npm and Python package's own.

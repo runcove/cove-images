@@ -1,56 +1,110 @@
-#!/bin/bash
+#!/bin/bash -p
 # first-call: a program that is not in the image, fetched when somebody calls it for the first time.
 #   <name> [argument...]         (a link to this script) fetch the program if it is missing, then run it
 #   first-call --get <name>      only fetch it; prints the program's path
+#   first-call --renew <name>    fetch the maker's current version again, where the program is not fixed
 #   first-call --all             fetch all of them (the service cove-first-call, off by default)
-# pins/<name>.env beside this script says which file: one version, its address and its SHA-256.
+# pins/<name>.env beside this script says which file: one version, its address and its SHA-256. With LATEST in it
+# the version is only the lowest: the maker's current one is fetched, from the list of checksums the maker signed.
 # root installs for everybody, in SYSTEM. Any other user installs for himself alone, in his home, because
-# what one user fetched or changed must never be what another one runs. A copy in SYSTEM comes first.
+# what one user fetched or changed must never be what another one runs. A copy in SYSTEM comes first. Who is root
+# says the user id alone: with sudo -E or su, HOME may still be a user's, and nothing in it is run or read then.
+# A browser's sandbox needs user namespaces. Where AppArmor limits them (Ubuntu), a profile gives them to the
+# browsers in SYSTEM, and to no path a user can write to: any program put there would have them too, and the limit
+# would be gone for everybody. So there every user's call has root fetch the browser, through a sudo rule that
+# allows exactly these three commands.
 set -euo pipefail
 shopt -s inherit_errexit
 umask 022
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 SYSTEM=/opt/cove/first-call
+SUDO=(sudo -n) renew=""
+limited="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null || echo 0)"
 # shellcheck source=/dev/null
 [[ ! -e "$HERE/pins/places" ]] || . "$HERE/pins/places" # for the tests; the image has none
-self="$(basename "$0")" name="" uid="$(id -u)"
+uid="$(id -u)" callers_path="$PATH"
+# What a user can set or put in his home must not steer the tools below when root calls. Hence also -p and curl -q.
+unset TAR_OPTIONS UNZIP UNZIPOPT XZ_OPT XZ_DEFAULTS GNUPGHOME
+[[ "$uid" != 0 ]] || PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+self="$(basename "$0")" name=""
 say() { echo "$name: $*" >&2; }
 die() { say "$*. Nothing was installed; the next call tries again."; exit 1; }
 
 load() {
     name="$1"
     [[ "$name" =~ ^[a-z-]+$ && -f "$HERE/pins/$name.env" ]] || { echo "first-call: there is no program $name" >&2; exit 2; }
-    SIGNATURE="" SIGNED="" KEY="" UNPACK_TO="" CURRENT="" GRAPHICAL="" SETTINGS=()
+    SIGNATURE="" SIGNED="" KEY="" UNPACK_TO="" CURRENT="" GRAPHICAL="" SANDBOX="" LATEST="" UPDATES="" NO_UPDATER="" FINGERPRINT="" SETTINGS=()
     # shellcheck source=/dev/null
     . "$HERE/pins/$name.env"
-    if [[ "$uid" = 0 ]]; then place="$SYSTEM"; else place="${HOME:?}/.local/share/cove/first-call"; fi
+    by_root=""; [[ "$uid" = 0 || -z "$SANDBOX" || "$limited" != 1 ]] || by_root=1
+    if [[ "$uid" = 0 || -n "$by_root" ]]; then place="$SYSTEM"; else place="${HOME:?}/.local/share/cove/first-call"; fi
 }
-have() { # sets dir to the installed copy
-    for dir in "$SYSTEM/$name/$VERSION" "$place/$name/$VERSION"; do [[ ! -x "$dir/$PROGRAM" ]] || return 0; done
+have() { # sets dir to the installed copy: this version, or with LATEST the newest that is not below it
+    local top v
+    for top in "$SYSTEM/$name" "$place/$name"; do
+        if [[ -z "$LATEST" ]]; then dir="$top/$VERSION"; [[ ! -x "$dir/$PROGRAM" ]] || return 0; continue; fi
+        while read -r v; do
+            dir="$top/$v"; if [[ -x "$dir/$PROGRAM" ]] && ! below "$v" "$VERSION"; then return 0; fi
+        done < <(find "$top" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' -printf '%f\n' 2> /dev/null | sort -rV)
+    done
     return 1
+}
+below() { [[ "$1" != "$2" && "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]]; }
+newest() { # sets VERSION, URL and SHA256 from the maker's signed list, which $LATEST only helps to find
+    local at entry
+    download "$LATEST" "$work/latest"
+    at="$(HOME="$work" jq -er --arg k "$LATEST_KEY" '.[$k] | select(test("^[0-9]+(\\.[0-9]+)+$"))' "$work/latest")" || die "$LATEST names no version"
+    download "$RELEASES/$at/$LIST" "$work/list"; download "$RELEASES/$at/$LIST.asc" "$work/list.asc"
+    signature "$work/list.asc" "$work/list" || die "the maker's signature on the list of checksums is wrong"
+    # The version is the one in the signed list: an address can say anything.
+    entry="$(grep -E "^[0-9a-f]{64}  ${FILE_BEFORE//./\\.}[0-9]+(\.[0-9]+)+${FILE_AFTER//./\\.}\$" "$work/list")" || die "the maker's signed list names no such file"
+    [[ "$entry" != *$'\n'* ]] || die "the maker's signed list names more than one such file"
+    SHA256="${entry%% *}" entry="${entry#*  }" URL="$RELEASES/$at/${entry}"
+    entry="${entry#"$FILE_BEFORE"}" entry="${entry%"$FILE_AFTER"}"
+    ! below "$entry" "$VERSION" || die "the maker's list is of version $entry, and nothing below $VERSION is accepted"
+    VERSION="$entry"
+}
+signature() { # <signature> <file>: by the key with exactly this fingerprint?
+    if gpgv --homedir "$work" --keyring "$HERE/pins/$KEY" --status-fd 1 "$1" "$2" > "$work/gpgv" 2>&1 \
+        && grep -qE "^\[GNUPG:\] VALIDSIG .* $FINGERPRINT\$" "$work/gpgv"; then return 0; fi
+    cat "$work/gpgv" >&2; return 1
 }
 download() { # <address> <file>; plain http only from this machine itself, for the tests
     local proto="=https"; [[ "$1" != http://127.0.0.1:* ]] || proto="=http"
-    curl -fL --no-progress-meter --proto "$proto" --proto-redir "$proto" --connect-timeout 20 \
+    curl -q -fL --no-progress-meter --proto "$proto" --proto-redir "$proto" --connect-timeout 20 \
         --speed-limit 1000 --speed-time 60 -o "$2" "$1" \
         || die "could not fetch $1 (is there an internet connection?)"
 }
 get() {
     local signed
+    if [[ -n "$by_root" ]]; then
+        say "AppArmor gives a browser its sandbox only when root installed it, so root fetches it, for every user."
+        "${SUDO[@]}" "$HERE/first-call" --get "$name" > /dev/null \
+            || die "root could not fetch it. If the reason above is sudo, run this once as root: first-call --get $name"
+        have || die "root fetched it, and it is not in $SYSTEM"
+        return
+    fi
     mkdir -p "$place/$name" || die "can't write to $place"
     [[ -O "$place/$name" ]] || die "$place/$name belongs to somebody else"
     # One at a time; the second one finds the first one's result. The lock ends with its process.
     exec 9> "$place/$name/lock"
     flock -n 9 || { say "somebody is fetching it already, waiting"; flock 9; }
-    if have; then exec 9>&-; return; fi
+    if [[ -z "$renew" ]] && have; then exec 9>&-; return; fi
     rm -rf "$place/$name"/new.* # left by a call that was interrupted
     work="$(mktemp -d "$place/$name/new.XXXXXX")" && [[ -e "$work" ]] || die "can't write to $place/$name"
     trap 'rm -rf "$work"' EXIT
     trap 'exit 130' INT TERM HUP
+    [[ -z "$LATEST" ]] || newest
+    dir="$place/$name/$VERSION"
+    if [[ -n "$renew" && -x "$dir/$PROGRAM" ]]; then
+        say "$TITLE $VERSION is here, and it is $([[ -n "$LATEST" ]] && echo "the maker's current version" || echo "the only version this image fetches")."
+        rm -rf "$work"; trap - EXIT INT TERM HUP; exec 9>&-; return
+    fi
     say "$TITLE $VERSION is not in this image. It is fetched now, once, from its maker ($MAKER):"
     say "  from   $URL ($SIZE)"
     say "  terms  $TERMS"
     say "  to     $place/$name (for $([[ "$uid" = 0 ]] && echo "every user" || echo "you only"))"
+    [[ -z "$UPDATES" ]] || say "  note   $UPDATES"
     download "$URL" "$work/file"
     echo "$SHA256  $work/file" | sha256sum -c --quiet - >&2 || die "the file is not the one this image expects (wrong checksum)"
     if [[ -n "$SIGNATURE" ]]; then
@@ -61,8 +115,7 @@ get() {
             grep -qF "\"$SHA256\"" "$signed" || die "the maker's signed list does not name this file"
         fi
         download "$SIGNATURE" "$work/signature"
-        gpgv --keyring "$HERE/pins/$KEY" "$work/signature" "$signed" 2> "$work/gpgv" \
-            || { cat "$work/gpgv" >&2; die "the maker's signature is wrong"; }
+        signature "$work/signature" "$signed" || die "the maker's signature is wrong"
     fi
     mkdir -p "$work/tree/$UNPACK_TO"
     case "$KIND" in
@@ -71,27 +124,40 @@ get() {
         zip) unzip -q "$work/file" -d "$work/tree/$UNPACK_TO" ;;
     esac || die "the file could not be unpacked"
     [[ -x "$work/tree/$PROGRAM" ]] || die "the file has no $PROGRAM"
-    dir="$place/$name/$VERSION"
+    if [[ -n "$NO_UPDATER" && "$uid" = 0 ]]; then # it could not write there, and would only ask
+        mkdir -p "$work/tree/${NO_UPDATER%/*}"; echo '{"policies":{"DisableAppUpdate":true}}' > "$work/tree/$NO_UPDATER"
+    fi
     [[ -z "$CURRENT" ]] || ln -s "$dir/$CURRENT" "$work/tree/current"
     chmod -R go-w,a+rX "$work/tree"
     sync -f "$work/tree"
     rm -rf "$dir"; mv -T "$work/tree" "$dir"
+    # The older ones: whoever has one open has to start it again.
+    find "$place/$name" -mindepth 1 -maxdepth 1 -type d ! -name "$VERSION" ! -name 'new.*' -exec rm -rf {} +
     rm -rf "$work"; trap - EXIT INT TERM HUP
     exec 9>&-
     say "$TITLE $VERSION is installed."
+    if [[ -n "$NO_UPDATER" && "$uid" = 0 ]]; then
+        say "This copy is for every user and doesn't update itself. root renews it: first-call --renew $name"
+    elif [[ -n "$NO_UPDATER" ]]; then
+        say "It is yours alone and updates itself."
+    fi
 }
 
 case "$self ${1:-}" in
     "first-call --get") load "${2:-}"; have || get; echo "$dir/$PROGRAM"; exit ;;
+    "first-call --renew")
+        load "${2:-}"; renew=1
+        [[ "$uid" = 0 || -z "$by_root" ]] || { say "only root can renew it here"; exit 1; }
+        get; echo "$dir/$PROGRAM"; exit ;;
     "first-call --all")
         rc=0
         for f in "$HERE"/pins/*.env; do "$0" --get "$(basename "$f" .env)" || rc=1; done
         exit "$rc" ;;
-    first-call*) sed -n '2,5s/^# \?//p' "$0" >&2; exit 2 ;;
+    first-call*) sed -n '2,6s/^# \?//p' "$0" >&2; exit 2 ;;
 esac
 load "$self"
 if ! have; then
-    if [[ -n "$GRAPHICAL" && -n "${DISPLAY:-}" && ! -t 2 ]] && command -v xfce4-terminal > /dev/null; then
+    if [[ "$uid" != 0 && -n "$GRAPHICAL" && -n "${DISPLAY:-}" && ! -t 2 ]] && command -v xfce4-terminal > /dev/null; then
         # Started from a menu: show the message in a window, which stays open when something is wrong.
         # shellcheck disable=SC2016
         xfce4-terminal --disable-server --title "Fetching $TITLE" -x bash -c \
@@ -102,4 +168,5 @@ if ! have; then
     fi
 fi
 for s in "${SETTINGS[@]}"; do export "${s//@DIR@/$dir}"; done
+PATH="$callers_path"
 exec "$dir/$PROGRAM" "$@"

@@ -409,7 +409,7 @@ else
       # Read with cat, as the settings above: the list is a kernel file, and the shell's
       # `read` takes it one byte at a time under dash.
       cat -- "$aa_profiles" 2>/dev/null | grep -qxE -- "$aa_profile( .*)?" ||
-        die "AppArmor limits unprivileged user namespaces in this VM, and the profile $aa_profile that lets the browser have them is not loaded, so no browser was started. As root, load it: apparmor_parser --replace /etc/apparmor.d/$aa_profile. The setting kernel.apparmor_restrict_unprivileged_userns stays as it is. To run the browser one time without its sandbox instead, pass --args --no-sandbox on the command line."
+        die "AppArmor limits unprivileged user namespaces in this VM, and the profile $aa_profile that lets the browser have them is not loaded, so no browser was started. As root, load it: apparmor_parser --replace /etc/apparmor.d/cove-first-call. The setting kernel.apparmor_restrict_unprivileged_userns stays as it is. To run the browser one time without its sandbox instead, pass --args --no-sandbox on the command line."
       dbg "the AppArmor profile $aa_profile is loaded"
     elif [ "$(id -u)" = 0 ]; then
       die "AppArmor limits unprivileged user namespaces in this VM, and the list of loaded AppArmor profiles ($aa_profiles) cannot be read, so whether the profile $aa_profile is loaded is not known and no browser was started."

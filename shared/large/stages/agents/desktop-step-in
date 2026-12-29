@@ -220,7 +220,7 @@ for c in "$PLAYWRIGHT_DIR"/*/chrome-linux64/chrome; do
   [ -x "$c" ] && chromium=$c
 done
 if [ "$tool" = agent-browser ] && [ -z "$chromium" ]; then
-  die "the desktop's full Chromium was not found under $PLAYWRIGHT_DIR , so a headed browser cannot be started"
+  die "the desktop's full Chromium is not under $PLAYWRIGHT_DIR yet, so no browser was started. root fetches it for everybody: first-call --get chromium"
 fi
 
 # A command as the desktop's user with a bare environment, for the small steps (reading the

@@ -44,6 +44,7 @@ jobs:
         run: |
           python3 tests/test-large-inputs.py
           tests/test-large-release.sh
+          tests/test-first-call.sh
       - id: images
         env:
           IMAGE: ${{ inputs.image }}
@@ -100,7 +101,8 @@ jobs:
         run: |
           export PATH="$RUNNER_TEMP/ansible/bin:$PATH" TMPDIR="$STATE"
           shared/large/layer.sh --image "$IMAGE" --base "$STATE/base" --work "$STATE/work" --out "$STATE/image" \
-            --stage shared/large/stages/runtimes.yml --stage shared/large/stages/desktop.yml
+            --stage shared/large/stages/runtimes.yml --stage shared/large/stages/desktop.yml \
+            --stage shared/large/stages/agents.yml
           df -h "$STATE"
       - name: Start test
         timeout-minutes: 30

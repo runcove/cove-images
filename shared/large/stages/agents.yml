@@ -1,6 +1,6 @@
 # The agents stage: the coding agents that may be passed on, and commands that fetch the others from their makers
 # on their first call. Run by ../layer.sh, after the runtimes and desktop stages.
-# layer-inputs: agents files/common.sh ../pins/agents
+# layer-inputs: agents files/common.sh ../pins/agents ../pins/cosign.env
 - name: "agents"
   hosts: layer
   gather_facts: false
@@ -15,6 +15,7 @@
         - {from: agents/, to: ""}
         - {from: files/common.sh, to: ""}
         - {from: ../pins/agents, to: pins/}
+        - {from: ../pins/cosign.env, to: pins/}
     - name: Install the agents and the first-call commands
       ansible.builtin.command: "bash {{ run }}/install.sh"
       register: agents
@@ -23,4 +24,8 @@
       ansible.builtin.debug: {var: agents.stdout_lines}
     - name: Name what only a VM can show
       ansible.builtin.debug:
-        msg: "vm-check: bash /run/vm-checks/agents.sh # Every agent runs, for root and an ordinary user, and the first-call programs are not here"
+        msg: "vm-check: {{ item }}"
+      loop:
+        - "bash /run/vm-checks/agents.sh # Every agent runs, for root and an ordinary user, and the first-call programs are not here"
+        - "bash /run/vm-checks/first-call-desktop.sh # The menu's Web Browser and agent-browser on the desktop"
+        - "bash /run/vm-checks/first-call-service.sh # Everything beforehand holds up no login, and only root's browsers have namespaces"
