@@ -1,6 +1,6 @@
 # The runtimes stage: container tools, media tools, languages and command-line tools. Run by
 # ../layer.sh.
-# layer-inputs: files ../pins ../mise.toml
+# layer-inputs: files ../pins/keyring.txt ../pins/mise.lock ../pins/pip.txt ../pins/rust.env ../mise.toml
 - name: "runtimes"
   hosts: layer
   gather_facts: false
@@ -13,7 +13,10 @@
       ansible.builtin.copy: {src: "{{ item.from }}", dest: "{{ run }}/{{ item.to }}", mode: preserve}
       loop:
         - {from: files/, to: ""}
-        - {from: ../pins, to: ""}
+        - {from: ../pins/keyring.txt, to: pins/}
+        - {from: ../pins/mise.lock, to: pins/}
+        - {from: ../pins/pip.txt, to: pins/}
+        - {from: ../pins/rust.env, to: pins/}
         - {from: ../mise.toml, to: ""}
         - {from: "{{ image }}/image.env", to: ""}
     - name: Install the distribution's packages
