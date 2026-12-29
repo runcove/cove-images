@@ -18,13 +18,12 @@ checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/
 
 ### `cove-debian-13-slim`
 
-**Debian** 13, small, with a newer kernel from Debian's backports. It is cove's own image based on Debian. It is not part
-of Debian, and not made or endorsed by the Debian project.
+**Debian** 13, small, with Debian's normal kernel. It is cove's own image based on Debian. It is not part of Debian,
+and not made or endorsed by the Debian project.
 
 It contains Debian 13's packages as they were on the build date. **Known weaknesses that Debian has not repaired
-stay in.** Debian's security team looks after the normal kernel of Debian 13, but
-[not after backports](https://backports.debian.org/FAQ/): repairs for this kernel come from the people who maintain it
-there. Each new image takes in what has been repaired by then, and [a VM needs regular updates](#updates).
+stay in.** Debian's security team looks after these packages, the kernel among them. Each new image takes in what has been
+repaired by then, and [a VM needs regular updates](#updates).
 
 **State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-slim`. Anybody can fetch it without a login. All dates and
 checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-slim).
@@ -78,7 +77,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 ## Where everything comes from
 
 - **Ubuntu's or Debian's packages:** `Snapshot=` in the image's `mkosi.conf` fixes the archive at one moment, and apt checks every package
-  against the archive's key. Debian's kernel is from *backports* of the same moment, and nothing else is.
+  against the archive's key.
 - **Everything else** (mise and its tools, uv, Python, pip, Vault): `shared/slim/pins/` has one version and one
   sha256 each, and the build stops on any other bytes. `shared/tools/update-pins.py` moves them to the newest
   releases that are at least three days old.
