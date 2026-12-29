@@ -107,6 +107,11 @@ With [cosign](https://github.com/sigstore/cosign) 3:
 Take the owner and repository from the address of this page, not from an image's description. `<name>` is
 `cove-ubuntu-2604-slim` or `cove-debian-13-slim`. Always use the checksum: a label can be moved.
 
+## The large images
+
+They add programs of the distribution such as `docker` and `podman`: these programs, and the security updates for them,
+come from the distribution, and Debian says that packages written in Go get only limited security support.
+
 ## What isn't there yet
 
 - A cove release that fetches these images from the registry.

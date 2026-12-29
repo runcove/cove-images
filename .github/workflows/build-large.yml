@@ -56,6 +56,7 @@ jobs:
       - name: Tests that need no image
         run: |
           python3 tests/test-large-inputs.py
+          python3 tests/test-judge-findings.py
           python3 shared/large/libraries.py --check
           tests/test-large-release.sh
       - id: images
@@ -155,9 +156,10 @@ jobs:
         timeout-minutes: 45
         run: |
           # Stops at a high or critical one that has a fix. Two lists name each exception with its reason: the one for
-          # every image, and that of the large ones.
+          # every image, and that of the large ones. judge-findings.py says what else is left out, and stops the build.
           "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --config shared/large/grype.yaml \
-            --only-fixed --fail-on high -o table
+            --only-fixed -o json > "$RUNNER_TEMP/findings.json"
+          python3 .github/large/judge-findings.py "$STATE/tree" "$RUNNER_TEMP/findings.json"
       - name: Scan for secrets
         timeout-minutes: 30
         run: |

@@ -1,3 +1,66 @@
 # As .gitleaks.toml, for the large images, whose exceptions stand here: each with its reason and one path.
 [extend]
 useDefault = true
+
+# Go's own source, as Go publishes it for everybody: the build takes it by its checksum, and the unpacked folder was compared
+# with that archive on 2026-12-29. What is found there is public.
+
+[[allowlists]]
+description = "Go: test keys and expected results of its cryptography tests"
+targetRules = ["generic-api-key"]
+paths = [
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/ecdh/ecdh_test\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/ecdsa/testdata/det-keygen\.json$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/hpke/testdata/hpke-pq\.json$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/mldsa/mldsa_test\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/rsa/testdata/det-keygen\.json$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/x509/pkcs8_test\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/x509/sec1_test\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/x509/x509_test\.go$''',
+]
+
+[[allowlists]]
+description = "Go: names of functions and settings, and a counting-up example value, no keys"
+targetRules = ["generic-api-key"]
+paths = [
+    '''/usr/local/share/mise/installs/go/[0-9.]+/doc/godebug\.md$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/internal/fips140/mlkem/generate1024\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/internal/fips140/mlkem/mlkem1024\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/internal/fips140/mlkem/mlkem768\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/mlkem/mlkem\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/internal/trace/testdata/testprog/annotations\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/internal/trace/trace_test\.go$''',
+]
+
+[[allowlists]]
+description = "Go: private keys of its examples, and of a root made for its tests"
+targetRules = ["private-key"]
+paths = [
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/tls/example_test\.go$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/tls/testdata/example-key\.pem$''',
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/crypto/x509/platform_root_key\.pem$''',
+]
+
+[[allowlists]]
+description = "Go: a small test program written as base64, where chance makes the form of a token"
+targetRules = ["square-access-token"]
+paths = [
+    '''/usr/local/share/mise/installs/go/[0-9.]+/src/debug/buildinfo/testdata/go117/go117\.base64$''',
+]
+
+[[allowlists]]
+description = "Node: the name of a constant in its C++ header"
+targetRules = ["generic-api-key"]
+paths = [
+    '''/usr/local/share/mise/installs/node/[0-9.]+/include/node/v8-internal\.h$''',
+]
+
+[[allowlists]]
+description = "Ubuntu: SHA1 lines in the package list of its archive; the rule takes any 40 hexadecimal digits"
+targetRules = ["sourcegraph-access-token"]
+condition = "AND"
+regexTarget = "line"
+regexes = ['''^\s*SHA1: [0-9a-f]{40}\s*$''']
+paths = [
+    '''/var/lib/ubuntu-advantage/apt-esm/var/lib/apt/lists/esm\.ubuntu\.com_apps_ubuntu_dists_[a-z]+-apps-security_main_binary-amd64_Packages$''',
+]
