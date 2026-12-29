@@ -36,7 +36,9 @@ start="$(sfdisk -J "$BASE/golden.raw" | python3 -c 'import json, sys; print(next
 in_image() { debugfs -R "stat $1" "$T/foreign-key-is-taken-out/out/golden.raw?offset=$start" 2>/dev/null | grep -q '^Inode:'; }
 if in_image /home/eve/.profile && ! in_image /home/eve/.ssh/authorized_keys; then echo "ok: the key isn't in the image"
 else echo "FAIL: the foreign key is in the image, or the image can't be read"; fails=$((fails + 1)); fi
-try keys-from-elsewhere "seal-authorized-keys: refused\|sshd-enforce: FAIL" "$KEY && cp /tmp/k.pub /etc/ssh/more-keys && echo 'AuthorizedKeysFile /etc/ssh/more-keys' > /etc/ssh/sshd_config.d/00-more.conf"
+# sshd's enforced settings come before a file in sshd_config.d, so that one changes nothing; before them it would.
+try keys-from-elsewhere-unused ok "$KEY && cp /tmp/k.pub /etc/ssh/more-keys && echo 'AuthorizedKeysFile /etc/ssh/more-keys' > /etc/ssh/sshd_config.d/00-more.conf"
+try keys-from-elsewhere "sshd-enforce" "$KEY && cp /tmp/k.pub /etc/ssh/more-keys && sed -i '1i AuthorizedKeysFile /etc/ssh/more-keys' /etc/ssh/sshd_config"
 try private-key "seal refuses an image that holds a per-VM key" "mkdir -p /root/.gnupg/private-keys-v1.d && echo x > /root/.gnupg/private-keys-v1.d/x.key"
 try container-image "seal: refused: /var/lib/containers" "mkdir -p /var/lib/containers/storage/overlay/0123abc/diff"
 exit "$((fails > 0))"
