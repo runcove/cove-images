@@ -1,0 +1,3 @@
+# Members of cove-desktop-users drive the desktop as its own user through desktop-step-in.
+Defaults!/usr/local/libexec/cove/desktop-step-in env_keep += "PATH LANG LC_* http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY AGENT_BROWSER_* PLAYWRIGHT_*"
+%cove-desktop-users ALL=(cove-desktop) NOPASSWD: /usr/local/libexec/cove/desktop-step-in --cove-carry agent-browser *, /usr/local/libexec/cove/desktop-step-in --cove-carry agent-desktop *

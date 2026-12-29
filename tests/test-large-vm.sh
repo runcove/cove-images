@@ -1,16 +1,24 @@
 #!/bin/bash
-# test-large-vm.sh <image folder> [<seconds>]: start a finished large image in qemu and run its vm-checks, the
+# test-large-vm.sh [--internet] <image folder> [<seconds>]: start a finished large image in qemu and run its vm-checks, the
 # commands that the stages left for a real VM (one per line, "<command> # <why>"), with the scripts of
 # large-vm/ beside them in /run/vm-checks. boot-test.sh
 # looks at the start itself and at what every image has; this one doesn't repeat it. The disk is not
 # written to. The network is qemu's own: the VM can't be reached, and nothing it does leaves this machine.
+# --internet: other checks instead (large-vm/internet-checks), of what the image fetches from other makers. The VM
+# may then reach the internet through this machine, and has a disk of 40 GiB.
 # Exit 0: every check passed, and no unit failed, before and after them.
 set -euo pipefail
-G="$(cd "${1:?usage: test-large-vm.sh <image folder> [<seconds>]}" && pwd)" limit="${2:-900}"
+internet=""; [[ "${1:-}" != --internet ]] || { internet=1; shift; }
+G="$(cd "${1:?usage: test-large-vm.sh [--internet] <image folder> [<seconds>]}" && pwd)" limit="${2:-$([[ -n "$internet" ]] && echo 3600 || echo 1800)}"
 [[ -s "$G/vm-checks" ]] || { echo "$G has no vm-checks" >&2; exit 1; }
 work="$(mktemp -d)" && [ -e "$work" ] || { echo "no temporary folder" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/in"; cp "$G/vm-checks" "$(dirname "$0")"/large-vm/* "$work/in/"
+disk="file=$G/golden.raw,format=raw" restrict=on
+if [[ -n "$internet" ]]; then
+    cp "$work/in/internet-checks" "$work/in/vm-checks"; touch "$work/in/internet"; restrict=off
+    qemu-img create -q -f qcow2 -b "$G/golden.raw" -F raw "$work/disk.qcow2" 40G; disk="file=$work/disk.qcow2,format=qcow2"
+fi
 cat > "$work/in/run.sh" <<'CHECK'
 cd "$(dirname "$0")" || exit
 bad=0
@@ -25,13 +33,20 @@ if ! ip route show default | grep -q .; then
     nic="$(basename "$(find /sys/class/net -mindepth 1 -maxdepth 1 ! -name lo ! -name 'docker*' ! -name 'podman*' | sort | head -1)")"
     ip link set "$nic" up; ip address add 198.51.100.15/24 dev "$nic"; ip route add default via 198.51.100.2
 fi
+seconds=600 internet=""
+if [ -e internet ]; then
+    seconds=1500 internet=1
+    growpart /dev/vda 1 > /dev/null; resize2fs /dev/vda1 2> /dev/null
+    nic="$(ip -o route show default | sed 's/.* dev \([^ ]*\).*/\1/;q')"
+    if [ -L /etc/resolv.conf ]; then resolvectl dns "$nic" 198.51.100.3; else echo nameserver 198.51.100.3 > /etc/resolv.conf; fi
+fi
 n=0
 while IFS= read -r line; do
     n=$((n + 1))
-    if out="$(timeout 180 env -i HOME=/root TERM=dumb PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin bash -c "$line" 2>&1 < /dev/null)"; then
-        echo "check ok: ${line##* # }"
+    if out="$(timeout "$seconds" env -i HOME=/root TERM=dumb PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin bash -c "$line" 2>&1 < /dev/null)"; then
+        echo "check ok: ${line##* # }"; [ -z "$internet" ] || echo "$out"
     else
-        echo "check FAIL: ${line##* # }"; echo "$line"; tail -20 <<< "$out"; bad=1
+        echo "check FAIL: ${line##* # }"; echo "$line"; tail -40 <<< "$out"; bad=1
     fi
 done < vm-checks
 failed "after the checks"
@@ -53,8 +68,8 @@ UNIT
 accel=(-accel tcg -cpu max); [[ ! -w /dev/kvm ]] || accel=(-accel kvm -cpu host)
 timeout "$limit" qemu-system-x86_64 -M q35 "${accel[@]}" -smp 4 -m 6144 -nodefaults -no-reboot \
     -display none -serial "file:$work/console" -serial "file:$work/check" -snapshot \
-    -drive "file=$G/golden.raw,format=raw,if=virtio" -drive "file=$work/in.tar,format=raw,if=virtio" \
-    -netdev user,id=n,restrict=on,net=198.51.100.0/24 -device virtio-net-pci,netdev=n \
+    -drive "$disk,if=virtio" -drive "file=$work/in.tar,format=raw,if=virtio" \
+    -netdev user,id=n,restrict=$restrict,net=198.51.100.0/24 -device virtio-net-pci,netdev=n \
     -kernel "$G/vmlinuz" -initrd "$G/initrd.img" \
     -append "$(cat "$G/boot_cmdline") systemd.wants=vm-checks.service systemd.default_device_timeout_sec=600" \
     -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.vm-checks.service=$(base64 -w0 "$work/unit")" </dev/null \

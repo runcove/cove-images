@@ -1,0 +1,674 @@
+#!/bin/sh
+# cove-browser-run BINARY [ARGS...]: run agent-browser's native binary BINARY with the
+# browser's sandbox on, and never as root.
+#
+# The /usr/local/bin/agent-browser wrapper ends here (provision-agent-browser.yml). The
+# browser's sandbox needs unprivileged user namespaces and a user other than root, and
+# agent-browser itself passes --no-sandbox to Chromium when it runs as root, so:
+#
+#   - Root: the whole of agent-browser (the CLI, its daemon and the browser) runs as the
+#     account cove-browser, made at image build: no password, no sudo, no group, a home
+#     of its own; nothing of it runs as root. It starts in a session of its own (setsid),
+#     without root's terminal. The environment it gets is a short list (below), not root's.
+#     The browser's files (profile, sockets, a screenshot with no path) are in its home.
+#     Paths the browser reads or writes must be ones that account can use: /tmp does, and
+#     so does its home. Root's ~/.agent-browser is not read; the one place a config for it
+#     is read from is /etc/agent-browser/config.json.
+#   - Any other user: agent-browser runs as that user, as it did, with the environment it
+#     was given less CI: agent-browser adds --no-sandbox whenever CI is set, to any value.
+#     The sandbox is on there too, because nothing here adds --no-sandbox.
+#
+# Running the browser without its sandbox, in whole or in part (--no-sandbox,
+# --disable-setuid-sandbox, --disable-namespace-sandbox, --disable-seccomp-filter-sandbox,
+# --disable-gpu-sandbox, --single-process, --no-zygote), is a choice made for one run only,
+# on the command line (--args): it is honoured, with a warning on every run. The same flags
+# anywhere that lasts beyond one run (AGENT_BROWSER_ARGS, or a config file agent-browser
+# may read) stop it with a message, and no browser starts; so does a config file that is
+# not a regular file, or that is in a directory someone other than root or the caller can
+# change. So do the other settings that last beyond one run and
+# change how the browser is started: plugins (AGENT_BROWSER_PLUGINS, or "plugins" in a
+# config file) and a browser other than one root installed (AGENT_BROWSER_EXECUTABLE_PATH
+# naming a file that is not root's, or in a directory another user can write; or
+# "executablePath" in a config file). --executable-path on the command line is a choice
+# for one run: it is honoured, with a warning on every run. An engine other than chrome
+# (lightpanda, obscura: a browser with no sandbox) is refused from every input:
+# AGENT_BROWSER_ENGINE, --engine on the command line, "engine" in a config file it reads
+# for the run. ./agent-browser.json in the directory it runs in is not checked: agent-browser
+# 0.41.1 takes only display settings from it (headed, json, userAgent and the like) and drops
+# every other key, engine, args, plugins and executablePath included.
+#
+# After each run, the browsers it may use are checked as they run, from /proc, not from
+# the settings that started them (check_browsers): for root's run, every browser the
+# account runs; for another user's, that user's browsers that agent-browser's daemon
+# started (no other browser of theirs is looked at). A browser process with one of the
+# flags above, a renderer in the user, pid or network namespace of its browser (or whose
+# namespaces cannot be read), or another engine agent-browser started (lightpanda, obscura;
+# not ffmpeg or the other programs it starts beside the browser), is stopped with its
+# agent-browser, and the run fails with a message. The check
+# detects a browser without its sandbox; only the checks before the run prevent its start. A run whose command
+# line asked for a browser without its sandbox is not checked. A user other than root
+# could run agent-browser without this wrapper; its runs through it are checked.
+# `cove-browser-run --check-browsers UID` runs that check alone, on every browser of UID.
+#
+# A user other than root's run keeps the wrapper waiting as the binary's parent: SIGINT,
+# SIGTERM or SIGHUP sent to it is passed on to the binary as SIGTERM, and the binary's
+# exit status is the wrapper's when the check passes.
+#
+# Root's run keeps the wrapper waiting in the caller's process group: SIGINT, SIGTERM or
+# SIGHUP sent to it (Ctrl-C, timeout) is passed on as SIGTERM to the process group of the
+# session it started. The daemon agent-browser starts, and the browser under it, are in a
+# session of their own and may keep running; `agent-browser close` ends them. A SIGKILL to
+# the wrapper cannot be passed on, and leaves that session running.
+#
+# When the kernel refuses unprivileged user namespaces (user.max_user_namespaces or
+# kernel.unprivileged_userns_clone is 0), this stops with a message that says so and
+# starts no browser.
+#
+# Where AppArmor limits unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns
+# is 1: Ubuntu 24.04), the browser gets them from a profile that names the image's headless
+# shell and nothing else (the sysctl itself is never changed). When that profile is not
+# loaded, this stops with a message and starts no browser. Only root may read the list of
+# loaded profiles: for any other user the list is not checked, and a browser without the
+# profile refuses to start on its own (its sandbox finds no user namespaces).
+#
+# COVE_BROWSER_DEBUG=1 says, on stderr, what the kernel settings above read, and names
+# each variable of root's environment it did not pass on (the name only, never the value).
+#
+# Installed at /usr/local/libexec/cove/browser-run. Tests move /proc, the list of loaded
+# AppArmor profiles and /etc/agent-browser/config.json with COVE_BROWSER_RUN_PROC,
+# COVE_BROWSER_RUN_APPARMOR_PROFILES and COVE_BROWSER_RUN_CONFIG, and shorten the wait for
+# a renderer (5 s) with COVE_BROWSER_RUN_WAIT, honoured only with
+# COVE_BROWSER_RUN_TEST=1 and only when this file is not the installed one.
+# Stdin closed by the caller: /dev/null in its place, before anything here opens a file or
+# a pipe, which would otherwise take descriptor 0 (and the browser would read from it).
+(exec 3<&0) 2>/dev/null || exec </dev/null
+account=cove-browser
+installed=/usr/local/libexec/cove/browser-run
+proc=/proc
+aa_profiles=/sys/kernel/security/apparmor/profiles
+etc_cfg=/etc/agent-browser/config.json
+bs_wait=5
+self=$(readlink -f -- "$0" 2>/dev/null) || self=$0
+if [ "${COVE_BROWSER_RUN_TEST:-}" = 1 ] && [ "$0" != "$installed" ] &&
+   [ "$self" != "$(readlink -f -- "$installed" 2>/dev/null || echo "$installed")" ]; then
+  proc=${COVE_BROWSER_RUN_PROC:-$proc}
+  aa_profiles=${COVE_BROWSER_RUN_APPARMOR_PROFILES:-$aa_profiles}
+  etc_cfg=${COVE_BROWSER_RUN_CONFIG:-$etc_cfg}
+  case ${COVE_BROWSER_RUN_WAIT:-} in '' | *[!0-9]*) ;; *) bs_wait=$COVE_BROWSER_RUN_WAIT ;; esac
+fi
+aa_profile=cove-chrome-headless-shell
+debug=${COVE_BROWSER_DEBUG:-}
+off_names='--no-sandbox, --disable-setuid-sandbox, --disable-namespace-sandbox, --disable-seccomp-filter-sandbox, --disable-gpu-sandbox, --single-process or --no-zygote'
+off_re='no-sandbox|disable-setuid-sandbox|disable-namespace-sandbox|disable-seccomp-filter-sandbox|disable-gpu-sandbox|single-process|no-zygote'
+# The characters agent-browser trims from each browser argument (Rust's char::is_whitespace):
+# the ASCII ones ([[:space:]] under LC_ALL=C) and these, as UTF-8 bytes: U+0085, U+00A0,
+# U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
+u_ws=$(printf '\302[\205\240]|\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200')
+
+say() { echo "agent-browser: $*" >&2; }
+die() { say "$*"; exit 1; }
+dbg() { [ "$debug" = 1 ] && say "debug: $*"; return 0; }
+
+# The running browser, checked from /proc, not from the settings that started it: the
+# backstop for any way agent-browser reads its inputs that the checks above do not follow.
+# browser_table UID: one line per process of UID, "PID PPID TYPE RDP OFF DMN ENG NAME": TYPE the
+# value of its --type= (Chromium's child processes) or -, RDP 1 when it has a
+# --remote-debugging-* switch (agent-browser starts the browser so), OFF its switches that
+# turn the sandbox off, comma-joined, or -, DMN 1 when it is agent-browser's daemon
+# (AGENT_BROWSER_DAEMON in its environment, as agent-browser marks the daemon it starts),
+# ENG 1 when it is another engine agent-browser 0.41.1 can start (lightpanda, obscura): its
+# program is named so, or it was started as agent-browser starts one, `PROGRAM serve --host
+# 127.0.0.1 --port N` (the same under another name, from --executable-path); NAME its
+# program (argv[0]). The command line is split at NUL and at a space (Chromium rewrites its
+# children's as one string), and switches are matched whole, as Chromium reads them.
+browser_table() {
+  grep -H -E '^(Uid|PPid):' "$proc"/[0-9]*/status 2>/dev/null |
+    sed -nE 's#^.*/([0-9]+)/status:(Uid|PPid):[[:space:]]+([0-9]+).*#\1 \2 \3#p' |
+    awk -v u="$1" '$2 == "Uid" { uid[$1] = $3 } $2 == "PPid" { pp[$1] = $3 }
+      END { for (p in uid) if (uid[p] == u) print p, (p in pp ? pp[p] : 0) }' |
+    while read -r n pp; do
+      t=$(tr '\0 ' '\n\n' 2>/dev/null <"$proc/$n/cmdline") || continue
+      ty=$(printf '%s\n' "$t" | sed -n 's/^--type=//p' | head -n 1)
+      rd=0
+      printf '%s\n' "$t" | grep -q '^--remote-debugging-' && rd=1
+      o=$(printf '%s\n' "$t" | LC_ALL=C grep -xE -- "--?($off_re)(=.*)?" | tr -c '[:alnum:]=_.\n-' '?' | paste -sd, -)
+      dm=0
+      tr '\0' '\n' 2>/dev/null <"$proc/$n/environ" | grep -q '^AGENT_BROWSER_DAEMON=' && dm=1
+      nm=$(printf '%s\n' "$t" | head -n 1 | LC_ALL=C tr -c '[:alnum:]/=_.\n-' '?' | cut -c 1-200)
+      en=0
+      case ${nm##*/} in lightpanda | obscura) en=1 ;; esac
+      # `serve --host` anywhere, not only after the first word: a program path with a space
+      # in it is split there too.
+      printf '%s\n' "$t" | awk 'p == "serve" && $0 == "--host" { f = 1 } { p = $0 } END { exit !f }' && en=1
+      echo "$n $pp ${ty:--} $rd ${o:--} $dm $en ${nm:--}"
+    done
+}
+# check_browsers UID [ab]: check every browser of UID (with ab, only those agent-browser's
+# daemon started): no process of it (the main one, with no
+# --type=, and each child) has a switch of $off_names, and each renderer is in a user, a pid
+# and a network namespace other than its browser's, as the sandbox puts it (namespaces that
+# cannot be read, of a process still there, fail the check). And no process agent-browser's
+# daemon started is another engine (ENG above: lightpanda, obscura), which has no sandbox.
+# Other programs it starts beside the browser (ffmpeg for `record`, Xvfb for a headed run)
+# are not engines and are not judged here. A browser whose
+# renderer has not started yet is looked at again, for up to $bs_wait seconds; after that
+# its command line alone is checked, and that is said. With no browser, nothing is checked.
+# Sets $bs_bad (what was found, one finding per line) and $bs_stop (the pids of the
+# browsers it was found in, and of their children and their agent-browser); returns 1 when
+# something was found.
+check_browsers() {
+  bs_ab=${2:-}
+  bs_bad=
+  bs_stop=
+  i=0
+  while :; do
+    tab=$(browser_table "$1")
+    # The main processes: no --type=, and a child with one or a --remote-debugging-* switch.
+    # For each child, its main: the first process above it with no --type=.
+    # X: another engine (ENG) that agent-browser's daemon started. The daemon is the
+    # topmost process with the mark: what it starts inherits its environment.
+    cls=$(printf '%s\n' "$tab" | awk 'NF == 8 { n[NR] = $1; pp[$1] = $2; ty[$1] = $3; rd[$1] = $4; off[$1] = $5; dm[$1] = $6; en[$1] = $7; nm[$1] = $8; has[$1] = 1 }
+      END {
+        for (i in n) { p = n[i]; if (ty[p] == "-" && rd[p] == 1) main[p] = 1 }
+        for (i in n) { p = n[i]; if (dm[p] == 1 && !((pp[p] in has) && dm[pp[p]] == 1)) dmn[p] = 1 }
+        for (i in n) { p = n[i]; if ((pp[p] in dmn) && en[p] == 1) print "X", p, nm[p], pp[p], "-" }
+        for (i in n) {
+          p = n[i]; if (ty[p] == "-") continue
+          q = p; k = 0
+          while ((q in has) && ty[q] != "-" && k < 64) { q = pp[q]; k++ }
+          m = ((q in has) && ty[q] == "-") ? q : "-"
+          if (m != "-") main[m] = 1
+          print "C", p, ty[p], m, off[p]
+        }
+        for (m in main) print "M", m, (pp[m] in has ? pp[m] : "-"), "-", off[m]
+      }')
+    # The caller's own browsers (bs_ab set): only those agent-browser started, a main whose
+    # parent is agent-browser's daemon (AGENT_BROWSER_DAEMON in its environment, as
+    # agent-browser marks the daemon it starts), and their children. Any other browser of
+    # the caller's (a desktop one, say) is not looked at.
+    if [ -n "$bs_ab" ]; then
+      ab=
+      for mp in $(printf '%s\n' "$cls" | awk '$1 == "M" && $3 != "-" { print $2 ":" $3 }'); do
+        tr '\0' '\n' 2>/dev/null <"$proc/${mp#*:}/environ" | grep -q '^AGENT_BROWSER_DAEMON=' && ab="$ab ${mp%%:*}"
+      done
+      cls=$(printf '%s\n' "$cls" | awk -v ab="$ab" 'BEGIN { n = split(ab, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
+        ($1 == "M" && ($2 in ok)) || ($1 == "C" && ($4 in ok)) || $1 == "X"')
+    fi
+    [ -n "$cls" ] || return 0
+    bs_bad=
+    bs_stop=
+    seen=
+    mains=
+    while read -r kind p ty m off; do
+      case $kind in
+        M)
+          mains="$mains $p"
+          [ "$off" = - ] || { bs_bad="${bs_bad}browser process $p has $off
+"; bs_stop="$bs_stop $p $ty"; }
+          ;;
+        C)
+          [ "$off" = - ] || { bs_bad="${bs_bad}browser process $p ($ty) has $off
+"; bs_stop="$bs_stop $p $m"; }
+          [ "$ty" = renderer ] && [ "$m" != - ] || continue
+          same=
+          for k in user pid net; do
+            if ! a=$(readlink "$proc/$p/ns/$k" 2>/dev/null) || ! b=$(readlink "$proc/$m/ns/$k" 2>/dev/null); then
+              # Gone since the table was read: looked at again. Still there: a failure.
+              [ -e "$proc/$p" ] && [ -e "$proc/$m" ] || continue 2
+              bs_bad="${bs_bad}the $k namespace of renderer process $p or of its browser $m cannot be read, so whether the sandbox holds it is not known
+"
+              bs_stop="$bs_stop $p $m"
+              continue 2
+            fi
+            [ "$a" = "$b" ] && same="$same $k"
+          done
+          seen="$seen $m "
+          [ -z "$same" ] || { bs_bad="${bs_bad}renderer process $p is in the same namespace as its browser $m:$same
+"; bs_stop="$bs_stop $p $m"; }
+          ;;
+        X)
+          bs_bad="${bs_bad}process $p ($ty) that agent-browser started is another engine (lightpanda, obscura), which has no sandbox
+"
+          bs_stop="$bs_stop $p $m"
+          ;;
+      esac
+    done <<EOF
+$cls
+EOF
+    late=
+    for m in $mains; do case $seen in *" $m "*) ;; *) late="$late $m" ;; esac; done
+    if [ -n "$bs_bad" ] || [ -z "$late" ] || [ "$i" -ge $((bs_wait * 5)) ]; then break; fi
+    i=$((i + 1))
+    sleep 0.2
+  done
+  [ -z "$late" ] || say "no page process (renderer) of browser process$late appeared within $bs_wait s, so only its command line was checked, not the namespaces of its pages."
+  [ -z "$bs_bad" ] && return 0
+  # Stop each browser named, its children and the agent-browser above it ($ty of an M
+  # line), all of the account: their pids, from the last table.
+  for m in $bs_stop; do
+    bs_stop="$bs_stop $(printf '%s\n' "$cls" | awk -v m="$m" '$1 == "C" && $4 == m { print $2 } $1 == "M" && $2 == m && $3 != "-" { print $3 }' | tr '\n' ' ')"
+  done
+  return 1
+}
+# say_found: what check_browsers found, on stderr: the first five findings and a count.
+say_found() {
+  printf '%s' "$bs_bad" | head -n 5 | sed 's/^/agent-browser: /' >&2
+  n=$(printf '%s' "$bs_bad" | grep -c .)
+  [ "$n" -le 5 ] || say "and $((n - 5)) more like these."
+}
+# stop_browsers UID PID...: SIGTERM, then after a second SIGKILL, to each PID that still
+# belongs to UID (and to the process group each leads).
+stop_browsers() {
+  u=$1
+  shift
+  for sig in TERM KILL; do
+    for v in "$@"; do
+      case $v in '' | - | *[!0-9]* | 0 | 1) continue ;; esac
+      [ "$(awk '/^Uid:/ { print $2; exit }' "$proc/$v/status" 2>/dev/null)" = "$u" ] || continue
+      kill -s "$sig" -- "-$v" 2>/dev/null
+      kill -s "$sig" "$v" 2>/dev/null
+    done
+    [ "$sig" = TERM ] && sleep 1
+  done
+  return 0
+}
+
+if [ "$#" -lt 1 ]; then
+  echo "usage: cove-browser-run BINARY [ARGS...]" >&2
+  exit 2
+fi
+
+# cove-browser-run --check-browsers UID: the check above alone, for the image build's check
+# of the browser (provision-agent-browser.yml): what it finds on stderr, exit 1 if anything.
+if [ "$1" = --check-browsers ]; then
+  case ${2:-} in '' | *[!0-9]*) echo "usage: cove-browser-run --check-browsers UID" >&2; exit 2 ;; esac
+  check_browsers "$2" && exit 0
+  say_found
+  exit 1
+fi
+
+oneline() { printf '%s' "$1" | tr '\r\n' '  '; }
+
+# off_flags TEXT: the flags in TEXT, read as agent-browser reads browser arguments (split
+# at a newline, a carriage return or a comma, each piece trimmed of whitespace, Unicode's
+# included, and quotes), that turn the browser's sandbox off in whole or in part, one per
+# line. Chromium takes a switch with one dash or two, and with a value. Read as bytes.
+off_flags() {
+  # shellcheck disable=SC2020 # each of comma and CR becomes a newline
+  printf '%s\n' "$1" | tr ',\r' '\n\n' |
+    LC_ALL=C sed -E "s/^([[:space:]\"']|$u_ws)+//; s/([[:space:]\"']|$u_ws)+\$//" |
+    LC_ALL=C grep -xE -- "--?($off_re)(=.*)?"
+}
+
+# The command line: the browser arguments of this run (--args V, --args=V), a browser
+# program it names (--executable-path P, --executable-path=P) and an engine other than
+# chrome (--engine E, --engine=E). Each is looked for wherever it stands, also where
+# agent-browser would take it as the value of another option: a warning or a refusal too
+# many is harmless. Config files named here are checked below (check_cfgs).
+cli_off=
+cli_exe=
+cli_eng=
+want=
+bin=$1
+shift
+for a in "$@"; do
+  case $want in
+    args) f=$(off_flags "$a") && cli_off="$cli_off $(oneline "$f")"; want=; continue ;;
+    exe) cli_exe="$cli_exe $(oneline "$a")"; want=; continue ;;
+    eng) [ "$a" = chrome ] || cli_eng="$cli_eng $(oneline "$a")"; want=; continue ;;
+  esac
+  case $a in
+    --args) want=args ;;
+    --args=*) f=$(off_flags "${a#--args=}") && cli_off="$cli_off $(oneline "$f")" ;;
+    --executable-path) want=exe ;;
+    --executable-path=*) cli_exe="$cli_exe $(oneline "${a#--executable-path=}")" ;;
+    --engine) want=eng ;;
+    --engine=*) [ "${a#--engine=}" = chrome ] || cli_eng="$cli_eng $(oneline "${a#--engine=}")" ;;
+  esac
+done
+set -- "$bin" "$@"
+
+# A variable can be set once for every run: the flags are refused there.
+if f=$(off_flags "${AGENT_BROWSER_ARGS:-}"); then
+  die "AGENT_BROWSER_ARGS holds $(oneline "$f"), which runs the browser without its sandbox, in whole or in part; a variable can be set for every run, so no browser was started. Remove it from AGENT_BROWSER_ARGS. To run one time without the sandbox, pass it on the command line: agent-browser --args $(printf '%s\n' "$f" | head -n 1) ..."
+fi
+
+# Plugins can change how the browser is started (launch.mutate), and a browser of the
+# caller's choosing can be any program: from settings that last, only root's own browser.
+if [ -n "${AGENT_BROWSER_PLUGINS:-}" ]; then
+  die "AGENT_BROWSER_PLUGINS is set, and a plugin can change how the browser is started, its sandbox included; a variable can be set for every run, so no browser was started. Unset AGENT_BROWSER_PLUGINS."
+fi
+# root_chain DIR-OR-FILE: it and every directory above it are owned by root and writable
+# by no one else; the first path that is not is left in $not_root. root_owned PATH: PATH
+# leads to a file root_chain accepts, and every directory PATH passes through (each link
+# in it included) is one root_chain accepts too, so no one but root can change what PATH
+# runs.
+root_chain() {
+  p=$1
+  while :; do
+    case $(stat -L -c '%u %A' -- "$p" 2>/dev/null) in
+      "0 "?????-??-?) ;;
+      *) not_root=$p; return 1 ;;
+    esac
+    [ "$p" = / ] && return 0
+    p=$(dirname -- "$p")
+  done
+}
+root_owned() {
+  q=$1
+  not_root=$q
+  case $q in /*) ;; *) q=$(pwd)/$q ;; esac
+  t=$(readlink -f -- "$q" 2>/dev/null) && [ -f "$t" ] && root_chain "$t" || return 1
+  while [ "$q" != / ]; do
+    q=$(dirname -- "$q")
+    d=$(readlink -f -- "$q" 2>/dev/null) && root_chain "$d" || return 1
+  done
+}
+# An engine other than chrome (lightpanda, obscura) is a browser with no sandbox at all:
+# refused from the environment and from the command line alike, and from config files below.
+if [ -n "${AGENT_BROWSER_ENGINE+x}" ] && [ "$AGENT_BROWSER_ENGINE" != chrome ]; then
+  die "AGENT_BROWSER_ENGINE is $(oneline "$AGENT_BROWSER_ENGINE"), and an engine other than chrome (lightpanda, obscura) runs a browser that has no sandbox, so no browser was started. Unset AGENT_BROWSER_ENGINE: chrome, the default, is the image's browser."
+fi
+if [ -n "$cli_eng" ]; then
+  die "the command line asks for --engine$cli_eng, and an engine other than chrome (lightpanda, obscura) runs a browser that has no sandbox, so no browser was started. Leave --engine out: chrome, the default, is the image's browser."
+fi
+# A relative path is made absolute here, from the caller's directory, and passed on so:
+# root's browser runs from another directory (below), where it would name another file.
+case ${AGENT_BROWSER_EXECUTABLE_PATH:-} in
+  '' | /*) ;;
+  *)
+    d=$(pwd)
+    AGENT_BROWSER_EXECUTABLE_PATH=${d%/}/$AGENT_BROWSER_EXECUTABLE_PATH
+    export AGENT_BROWSER_EXECUTABLE_PATH
+    ;;
+esac
+if [ -n "${AGENT_BROWSER_EXECUTABLE_PATH:-}" ] && ! root_owned "$AGENT_BROWSER_EXECUTABLE_PATH"; then
+  die "AGENT_BROWSER_EXECUTABLE_PATH names $AGENT_BROWSER_EXECUTABLE_PATH, which is not a file root owns in directories only root can write, and the program there decides how the browser is started, its sandbox included; a variable can be set for every run, so no browser was started. Unset it to use the image's browser, or pass --executable-path on the command line for one run."
+fi
+
+if [ -n "$cli_exe" ]; then
+  say "WARNING: this run starts the browser program named on the command line (--executable-path$cli_exe), not the image's. That program decides how the browser is started, its sandbox included, and nothing here checks it. Leave --executable-path out to run the image's browser."
+fi
+if [ -n "$cli_off" ]; then
+  say "WARNING: this run starts the browser WITHOUT its sandbox, in whole or in part, because the command line asks for it (--args with$cli_off). A page it opens is then not contained by the sandbox. Leave $off_names out of --args to run it with the sandbox on."
+else
+  for f in user/max_user_namespaces kernel/unprivileged_userns_clone; do
+    # Read with cat: /proc/sys gives a short read past the first byte, so the shell's
+    # `read`, which takes one byte at a time in dash, would see only the first digit.
+    v=$(cat -- "$proc/sys/$f" 2>/dev/null) || { dbg "/proc/sys/$f cannot be read, not checked"; continue; }
+    dbg "/proc/sys/$f is $v"
+    if [ "$v" = 0 ]; then
+      die "unprivileged user namespaces are turned off in this VM (/proc/sys/$f is 0), and the browser's sandbox needs them, so no browser was started. Turn them on (sysctl -w user.max_user_namespaces=15000, and kernel.unprivileged_userns_clone=1 where that exists) and run the command again. To run the browser one time without its sandbox instead, pass --args --no-sandbox on the command line."
+    fi
+  done
+  # AppArmor's limit: the browser's own profile must be loaded, or no browser starts.
+  v=$(cat -- "$proc/sys/kernel/apparmor_restrict_unprivileged_userns" 2>/dev/null) || v=
+  dbg "/proc/sys/kernel/apparmor_restrict_unprivileged_userns is ${v:-absent or unreadable}"
+  if [ "$v" = 1 ]; then
+    if (: <"$aa_profiles") 2>/dev/null; then
+      # Read with cat, as the settings above: the list is a kernel file, and the shell's
+      # `read` takes it one byte at a time under dash.
+      cat -- "$aa_profiles" 2>/dev/null | grep -qxE -- "$aa_profile( .*)?" ||
+        die "AppArmor limits unprivileged user namespaces in this VM, and the profile $aa_profile that lets the browser have them is not loaded, so no browser was started. As root, load it: apparmor_parser --replace /etc/apparmor.d/cove-first-call. The setting kernel.apparmor_restrict_unprivileged_userns stays as it is. To run the browser one time without its sandbox instead, pass --args --no-sandbox on the command line."
+      dbg "the AppArmor profile $aa_profile is loaded"
+    elif [ "$(id -u)" = 0 ]; then
+      die "AppArmor limits unprivileged user namespaces in this VM, and the list of loaded AppArmor profiles ($aa_profiles) cannot be read, so whether the profile $aa_profile is loaded is not known and no browser was started."
+    else
+      # Only root may read the list. The browser's sandbox refuses to start without the
+      # user namespaces the profile gives, so a missing profile still starts no browser.
+      dbg "the list of loaded AppArmor profiles can be read only by root; not checked"
+    fi
+  fi
+fi
+
+# Config files: those agent-browser reads for this run must not turn the sandbox off, load
+# plugins, name a browser or choose another engine. check_cfg FILE [READER...]: refuse FILE
+# when it holds one of the flags, a \u escape (which could spell one, or a key), "plugins",
+# "executablePath" or "engine"; when it is there but is not a regular file (agent-browser reads a pipe, a FIFO or a
+# terminal too, which cannot be checked before it reads them); and when the directory it is
+# in, as named or after its links, is one another user could change it in: not owned by
+# root, the caller or the reader, or writable by everyone. For a file not there yet, that is
+# the nearest directory above it that is. READER runs the checks (as the account, for its
+# own home); $owners lists the uids allowed to own the directory.
+check_cfg() {
+  cf=$1
+  shift
+  # shellcheck disable=SC2016
+  why=$("$@" sh -c '
+    if [ -e "$1" ] && [ ! -f "$1" ]; then echo notfile; exit 0; fi
+    owners=$3
+    dir_ok() {
+      d=$(dirname -- "$1")
+      while [ ! -e "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do d=$(dirname -- "$d"); done
+      m=$(stat -L -c "%u %a" -- "$d" 2>/dev/null) || return 0
+      case ${m#* } in *[2367]) return 1 ;; esac
+      case " $owners " in *" ${m%% *} "*) return 0 ;; esac
+      return 1
+    }
+    dir_ok "$1" || { echo dir; exit 0; }
+    r=$(readlink -f -- "$1" 2>/dev/null) && { dir_ok "$r" || { echo dir; exit 0; }; }
+    [ -f "$1" ] && [ -r "$1" ] || exit 0
+    if grep -qE -- "($2)" "$1" || grep -qF -- "\\u" "$1"; then echo off
+    elif grep -qiE -- "\"(plugins|executable_?path)\"" "$1"; then echo launch
+    elif grep -qiF -- "\"engine\"" "$1"; then echo engine
+    fi' sh "$cf" "$off_re" "$owners" 2>/dev/null)
+  case $why in
+    off) die "the config file $cf names $off_names (or holds a \\u escape, which could spell one), which runs the browser without its sandbox, in whole or in part; a config file applies to every run, so no browser was started. Remove it from that file. To run one time without the sandbox, pass it on the command line: agent-browser --args --no-sandbox ..." ;;
+    launch) die "the config file $cf sets plugins or executablePath, which change how the browser is started, its sandbox included; a config file applies to every run, so no browser was started. Remove them from that file (agent-browser plugin add writes plugins there). To use another browser one time, pass --executable-path on the command line." ;;
+    engine) die "the config file $cf sets engine, and an engine other than chrome (lightpanda, obscura) runs a browser that has no sandbox; a config file applies to every run, so no browser was started. Remove engine from that file: chrome, the default, is the image's browser." ;;
+    notfile) die "the config file $cf is not a regular file (a pipe, a FIFO or a device, say), so what agent-browser would read from it cannot be checked first; no browser was started. Name a regular file." ;;
+    dir) die "the config file $cf is in a directory that someone other than root or you can change (not owned by root or you, or writable by everyone), so the file could be replaced after it is checked; no browser was started. Keep it in a directory only root or you can write." ;;
+  esac
+  return 0
+}
+# check_cfgs ARGS...: check every config file agent-browser may read for this run, not
+# only the one it would pick: AGENT_BROWSER_CONFIG, each file the command line names
+# (--config P and --config=P, every one, wherever it stands). Not ./agent-browser.json in the
+# directory it runs in: agent-browser takes only display settings from it (above). agent-browser 0.41.1 reads
+# the first exact `--config P` that is not the value of another option, and else the
+# default one in the home; it does not take `--config=P` as a config file. Working out which
+# one it picks would have to follow its option parser, so all are checked, and the default
+# ones too (check_home). Each read is done by $reader (the account, for root), from the
+# directory the browser runs in.
+# shellcheck disable=SC2086 # $reader is a command and its options
+check_cfgs() {
+  [ -n "${AGENT_BROWSER_CONFIG:-}" ] && check_cfg "$AGENT_BROWSER_CONFIG" $reader
+  next=
+  for a in "$@"; do
+    if [ -n "$next" ]; then
+      check_cfg "$a" $reader
+      next=
+      continue
+    fi
+    case $a in
+      --config) next=1 ;;
+      --config=*) check_cfg "${a#--config=}" $reader ;;
+    esac
+  done
+  return 0
+}
+# check_home HOME: the default config file in HOME, as one argument (a home may hold any
+# character, a newline too).
+# shellcheck disable=SC2086
+check_home() {
+  [ -n "$1" ] && check_cfg "$1/.agent-browser/config.json" $reader
+  return 0
+}
+
+# run_wait group|pid CMD...: run CMD and wait for it; its exit status in $rc. It is
+# started in the background, not exec'd: a command started with & is not a process group
+# leader, so setsid makes that process itself the leader of the new session (it would fork
+# otherwise, and a signal to this wrapper would reach only setsid). This shell waits, and
+# passes SIGINT, SIGTERM and SIGHUP on as SIGTERM (a command started with & in a script
+# ignores SIGINT): with group, to the process group CMD leads (root's session), with pid,
+# to CMD itself. Its stdin is the caller's, through descriptor 3 (a command started with &
+# reads /dev/null otherwise; /dev/null when the caller's is closed, above). The trap is set
+# before CMD starts; a signal that comes before its pid is known is kept (pending) and
+# passed on as soon as it is.
+# shellcheck disable=SC2329 # run by the trap below
+stop() {
+  if [ -z "$child" ]; then
+    pending=1
+    return 0
+  fi
+  if [ "$to" = group ]; then
+    kill -s TERM -- "-$child" 2>/dev/null || kill -s TERM "$child" 2>/dev/null
+  else
+    kill -s TERM "$child" 2>/dev/null
+  fi
+  return 0
+}
+run_wait() {
+  to=$1
+  shift
+  child=
+  pending=
+  trap stop INT TERM HUP
+  exec 3<&0
+  "$@" <&3 3<&- &
+  child=$!
+  [ -n "$pending" ] && stop
+  exec 3<&-
+  while :; do
+    wait "$child"
+    rc=$?
+    kill -0 "$child" 2>/dev/null || break
+  done
+  trap - INT TERM HUP
+}
+
+if [ "$(id -u)" != 0 ]; then
+  # agent-browser reads ~/.agent-browser/config.json from HOME, or, with HOME unset or
+  # empty, from the home in the user's passwd entry: check both.
+  reader=
+  owners="0 $(id -u)"
+  u_home=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)
+  if [ -z "$u_home" ] && [ -z "${HOME:-}" ]; then
+    die "HOME is not set and uid $(id -u) has no home in the passwd database, so the config file agent-browser would read cannot be checked; no browser was started. Set HOME and run it again."
+  fi
+  check_cfgs "$@"
+  check_home "${HOME:-}"
+  [ "$u_home" = "${HOME:-}" ] || check_home "$u_home"
+  # CI, set to any value, makes agent-browser add --no-sandbox: it is not passed on. The
+  # binary runs as a child, not exec'd, so that the backstop below runs after it.
+  run_wait pid env -u CI "$@"
+  # The backstop, as for root's run below, on the caller's own browsers that agent-browser's
+  # daemon started: the caller can read /proc of its own processes and signal them, which
+  # is all the check needs.
+  if [ -z "$cli_off" ] && ! check_browsers "$(id -u)" ab; then
+    # shellcheck disable=SC2086 # pids, one word each
+    stop_browsers "$(id -u)" $bs_stop
+    say_found
+    die "a browser agent-browser started runs with its sandbox off, in whole or in part (above), though no setting this wrapper checks asked for that; it was stopped, with its agent-browser session. If a run before asked for it with --args, pass that again on each run that uses the browser."
+  fi
+  exit "$rc"
+fi
+
+# Root: drop to the browser's account.
+command -v setpriv >/dev/null 2>&1 ||
+  die "setpriv (util-linux) is needed to run the browser as the account $account, and it is not on PATH; no browser was started."
+command -v setsid >/dev/null 2>&1 ||
+  die "setsid (util-linux) is needed to run the browser in a session of its own, and it is not on PATH; no browser was started."
+# The agent-browser binary itself: root starts it only when it is a file root owns and it
+# and every directory above it, up to /, are root's and writable by no group or other user.
+# Otherwise nothing runs, and no other copy is tried in its place.
+if ! root_owned "$bin"; then
+  die "$bin was not started: $not_root is not owned by root, or a group or other users can write it, and root starts agent-browser only from a file that, with every directory above it up to /, is root's alone. Fix its owner and mode (chown root:root, chmod go-w), or remove the copy (rm -rf /usr/local/lib/cove/agent-browser goes back to the image's), and run the command again."
+fi
+pw=$(getent passwd "$account") ||
+  die "the account $account, which runs the browser instead of root, is not in this VM; no browser was started. A cove image makes it at build."
+IFS=: read -r _name _pass b_uid b_gid _gecos b_home _shell <<EOF
+$pw
+EOF
+case $b_uid in '' | *[!0-9]* | 0) die "the account $account has uid '$b_uid', which is not a user other than root; no browser was started." ;; esac
+case $b_gid in '' | *[!0-9]*) die "the account $account has a group id '$b_gid' that is not a number; no browser was started." ;; esac
+[ -d "$b_home" ] && [ "$(stat -c %u "$b_home" 2>/dev/null)" = "$b_uid" ] ||
+  die "the home of the account $account ($b_home) is missing or is not owned by it; no browser was started."
+
+# The browser's environment: what a browser and agent-browser read, and nothing else of
+# root's (tokens, keys, agent sockets, a runtime directory it could not use). Passed:
+# AGENT_BROWSER_*, PLAYWRIGHT_*, PATH, LANG, LC_*, and the proxy variables (http_proxy,
+# https_proxy, no_proxy, in lower and upper case), each only under a plain variable name.
+# With COVE_BROWSER_DEBUG=1 each one left out is named on stderr, never its value.
+passed() {
+  case $1 in
+    *[!A-Za-z0-9_]*) return 1 ;;
+    PATH | LANG | LC_*) ;;
+    http_proxy | https_proxy | no_proxy | HTTP_PROXY | HTTPS_PROXY | NO_PROXY) ;;
+    AGENT_BROWSER_* | PLAYWRIGHT_*) ;;
+    *) return 1 ;;
+  esac
+}
+
+# The names of the variables a command started here gets, one a line, as env lists them
+# (the shell's own list can be shorter). A line break in a value or a name shows as the byte 1.
+env_names() { env -0 | tr '\n\0' '\001\n' | LC_ALL=C sed 's/=.*//'; }
+
+# as_account CMD...: CMD as the account, in the browser's environment and with the account's
+# HOME, USER and LOGNAME. Give values to the browser through the environment, never as
+# arguments; build the environment before the user changes. It replaces this shell: call it
+# in a subshell.
+as_account() {
+  names=$(env_names)
+  case $names in
+    '') die "could not read the names of the environment variables; no browser was started." ;;
+    *"$(printf '\001')"*) die "an environment variable has a line break in its name; no browser was started. Unset it." ;;
+  esac
+  set -- HOME="$b_home" USER="$account" LOGNAME="$account" \
+    setpriv --reuid="$b_uid" --regid="$b_gid" --clear-groups --no-new-privs "$@"
+  set -f
+  IFS='
+'
+  for n in $names; do
+    passed "$n" || set -- -u "$n" "$@"
+  done
+  exec env "$@"
+}
+
+# The account cannot use a directory it may not search (root's home, say): run from its own
+# home, and say so, since relative paths then mean something else.
+here=$(pwd)
+if ! (as_account sh -c 'cd -- "$1"' sh "$here") 2>/dev/null; then
+  cd "$b_home" || die "could not enter $b_home; no browser was started."
+  say "the account $account, which runs the browser, cannot enter $here, so it runs from $b_home. Give it paths it can use (/tmp does) for files it reads or writes."
+fi
+
+# The config for root's browser: /etc/agent-browser/config.json, when it is there and the
+# account can read it, is passed as AGENT_BROWSER_CONFIG, unless the caller set that
+# variable. Every file agent-browser may read is checked, as the account, from the directory
+# it runs in: that one, the caller's AGENT_BROWSER_CONFIG and --config files, and the
+# account's own ~/.agent-browser/config.json.
+use_etc=
+owners="0 $b_uid"
+if (as_account test -r "$etc_cfg"); then
+  check_cfg "$etc_cfg" as_account
+  [ -z "${AGENT_BROWSER_CONFIG+x}" ] && use_etc=1
+fi
+reader=as_account
+check_cfgs "$@"
+check_home "$b_home"
+
+if [ -n "$use_etc" ]; then
+  AGENT_BROWSER_CONFIG=$etc_cfg
+  export AGENT_BROWSER_CONFIG
+fi
+env_names | while IFS= read -r n; do
+  passed "$n" || dbg "the environment variable $n is not passed to the browser."
+done
+
+# setsid: a session of its own, so nothing of the account holds root's terminal.
+run_wait group as_account setsid -w "$@"
+
+# The backstop: the browsers the account now runs are checked as they run (check_browsers),
+# whatever started them, unless this run's command line asked for a browser without its
+# sandbox. One found without it (a switch of $off_names, or a renderer in its browser's
+# namespaces) is stopped, with its agent-browser, and this run fails. That includes a
+# browser an earlier run started with --args holding such a switch: the choice is for the
+# run that makes it, and a later run without it stops that browser.
+if [ -z "$cli_off" ] && ! check_browsers "$b_uid"; then
+  # shellcheck disable=SC2086 # pids, one word each
+  stop_browsers "$b_uid" $bs_stop
+  say_found
+  die "a browser of the account $account runs with its sandbox off, in whole or in part (above), though no setting this wrapper checks asked for that; it was stopped, with its agent-browser session. If a run before asked for it with --args, pass that again on each run that uses the browser."
+fi
+exit "$rc"
