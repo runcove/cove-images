@@ -35,6 +35,9 @@ checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/
 - The public address has `cove-` in front. Inside, and in cove, the name goes without it: `ubuntu-2604-slim`.
 - They have the same tools and settings. Their packages differ where Ubuntu and Debian do.
 - One program in them is [not open source](LICENCES.md#hashicorp-vault-is-not-open-source).
+- **A VM asks Cloudflare's public name servers, `1.1.1.1` and `1.0.0.1`,** when the settings of its cove server name none.
+  To use others for all VMs, set `dns_servers = ["<address>"]` under `[network]` in the server's `cove.toml`. For one VM, change
+  its `/etc/resolv.conf`.
 - A new image comes out when something in its recipe changes, not on fixed days.
 
 See also [What isn't there yet](#what-isnt-there-yet).
