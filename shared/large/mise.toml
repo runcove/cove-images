@@ -14,7 +14,6 @@ lazygit = "latest"
 just = "latest"
 hyperfine = "latest"
 watchexec = "2.8.0"
-dive = "latest"
 act = "latest"
 
 [settings]

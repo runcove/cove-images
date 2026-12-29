@@ -21,7 +21,7 @@ _spec.loader.exec_module(base)
 base.PINS, base.HERE = HERE / "pins", HERE
 base.RUST = {"hyperfine": (base.GNU, []), "just": (base.MUSL, []), "watchexec": (base.GNU, ["-p", "watchexec-cli"])}
 base.RUST_VERSION = {}
-base.GO = ("act", "dive", "helm", "k9s", "kubectl", "lazygit", "opentofu")
+base.GO = ("act", "helm", "k9s", "kubectl", "lazygit", "opentofu")
 # Neither: the licence files of their source. Node's, Go's and Python's own are also in their folders.
 OTHERS = ("bun", "pnpm")
 base.GO += OTHERS  # so that check() asks for them too; libraries_of() below treats them apart
