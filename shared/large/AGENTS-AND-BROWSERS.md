@@ -3,9 +3,9 @@
 ## In the image
 
 Codex 0.180.0, Gemini CLI 0.74.1, Goose 1.61.1, Aider 0.86.2, agent-browser 0.41.1 and agent-desktop 1.2.0 (Apache-2.0);
-OpenCode 1.19.6 and pi 1.12.0 (MIT). Their licence texts are in `/usr/share/doc/cove-agents/`. `parts.tsv` there lists the
+pi 1.12.0 (MIT). Their licence texts are in `/usr/share/doc/cove-agents/`. `parts.tsv` there lists the
 npm and Python packages they bring, with each one's licence and where its text is. Not listed yet: the libraries
-built into the ready-made programs (Codex, Goose, OpenCode, agent-browser, agent-desktop).
+built into the ready-made programs (Codex, Goose, agent-browser, agent-desktop).
 
 ## Not in the image: fetched from the maker on the first call
 
@@ -16,6 +16,7 @@ The command is there. Its first call says what it fetches, from where and under 
 | `claude` | Anthropic | 2.1.352, `downloads.claude.ai` | SHA-256, Anthropic's signature | [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) |
 | `junie` | JetBrains | 4171.6, `github.com/JetBrains/junie` | SHA-256; JetBrains signs nothing for it | [JetBrains' terms](https://www.jetbrains.com/legal/docs/terms/jetbrains-ai-service/) |
 | `crush` | Charmbracelet | 1.2.1, `github.com/charmbracelet/crush` | SHA-256, on the list that Charmbracelet's release workflow signed (checked when the image is built) | [FSL-1.1-MIT](https://github.com/charmbracelet/crush/blob/v1.2.1/LICENSE.md) |
+| `opencode` | Anomaly | 1.19.6, `github.com/anomalyco/opencode` | SHA-256; Anomaly signs nothing for it | [MIT](https://github.com/anomalyco/opencode/blob/v1.19.6/LICENSE) |
 | `chromium`, `chromium-headless-shell` | Google, served by Playwright | 158.0.8127.18, `cdn.playwright.dev` | SHA-256 | [Google Chrome's terms](https://www.google.com/chrome/terms/) |
 | `firefox`, also the desktop's Web Browser | Mozilla | the current one, at least 162.0, `archive.mozilla.org` | Mozilla's signature on its list of SHA-256 checksums | [Firefox's terms](https://www.mozilla.org/about/legal/terms/firefox/) |
 

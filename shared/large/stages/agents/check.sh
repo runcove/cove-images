@@ -13,15 +13,14 @@ codex 0.180.0
 gemini 0.74.1
 goose 1.61.1
 aider 0.86.2
-opencode 1.19.6
 pi 1.12.0
 agent-browser 0.41.1
 agent-desktop 1.2.0
 V
-for name in claude junie crush chromium chromium-headless-shell firefox; do
+for name in claude junie crush opencode chromium chromium-headless-shell firefox; do
     [[ "$(readlink -e "/usr/local/bin/$name")" = /usr/local/libexec/cove/first-call/first-call ]] || { echo "$name is not the first-call command" >&2; exit 1; }
 done
-found="$(find / -xdev \( -path /proc -o -path /sys -o -path /run \) -prune -o -type f \( -name claude -o -name crush -o -name chrome -o -name chrome-headless-shell -o -name 'junie*' -o -name firefox -o -name firefox-bin \) ! -path '*/doc/*' \( -perm /111 -o -size +5M \) -print)"
+found="$(find / -xdev \( -path /proc -o -path /sys -o -path /run \) -prune -o -type f \( -name claude -o -name crush -o -name opencode -o -name chrome -o -name chrome-headless-shell -o -name 'junie*' -o -name firefox -o -name firefox-bin \) ! -path '*/doc/*' \( -perm /111 -o -size +5M \) -print)"
 [[ -z "$found" && ! -e /opt/cove/first-call ]] || { echo "in the image, and must not be: $found" >&2; exit 1; }
 [[ "$(systemctl is-enabled cove-first-call.service)" = disabled ]] || { echo "the service is switched on" >&2; exit 1; }
 echo "none of the first-call programs is here"

@@ -1,6 +1,6 @@
 #!/bin/bash
 # A user puts his own program where first-call keeps his copies. Root must not start it: not with sudo, not with
-# sudo -E or su -m, where HOME is still the user's, and not when the shared copy is missing.
+# sudo -E or su -m, where HOME may still be the user's (Ubuntu's sudo and su don't keep it), and not when the shared copy is missing.
 set -euo pipefail
 # shellcheck source=tests/large-vm/real.sh
 . /run/vm-checks/real.sh
@@ -19,13 +19,13 @@ mkdir /run/kept; mv $SHARED/crush /run/kept/
 [[ "$(as $u crush --version)" = planted ]] || fail "the planted program doesn't even run for its user"
 rm -f $ran; rm -rf /run/kept
 su_m() { echo "$word" | runuser -u $u -- env -i HOME=/home/$u USER=$u SHELL=/bin/bash TERM=dumb PATH=/usr/local/bin:/usr/bin:/bin su -m root -c "$1"; }
-for how in "sudo" "sudo -E" "su -m"; do
+for how in "sudo" "sudo -E" "sudo env HOME=/home/$u" "su -m"; do
     # shellcheck disable=SC2016,SC2086 # for the shell that root gets; and words
     if [[ "$how" = "su -m" ]]; then home="$(su_m 'echo "$(id -u) $HOME"' 2> /run/planted/err)"
     else home="$(as $u $how sh -c 'echo "$(id -u) $HOME"' 2> /run/planted/err)"; fi || { cat /run/planted/err; fail "$how doesn't work"; }
     echo "$how: user id and HOME are $home $(head -c 200 /run/planted/err)"
     [[ "$home" = 0\ * ]] || fail "$how is not root"
-    [[ "$how" != "su -m" || "$home" = "0 /home/$u" ]] || fail "su -m does not keep HOME"
+    [[ "$how" != *HOME=* || "$home" = "0 /home/$u" ]] || fail "$how does not keep HOME"
     rm -rf $SHARED/crush # so root has to fetch this one
     for name in crush claude firefox chromium-headless-shell; do
         # shellcheck disable=SC2086

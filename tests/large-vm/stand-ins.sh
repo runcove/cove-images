@@ -23,7 +23,7 @@ P
     for name in "$@"; do
         # shellcheck source=/dev/null
         PROGRAM="$(. "$PINS/$name.env"; echo "$PROGRAM")"
-        mkdir -p "$S/tree/$name/${PROGRAM%/*}"
+        mkdir -p "$(dirname "$S/tree/$name/$PROGRAM")"
         cat > "$S/tree/$name/$PROGRAM" <<'P'
 #!/bin/bash
 to="/run/stand-ins/said.$(basename "$0")"

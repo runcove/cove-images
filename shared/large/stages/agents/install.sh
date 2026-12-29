@@ -8,16 +8,13 @@ PATH="/usr/local/share/mise/shims:$PATH"
 A=/opt/cove/agents doc=/usr/share/doc/cove-agents lib=/usr/local/libexec/cove; mkdir -p "$HOME" "$A/npm" "$doc" "$lib"
 cp -r "$RUN/licences/." "$doc/"
 
-# Codex, Gemini CLI, OpenCode, pi
+# Codex, Gemini CLI, pi
 cp "$PINS"/agents/package{,-lock}.json "$A/npm/"
 (cd "$A/npm" && retry npm ci --ignore-scripts --no-fund --no-audit --omit=dev)
 one() { [[ $# = 1 && -x "$1" ]] || { echo "expected one program: $*" >&2; exit 1; }; echo "$1"; }
 m="$A/npm/node_modules"
 mapfile -t codex < <(find "$m" -path '*/vendor/x86_64-*/bin/codex' -type f)
 ln -sfn "$(one "${codex[@]}")" /usr/local/bin/codex
-# The build without AVX2 runs on every processor. The others go.
-ln -sfn "$(one "$m/opencode-linux-x64-baseline/bin/opencode")" /usr/local/bin/opencode
-for d in "$m"/opencode-linux-*; do [[ "$d" = */opencode-linux-x64-baseline ]] || rm -rf "$d"; done
 for p in gemini pi; do
     # shellcheck disable=SC2016
     printf '#!/bin/sh\nexec /usr/local/share/mise/shims/node %s "$@"\n' "$(readlink -e "$m/.bin/$p")" > "/usr/local/bin/$p"
@@ -77,7 +74,7 @@ if grep -qx 'ID=ubuntu' /etc/os-release; then # which limits user namespaces; fi
     visudo -cqf "$tmp/sudo"; install -m 0440 "$tmp/sudo" /etc/sudoers.d/cove-first-call
 fi
 
-# No agent in the image updates itself: a new image brings the new one.
+# No agent updates itself: a new image brings the new one, or its address.
 mkdir -p /etc/codex /etc/opencode
 echo 'check_for_update_on_startup = false' > /etc/codex/managed_config.toml
 # shellcheck disable=SC2016 # a name, not a variable

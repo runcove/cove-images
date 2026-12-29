@@ -10,7 +10,7 @@ trap cleanup EXIT
 u=cove-first-call.service
 [[ "$(systemctl is-enabled $u)" = disabled && "$(systemctl is-active $u)" = inactive ]] || fail "it is on"
 mapfile -t names < <(cd "$PINS"; for f in *.env; do echo "${f%.env}"; done)
-[[ "${#names[@]}" = 6 ]] || fail "${#names[@]} programs"
+[[ "${#names[@]}" = 7 ]] || fail "${#names[@]} programs"
 stand_ins "${names[@]}"
 useradd -m beforehand
 [[ " $(systemctl show -P After $u) " = *" network-online.target "* ]] || fail "it doesn't wait for the network"
