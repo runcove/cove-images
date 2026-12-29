@@ -20,7 +20,7 @@ mount -t tmpfs -o mode=755 tmpfs "$R/run"; mkdir -m 755 "$R/run/sshd"
 # What starting the tree in a container and installing packages left behind.
 rm -f "$R"/etc/ssh/ssh_host_*
 find "$R/var/log" -type f \( -name '*.log' -o -name '*.log.*' -o -name '*.gz' -o -name '*.[0-9]' -o -name '*.old' \
-    -o -name syslog -o -name messages \) -delete
+    -o -name syslog -o -name messages -o -name wtmp.db \) -delete
 find "$R/var/log" -type f \( -name btmp -o -name wtmp -o -name lastlog \) -exec truncate -s 0 {} +
 # systemd's marks that a VM of this image was started before, and what it made on that start.
 rm -rf "$R"/{etc,var}/.updated "$R/etc/.pwd.lock" "$R/root/.ansible"
