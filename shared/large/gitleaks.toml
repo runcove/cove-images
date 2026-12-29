@@ -1,0 +1,3 @@
+# As .gitleaks.toml, for the large images, whose exceptions stand here: each with its reason and one path.
+[extend]
+useDefault = true

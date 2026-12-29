@@ -1,5 +1,6 @@
 # Builds a large image, starts it and runs its checks: by hand for one, and for a pull request those it changes
-# something for. It publishes nothing and keeps nothing, and it has no right to write.
+# something for. publish-large.yml calls it too. It publishes nothing and has no right to write; only for that call it
+# keeps the image, as an artifact.
 #
 # A large image is made of a published one (BASE in its image.env), so it isn't part of build.yml.
 name: build-large
@@ -13,6 +14,18 @@ on:
         type: choice
         options: [debian-13-large, ubuntu-2604-large]
         required: true
+  workflow_call:
+    inputs:
+      image:
+        type: string
+        required: true
+    outputs:
+      digest:
+        description: The checksum of the image's index
+        value: ${{ jobs.build.outputs.digest }}
+      version:
+        description: The date label
+        value: ${{ jobs.build.outputs.version }}
 
 permissions: {}
 
@@ -64,9 +77,13 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.images.outputs.images) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240
     permissions:
       contents: read
+    # Called by publish-large.yml there is one image, so these are that image's.
+    outputs:
+      digest: ${{ steps.result.outputs.digest }}
+      version: ${{ steps.result.outputs.version }}
     env:
       IMAGE: ${{ matrix.image }}
       STATE: /mnt/state
@@ -74,6 +91,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Every commit: the date label counts those of one day.
+          fetch-depth: 0
       - name: Build machine
         timeout-minutes: 20
         run: |
@@ -115,3 +134,53 @@ jobs:
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" \
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/test-large-vm.sh /image 1500
+      - name: Pinned scanners
+        timeout-minutes: 5
+        run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
+      - name: Unpack the disk for the scans
+        timeout-minutes: 20
+        run: |
+          # The base and the stages' trees are not needed any more, and the copy needs their room.
+          mv "$STATE/base/config.json" "$RUNNER_TEMP/config.json"
+          podman unshare rm -rf "$STATE/work" "$STATE/base"
+          mkdir -p "$STATE/base" "$STATE/tree"
+          mv "$RUNNER_TEMP/config.json" "$STATE/base/config.json"
+          docker run --rm --network none -v "$STATE/image:/image:ro" -v "$STATE/tree:/tree" \
+            -v "$PWD:/repo:ro" builder /repo/.github/unpack.sh /image/golden.raw /tree
+          sudo chown -R "$(id -u)" "$STATE/tree"
+          sudo chmod -R u+rwX "$STATE/tree"
+          df -h "$STATE"
+      - name: Scan for vulnerabilities
+        timeout-minutes: 45
+        run: |
+          # Stops at a high or critical one that has a fix. Two lists name each exception with its reason: the one for
+          # every image, and that of the large ones.
+          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --config shared/large/grype.yaml \
+            --only-fixed --fail-on high -o table
+      - name: Scan for secrets
+        timeout-minutes: 30
+        run: |
+          .github/drop-package-files.sh "$STATE/tree"
+          [ -s "$STATE/tree/etc/passwd" ]
+          # Redacted: this log is public.
+          "$RUNNER_TEMP/bin/gitleaks" dir "$STATE/tree" --config shared/large/gitleaks.toml --redact=100 --no-banner --exit-code 1
+          rm -rf "$STATE/tree"
+      - name: Pack
+        id: result
+        if: github.event_name == 'push'
+        timeout-minutes: 45
+        run: |
+          shared/large/pack.sh --image "$IMAGE" --base "$STATE/base" --disk "$STATE/image" --out "$STATE/layout" > "$RUNNER_TEMP/packed"
+          { read -r digest; read -r version; } < "$RUNNER_TEMP/packed"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$version" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
+          { echo "digest=$digest"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          echo "Image \`$IMAGE\` \`$version\`, \`$digest\`, not signed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the image
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layout-${{ matrix.image }}
+          path: /mnt/state/layout
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

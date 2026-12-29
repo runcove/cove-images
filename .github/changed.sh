@@ -35,7 +35,7 @@ differs() {
             licences/*/packages.tsv) continue ;; # written from a finished image
             tests/boot-test.sh) return 0 ;;
             tests/*) continue ;;
-            .github/workflows/publish.yml | .github/changed.sh | .gitignore | .yamllint | LICENSE | NOTICE) continue ;;
+            .github/workflows/publish.yml | .github/workflows/publish-large.yml | .github/changed.sh | .gitignore | .yamllint | LICENSE | NOTICE) continue ;;
             licences/*/*) top="${file#licences/}"; top="${top%%/*}" ;;
             */*) top="${file%%/*}" ;;
             *.md) continue ;;

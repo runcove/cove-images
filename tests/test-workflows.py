@@ -10,7 +10,7 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "build-large", "publish")}
+FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "build-large", "publish", "publish-large")}
 # Without the large images (BASE), which build.yml and publish.yml do not make.
 FOLDERS = sorted(p.parent.name for p in ROOT.glob("*/image.env") if not re.search("^BASE=", p.read_text(), re.M))
 LARGE = sorted(p.parent.name for p in ROOT.glob("*/image.env") if p.parent.name not in FOLDERS)
@@ -77,11 +77,14 @@ class Workflows(unittest.TestCase):
 
     def test_the_large_images(self):
         flow = FLOWS["build-large"]
-        # Only a pull request or a person starts it, and nobody can call it from a workflow that publishes.
-        self.assertEqual(set(flow[True]), {"pull_request", "workflow_dispatch"})
+        # A pull request, a person, or publish-large.yml. Only for the last one the image is kept.
+        self.assertEqual(set(flow[True]), {"pull_request", "workflow_dispatch", "workflow_call"})
+        for step in flow["jobs"]["build"]["steps"]:
+            if "upload-artifact" in step.get("uses", "") or step.get("id") == "result":
+                self.assertEqual(step["if"], "github.event_name == 'push'")
         self.assertEqual(flow[True]["workflow_dispatch"]["inputs"]["image"]["options"], LARGE)
         text = (ROOT / ".github/workflows/build-large.yml").read_text()
-        for word in ("secrets.", "github.token", "docker push", "podman push", "upload-artifact", "actions/cache"):
+        for word in ("secrets.", "github.token", "docker push", "podman push", "actions/cache"):
             self.assertNotIn(word, text)
         for name, job in flow["jobs"].items():
             self.assertIn("timeout-minutes", job, name)
@@ -113,6 +116,21 @@ class Workflows(unittest.TestCase):
                 done = subprocess.run(["bash", "-ec", run.splitlines()[0]], check=False,
                                       env={"PATH": os.environ["PATH"], "FOLDER": folder, "IMAGES": FLOWS["publish"]["env"]["IMAGES"]})
                 self.assertEqual(done.returncode, code, (name, folder))
+
+    def test_the_large_ones_are_published_the_same_way(self):
+        """publish-large.yml is publish.yml with the large images, their switch and their signer, and nothing else."""
+        def text(name):
+            lines = (ROOT / f".github/workflows/{name}.yml").read_text()
+            return lines[lines.index("\non:\n"):]
+        same = text("publish")
+        for old, new in (("-slim", "-large"), ("PUBLISH_AND_SIGN", "PUBLISH_LARGE"), ("/build.yml", "/build-large.yml"), ("/publish.yml@", "/publish-large.yml@"),
+                         ("group: publish\n", "group: publish-large\n"), ("changed.sh --published", "changed.sh --large --published"),
+                         ("Which images changed\n", "Which large images changed\n    if: vars.PUBLISH_LARGE == 'yes'\n"),
+                         ("timeout-minutes: 30\n", "timeout-minutes: 60\n")):
+            self.assertIn(old, same)
+            same = same.replace(old, new)
+        self.assertEqual(text("publish-large"), same)
+        self.assertEqual(sorted(FLOWS["publish-large"]["env"]["IMAGES"].split()), LARGE)
 
     def test_the_two_required_checks(self):
         jobs = FLOWS["build"]["jobs"]
