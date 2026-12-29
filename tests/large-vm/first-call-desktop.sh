@@ -9,6 +9,11 @@ fail() { echo "FAIL: $*"; tail -20 "$S/requests" "$S"/said.* 2>/dev/null; agent-
 until_ok() { local _; for _ in {1..80}; do ! "$@" > /dev/null 2>&1 || return 0; sleep 0.5; done; return 1; }
 window() { agent-desktop list-windows > /run/windows && grep -qF "$1" /run/windows; }
 no_window() { agent-desktop list-windows > /run/windows && ! grep -qF "$1" /run/windows; }
+says() { # <words>: in the terminal, whose text a snapshot only has a reference to
+    local ref; agent-desktop snapshot --app xfce4-terminal > "$S/snapshot" || return 1
+    ref="$(jq -r 'first(.. | objects | select(.role == "textfield" and .name == "Terminal") | .ref_id)' "$S/snapshot")"
+    agent-desktop get "$ref" > "$S/text" && grep -qF "$1" "$S/text"
+}
 menu() { systemd-run --quiet --user --machine=cove-desktop@ --collect -p KillMode=process gtk-launch xfce4-web-browser; }
 cleanup() { cove-desktop off > /dev/null || true; stand_ins_off; }
 trap cleanup EXIT
@@ -23,9 +28,8 @@ menu; until_ok window "Fetching Firefox" || fail "no window with the message"
 until_ok grep -q /firefox.tar "$S/requests" || fail "nothing was fetched"
 sleep 3; window "Fetching Firefox" || fail "the window did not stay when the file was wrong"
 [[ ! -e "$S/said.firefox" ]] || fail "a wrong file was run"
-agent-desktop snapshot --app xfce4-terminal > "$S/text" 2>&1 || true
 for words in "is not in this image" "from   http" "terms  " "wrong checksum" "Press Enter to close"; do
-    grep -qF "$words" "$S/text" || { head -c 3000 "$S/text"; fail "the window does not say: $words"; }
+    until_ok says "$words" || { head -c 1500 "$S/text"; fail "the window does not say: $words"; }
 done
 pkill -u cove-desktop -x xfce4-terminal; until_ok no_window "Fetching Firefox" || fail "the window does not close"
 
