@@ -9,7 +9,8 @@
 . "$RUN/image.env"
 # shellcheck source=/dev/null
 . "$RUN/release.env"
-target="${SYSTEM,,}-$OS_VERSION" doc=/usr/share/doc/cove-desktop
+# DESKTOP_DOC is for the test only: a folder it may write to.
+target="${SYSTEM,,}-$OS_VERSION" doc="${DESKTOP_DOC:-/usr/share/doc/cove-desktop}"
 for program in voxl xvfb; do
     name="$program-$target-amd64" file="$tmp/$program.tar.gz"
     sum="$(awk -v n="$name.tar.gz" '$2 == n { print $1 }' <<< "$SHA256SUMS")"
@@ -23,6 +24,10 @@ for program in voxl xvfb; do
     tar -xzf "$file" -C "$tmp" --no-same-owner
     [[ -s "$tmp/$name/manifest" ]] || { echo "$name.tar.gz has no manifest" >&2; exit 1; }
     mkdir -p "$doc"; [[ ! -e "$doc/$program" ]]; cp -r "$tmp/$name" "$doc/$program"
+done
+# The viewer as built is under the GPL, version 3; SOURCES says where the source of each program is.
+for text in voxl/{LICENSE,GPL-2,GPL-3,x264-copyright,SOURCES} xvfb/{copyright,SOURCES}; do
+    [[ -s "$doc/$text" ]] || { echo "the release has no $text" >&2; exit 1; }
 done
 value() { sed -n "s/^$2=//p" "$doc/$1/manifest"; }
 [[ "$(value voxl version)" = "$VOXL_VERSION" ]] || { echo "the viewer is $(value voxl version), not $VOXL_VERSION" >&2; exit 1; }
