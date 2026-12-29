@@ -1,0 +1,70 @@
+#!/bin/bash
+# seal.sh: layer.sh's last step, run as root of a user namespace with its own mounts. It cleans
+# and seals the tree <lower> (an overlay's lowerdir list, in the folder given first) in one more
+# overlay, so the kept folders stay as the playbooks left them, and writes <run>/disk/golden.raw.
+# Arguments: see the call in layer.sh.
+set -euo pipefail
+cd "$1"; shift
+lower="$1" run="$2" disk="$3" base="$4" shared="$5" image="$6"
+R="$run/merged"
+last=$SECONDS; part() { echo "seal: $((SECONDS - last))s $*"; last=$SECONDS; }
+refuse() { echo "seal: refused: $*" >&2; exit 1; }
+# shellcheck source=/dev/null
+. "$image/image.env"
+mkdir -p "$run/upper" "$run/ovl" "$R"
+LIBMOUNT_FORCE_MOUNT2=always mount -t overlay overlay -o "userxattr,volatile,lowerdir=$lower,upperdir=$run/upper,workdir=$run/ovl" "$R"
+mount --rbind /dev "$R/dev"; mount -t proc proc "$R/proc"
+# sshd wants its folder in /run before it tells its settings, which the seal reads.
+mount -t tmpfs -o mode=755 tmpfs "$R/run"; mkdir -m 755 "$R/run/sshd"
+
+# What starting the tree in a container and installing packages left behind.
+rm -f "$R"/etc/ssh/ssh_host_*
+find "$R/var/log" -type f \( -name '*.log' -o -name '*.log.*' -o -name '*.gz' -o -name '*.[0-9]' -o -name '*.old' \
+    -o -name 'btmp*' -o -name 'wtmp*' -o -name 'lastlog*' -o -name syslog -o -name messages \) -delete
+rm -rf "$R"/var/cache/apt/archives/*.deb "$R"/var/spool/cron/crontabs/*
+find "$R/tmp" "$R/var/tmp" -mindepth 1 -delete
+
+# Container images made in here are stored in a form a VM's Docker or Podman can't use (another
+# storage driver, other attributes). Docker also stays with the driver it finds, so its empty
+# folders go too: the VM's Docker then starts with its own choice.
+shopt -s nullglob
+D="$R/var/lib/docker" C="$R/var/lib/containers/storage"
+for f in "$D"/fuse-overlayfs/[!l]* "$D"/overlay2/[!l]* "$D"/vfs/dir/* "$C"/overlay/[!l]* "$C"/vfs/dir/* \
+    "$R"/var/lib/containerd/io.containerd.snapshotter.v1.*/snapshots/*; do
+    refuse "${f#"$R"} is part of a container image made in the build; load it when the VM starts"
+done
+rm -rf "${D:?}"/{fuse-overlayfs,overlay2,vfs} "${D:?}"/image/{fuse-overlayfs,overlay2,vfs}
+
+# The same seal and checks as in the base, with the image's own environment and nothing of the caller's.
+in_tree() { env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C SYSTEM="$SYSTEM" SOURCE_PAGE="$SOURCE_PAGE" chroot "$R" "$@"; }
+in="$R/run/layer-seal"; mkdir "$in"
+cp "$shared"/seal/*.sh "$in/"
+in_tree sh /run/layer-seal/seal.sh
+in_tree sh /run/layer-seal/seal-authorized-keys.sh --no-root-key
+in_tree sh /run/layer-seal/sshd-enforce.sh verify debian --root / --user root
+# What podman writes into a container, back as the base has it.
+for f in etc/resolv.conf etc/hosts etc/hostname; do
+    rm -f "$R/$f"; [[ ! -e "$base/$f" ]] || cp -a "$base/$f" "$R/$f"
+done
+: > "$R/etc/machine-id"
+COVE_BOX_ROOT="$R" COVE_SEAL_TEST=1 APT_HOSTS="${APT_HOSTS:?}" sh "$shared/seal/box-config-check.sh"
+umount "$R/proc" "$R/run"; umount -l "$R/dev"
+part "clean, seal and check"
+
+# The disk: the base's partition table, with its one partition as large as the files need. cove-agent
+# grows it to the VM's disk.
+new="$run/disk/golden.raw"
+start="$(sfdisk -J "$disk" | python3 -c 'import json, sys; print(json.load(sys.stdin)["partitiontable"]["partitions"][0]["start"] * 512)')"
+field() { debugfs -R 'show_super_stats -h' "$disk?offset=$start" 2>/dev/null | sed -n "s/^$1: *//p"; }
+uuid="$(field 'Filesystem UUID')" label="$(field 'Filesystem volume name')"
+[[ -n "$uuid" && "$label" != "<none>" ]] || { echo "seal: the base's file system can't be read" >&2; exit 1; }
+used="$(du -sxB1 "$R" | cut -f1)"
+# A tenth for the file system's own tables, and 1 GiB of room for the first start.
+mib=$(((used + used / 10) / 1048576 + 1024)) least=$((($(stat -c %s "$disk") - start) / 1048576 - 1))
+[[ "$mib" -ge "$least" ]] || mib="$least"
+truncate -s "$((start + (mib + 1) * 1048576))" "$new"
+sfdisk -d "$disk" | sed -E -e '/^last-lba:/d' -e "s/, size= *[0-9]+/, size= $((mib * 2048))/" | sfdisk -q "$new"
+mke2fs -q -t ext4 -F -b 4096 -U "$uuid" -L "$label" -m 1 -E "offset=$start,lazy_itable_init=1,root_owner=0:0" -d "$R" "$new" "$((mib * 256))"
+part "write the file system"
+e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the new file system has errors" >&2; exit 1; }
+part "check the file system"

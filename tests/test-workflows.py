@@ -11,7 +11,8 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "publish")}
-FOLDERS = sorted(p.parent.name for p in ROOT.glob("*/image.env"))
+# Without the large images (BASE), which build.yml and publish.yml do not make.
+FOLDERS = sorted(p.parent.name for p in ROOT.glob("*/image.env") if not re.search("^BASE=", p.read_text(), re.M))
 LAST = ("publish", "sign", "label")
 
 

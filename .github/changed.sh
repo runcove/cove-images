@@ -6,6 +6,9 @@
 #                                    without a login (needs curl). An image that isn't there, or whose
 #                                    commit can't be read or isn't in this history, has to be built.
 #
+# With --large first, the large images, which are built on a published one (BASE in their image.env); without
+# it, the others. shared/large/ counts for the first only, and shared/slim/ and mkosi's files for the second.
+#
 # Why not compare with the push before: while one push is published only one more waits, and a newer one takes
 # its place. What the dropped push changed would never be built.
 set -euo pipefail
@@ -19,7 +22,13 @@ is_image() { git cat-file -e "HEAD:$1/image.env" 2> /dev/null || git cat-file -e
 # Every file is one, except those named here, so a new file is one until somebody writes otherwise.
 differs() {
     local file top
+    local -a other=('shared/large/*')
+    [[ "$large" = 0 ]] || other=('shared/slim/*' 'shared/mkosi*' shared/build.sh)
     while IFS= read -r -d '' file; do
+        for top in "${other[@]}"; do
+            # shellcheck disable=SC2053 # a pattern
+            [[ "$file" != $top ]] || continue 2
+        done
         case "$file" in
             "$1"/*) return 0 ;;
             licences/*/packages.tsv) continue ;; # written from a finished image
@@ -50,15 +59,17 @@ published() { # <owner> <image>: the commit its newest image was made from, or n
 }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-owner="" commit=""
+owner="" commit="" large=0
+[[ "${1:-}" != --large ]] || { large=1; shift; }
 case "${1:-}" in
-    --published) owner="${2,,}"; [[ "$owner" =~ ^[a-z0-9-]+$ ]] || die "usage: changed.sh --published <owner>" ;;
+    --published) owner="${2,,}"; [[ "$owner" =~ ^[a-z0-9-]+$ ]] || die "usage: changed.sh [--large] --published <owner>" ;;
     ?*) commit="$(git rev-parse --verify --quiet "$1^{commit}")" || die "no commit $1 here" ;;
-    *) die "usage: changed.sh <commit> | --published <owner>" ;;
+    *) die "usage: changed.sh [--large] <commit> | --published <owner>" ;;
 esac
 images=() found=0
 for env in */image.env; do
     image="${env%/*}" found=1
+    [[ "$(grep -c '^BASE=' "$env" || true)" = "$large" ]] || continue
     if [[ -n "$owner" ]]; then
         commit="$(published "$owner" "$image")"
         if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$commit" HEAD 2> /dev/null; then

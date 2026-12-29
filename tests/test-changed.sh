@@ -39,6 +39,20 @@ change "$NONE" README.md LICENSE licences/a/packages.tsv tests/other.sh .github/
 change "$A" README.md a/image.env
 change '["a","b","c"]' c/image.env shared/build.sh
 change '["c"]' c/image.env
+# A large image, here d, is listed only with --large, and each kind has shared files of its own.
+git reset -q --hard "$start"; mkdir d; echo BASE=a > d/image.env; commit; start="$(git rev-parse HEAD)"
+change_large() { # <expected> <expected with --large> <file>
+    change "$1" "$3"; want "$3, large" "$2" --large "$start"
+}
+change_large "$NONE" '["d"]' d/image.env
+change_large "$NONE" '["d"]' shared/large/layer.sh
+change_large "$BOTH" "$NONE" shared/slim/pins/choices.env
+change_large "$BOTH" "$NONE" shared/mkosi.conf
+change_large "$BOTH" "$NONE" shared/build.sh
+change_large "$BOTH" '["d"]' shared/seal/seal.sh
+change_large "$BOTH" '["d"]' tests/boot-test.sh
+change_large "$A" "$NONE" a/conf
+change_large "$NONE" "$NONE" README.md
 git reset -q --hard "$start"; git mv b/conf a/conf; commit; want "a file moves from b to a" "$BOTH" "$start"
 git reset -q --hard "$start"; git rm -qr b; commit; want "an image goes" "$NONE" "$start"
 git reset -q --hard "$start"

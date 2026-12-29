@@ -1,0 +1,42 @@
+# The runtimes stage: container tools, media tools, languages and command-line tools. Run by
+# ../layer.sh.
+# layer-inputs: files ../pins ../mise.toml
+- name: "runtimes"
+  hosts: layer
+  gather_facts: false
+  vars:
+    run: /run/cove-stage
+  tasks:
+    - name: Wait for the container
+      ansible.builtin.wait_for_connection: {timeout: 120}
+    - name: Hand in the scripts and the pins, outside the tree
+      ansible.builtin.copy: {src: "{{ item.from }}", dest: "{{ run }}/{{ item.to }}", mode: preserve}
+      loop:
+        - {from: files/, to: ""}
+        - {from: ../pins, to: ""}
+        - {from: ../mise.toml, to: ""}
+        - {from: "{{ image }}/image.env", to: ""}
+    - name: Install the distribution's packages
+      ansible.builtin.command: "bash {{ run }}/packages.sh"
+      changed_when: true
+    - name: Install mise's tools
+      ansible.builtin.command: "bash {{ run }}/mise-tools.sh"
+      changed_when: true
+    - name: Install Rust
+      ansible.builtin.command: "bash {{ run }}/rust.sh"
+      changed_when: true
+    - name: Install the keyring for uv and pip
+      ansible.builtin.command: "bash {{ run }}/keyring.sh"
+      changed_when: true
+    - name: Set up the container tools
+      ansible.builtin.command: "bash {{ run }}/containers.sh"
+      changed_when: true
+    - name: Print every version, as a new login has it
+      ansible.builtin.command: "env -i HOME=/root TERM=dumb bash -l {{ run }}/versions.sh"
+      register: versions
+      changed_when: false
+    - name: The versions
+      ansible.builtin.debug: {var: versions.stdout_lines}
+    - name: Name what only a VM can show
+      ansible.builtin.debug:
+        msg: "vm-check: systemctl start docker && docker info -f '{%raw%}{{.LiveRestoreEnabled}}{%endraw%}' | grep -x true # Docker starts, with live-restore"

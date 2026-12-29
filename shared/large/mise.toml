@@ -1,0 +1,21 @@
+# The runtimes and tools the runtimes stage adds to the base's. pins/mise.lock says which version,
+# with its address and checksum (update-pins.py).
+[tools]
+python = "latest"
+node = "lts"
+go = "latest"
+bun = "latest"
+pnpm = "latest"
+kubectl = "latest"
+helm = "latest"
+k9s = "latest"
+opentofu = "latest"
+lazygit = "latest"
+just = "latest"
+hyperfine = "latest"
+watchexec = "2.8.0"
+dive = "latest"
+act = "latest"
+
+[settings]
+minimum_release_age = "72h"
