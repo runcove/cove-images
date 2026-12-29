@@ -9,6 +9,16 @@ as() { # <user> <command...>
     local u="$1"; shift
     runuser -u "$u" -- env -i HOME="$(getent passwd "$u" | cut -d: -f6)" TERM=dumb PATH=/usr/local/bin:/usr/bin:/bin bash -c 'cd; exec timeout 600 "$@"' - "$@" < /dev/null
 }
+# browse <user> <address>: agent-browser gives up on a browser that needs more than half a minute for its first start,
+# as on a busy machine with a cold disk. The browser goes on starting, so ask again.
+browse() {
+    local try
+    for try in 1 2 3; do
+        if as "$1" agent-browser open "$2" > /run/out-ab 2>&1; then return 0; fi
+        echo "agent-browser as $1, try $try: $(tail -1 /run/out-ab | cut -c1-200)"; sleep 10
+    done
+    fail "agent-browser as $1"
+}
 # sandboxed <user> <words>: every process of that user with these words on its command line is in a user namespace
 # that isn't the system's, and has a seccomp filter; there is at least one, within a minute.
 sandboxed() {
