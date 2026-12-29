@@ -39,6 +39,9 @@
       ansible.builtin.debug: {var: versions.stdout_lines}
     - name: Name what only a VM can show
       ansible.builtin.debug:
-        msg: >-
-          vm-check: systemctl start docker && docker info -f '{%raw%}{{.LiveRestoreEnabled}}{%endraw%}'
+        msg: "vm-check: {{ item }}"
+      loop:
+        - >-
+          systemctl start docker && docker info -f '{%raw%}{{.LiveRestoreEnabled}}{%endraw%}'
           | grep -x true # Docker starts, with live-restore
+        - "bash /run/vm-checks/rootless.sh # An ordinary user runs a container without root"

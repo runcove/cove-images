@@ -50,6 +50,9 @@ change_large "$NONE" '["d"]' shared/large/layer.sh
 change_large "$BOTH" "$NONE" shared/slim/pins/choices.env
 change_large "$BOTH" "$NONE" shared/mkosi.conf
 change_large "$BOTH" "$NONE" shared/build.sh
+change_large "$NONE" '["d"]' .github/workflows/build-large.yml
+change_large "$NONE" '["d"]' .github/large/ansible.txt
+change_large "$BOTH" "$NONE" .github/workflows/build.yml
 change_large "$BOTH" '["d"]' shared/seal/seal.sh
 change_large "$BOTH" '["d"]' tests/boot-test.sh
 change_large "$A" "$NONE" a/conf
