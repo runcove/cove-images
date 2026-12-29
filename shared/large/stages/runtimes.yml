@@ -28,6 +28,9 @@
     - name: Install the keyring for uv and pip
       ansible.builtin.command: "bash {{ run }}/keyring.sh"
       changed_when: true
+    - name: Install the licence texts of the tools and of the libraries in them
+      ansible.builtin.command: "install -D -m 0644 {{ run }}/pins/libraries.txt.xz /usr/share/doc/cove-tools/large-libraries.txt.xz"
+      changed_when: true
     - name: Set up the container tools
       ansible.builtin.command: "bash {{ run }}/containers.sh"
       changed_when: true

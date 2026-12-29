@@ -56,6 +56,7 @@ jobs:
       - name: Tests that need no image
         run: |
           python3 tests/test-large-inputs.py
+          python3 shared/large/libraries.py --check
           tests/test-large-release.sh
       - id: images
         env:
