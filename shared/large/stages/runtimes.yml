@@ -23,6 +23,9 @@
     - name: Install the distribution's packages
       ansible.builtin.command: "bash {{ run }}/packages.sh RUNTIME_PACKAGES"
       changed_when: true
+    - name: Make the data of command-not-found
+      ansible.builtin.command: "bash {{ run }}/command-not-found.sh"
+      changed_when: true
     - name: Install mise's tools
       ansible.builtin.command: "bash {{ run }}/mise-tools.sh"
       changed_when: true
@@ -51,4 +54,5 @@
         - >-
           systemctl start docker && docker info -f '{%raw%}{{.LiveRestoreEnabled}}{%endraw%}'
           | grep -x true # Docker starts, with live-restore
+        - "bash -lic mutt 2>&1 | grep -q 'apt install mutt' # The shell names the package of a command that isn't there"
         - "bash /run/vm-checks/rootless.sh # An ordinary user runs a container without root"

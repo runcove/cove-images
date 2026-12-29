@@ -113,6 +113,10 @@ Take the owner and repository from the address of this page, not from an image's
 They add programs of the distribution such as `docker` and `podman`: these programs, and the security updates for them,
 come from the distribution, and Debian says that packages written in Go get only limited security support.
 
+The shell says which package has a command that isn't there, also without a network (`command-not-found`). On Debian
+its data is as old as the image: `apt update` leaves out the 80 MB it is made from, unless you remove
+`/etc/apt/apt.conf.d/60cove-no-contents`.
+
 ## What isn't there yet
 
 - A cove release that fetches these images from the registry.
