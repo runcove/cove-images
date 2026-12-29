@@ -1,0 +1,476 @@
+#!/bin/sh
+# desktop-step-in agent-browser|agent-desktop [ARGS...]: run an agent tool on the VM's
+# running desktop session, as the desktop's own user, so what it opens appears on the
+# screen a person watches. Called by the /usr/local/bin/agent-browser and
+# /usr/local/bin/agent-desktop wrappers for a root caller (a `cove exec` command runs as
+# root too) when the desktop is on. Installed root-owned at
+# /usr/local/libexec/cove/desktop-step-in; ships with the desktop's session
+# (provision-desktop-session.yml).
+#
+# It reads the desktop's user from the marker /etc/cove/desktop (desktop_uid), never a
+# built-in number, sets the session environment that cove-desktop on gives
+# (DISPLAY=:1, the screen's cookie, the user's runtime directory and bus), and for
+# agent-browser names the full headed Chromium and asks for a headed window; then it drops
+# to the desktop's user with a non-login, non-PAM step (setpriv, as the cove-desktop
+# helper's own drop): a login/PAM session into that user would make logind end the whole
+# desktop. The browser's sandbox is never turned off here (no sandbox-disabling switch is ever added): the desktop's
+# user is not root, so the sandbox the wrapper keeps on works.
+#
+# Output files. agent-browser screenshot/pdf and agent-desktop screenshot write a file to a
+# path. The desktop's user cannot write a root-only directory (a root caller's /root is
+# 0700), so the tool writes the picture or the PDF into a fresh directory this helper makes
+# under /tmp, mode 0700 and owned by the desktop's user; this helper then reads that file AS
+# the desktop's user, through a pipe into a holding file this helper owns, and only once that
+# read has succeeded does the caller (root) write the caller's own target from the holding
+# file. Root never opens a path the desktop's user controls, so a symlink the desktop's user
+# might plant in that directory cannot make root read or overwrite another file: the read
+# happens with the desktop user's rights, and a symlink to a file that user cannot read fails
+# there, not as root. A read that does not succeed leaves the caller's existing file untouched
+# (it is opened only after the picture is known readable). The path the tool prints, in plain
+# text or in --json, is rewritten from the scratch file to the caller's own path, and the
+# scratch file keeps the caller's file ending so a format that keys off the extension still
+# works. Only the picture and the PDF are carried back this way; the subcommand that names one
+# is found as the first word that is neither an option nor an option's value, so the word
+# `screenshot` or `pdf` elsewhere on the line (a selector, a field value) is not mistaken for
+# it.
+#
+# Working directory. A run with no file to carry back (open a page, click) runs in the
+# caller's working directory when the desktop's user can use it; when it cannot (a root
+# caller's /root is 0700) it runs from the desktop user's home and says so, as the hidden
+# browser does (cove-browser-run.sh), rather than refusing.
+#
+# Environment. The tool is given the desktop session's variables and, from the caller, the
+# same allow-list cove-browser-run.sh passes to the browser (AGENT_BROWSER_*, PLAYWRIGHT_*,
+# PATH, LANG, LC_*, the proxy variables) so a caller's AGENT_BROWSER_SESSION and the like
+# reach it, EXCEPT the browser program path and the headed flag, which this helper sets
+# itself. Nothing else of the caller's environment is passed.
+#
+# The visible browser is started through the same /usr/local/libexec/cove/browser-run as
+# the hidden one, now as the desktop's user: its checks (sandbox switches that last, config
+# files, another engine, and the look at the running browser) all apply, and that look is
+# scoped to the browsers agent-browser itself started (browser-run's `ab` scope), so a
+# browser a person opened by hand on the desktop is never stopped by it. COVE_DESKTOP_STEP_IN
+# tells the re-entered wrapper this run is already on the desktop session, so it does not
+# route a second time.
+set -u
+# Standard input closed by the caller: /dev/null in its place, before anything here opens a file
+# or a pipe, which would otherwise take descriptor 0. The run below hands that descriptor on.
+(exec 3<&0) 2>/dev/null || exec </dev/null
+
+MARKER=/etc/cove/desktop
+RUN_DIR=/run/cove-desktop
+COOKIE=$RUN_DIR/Xauthority
+HOME_DIR=/var/lib/cove-desktop
+DISPLAY_NUM=1
+PLAYWRIGHT_DIR=/opt/cove/first-call/chromium
+BIN=/usr/local/bin
+
+# Tests move the paths above, the tool directory and the root requirement with these, honoured
+# only with COVE_STEP_IN_TEST=1 and only when this file is not the installed one.
+installed=/usr/local/libexec/cove/desktop-step-in
+self=$(readlink -f -- "$0" 2>/dev/null) || self=$0
+if [ "${COVE_STEP_IN_TEST:-}" = 1 ] && [ "$0" != "$installed" ] &&
+   [ "$self" != "$(readlink -f -- "$installed" 2>/dev/null || echo "$installed")" ]; then
+  MARKER=${COVE_STEP_IN_MARKER:-$MARKER}
+  RUN_DIR=${COVE_STEP_IN_RUN_DIR:-$RUN_DIR}
+  COOKIE=${COVE_STEP_IN_COOKIE:-$RUN_DIR/Xauthority}
+  HOME_DIR=${COVE_STEP_IN_HOME:-$HOME_DIR}
+  PLAYWRIGHT_DIR=${COVE_STEP_IN_PLAYWRIGHT:-$PLAYWRIGHT_DIR}
+  BIN=${COVE_STEP_IN_BIN:-$BIN}
+fi
+
+# --cove-carry (the ordinary-user wrapper's own first word): the helper runs as the desktop's
+# user after sudo and so cannot write the caller's file; instead it streams the result back to
+# the wrapper, which writes the file with the caller's own rights. See "Carrying output back".
+carry=
+if [ "${1:-}" = --cove-carry ]; then carry=1; shift; fi
+# --cove-makes-file: run nothing; exit 0 when the command that follows is one that makes a
+# picture or a PDF, and print which argument after the tool's name is the output path (0: none
+# is given); exit 1 when it is not one. desktop-carry asks this, as its own caller.
+ask=
+if [ "${1:-}" = --cove-makes-file ]; then ask=1; shift; fi
+
+tool=${1:-}
+case $tool in
+  agent-browser | agent-desktop) shift ;;
+  *) echo "usage: desktop-step-in [--cove-carry] agent-browser|agent-desktop [args...]" >&2; exit 2 ;;
+esac
+
+die() { echo "$tool: $*" >&2; exit 1; }
+
+# The options of each tool that take a separate value, from its pinned --help (0.41.1 /
+# 1.2.0). The subcommand finder below skips such an option's value so a value after it (a URL
+# after --proxy, a selector after -w) is not mistaken for the command. An image-build check
+# (provision-*.yml, via desktop-valopts-check.sh) refuses to build if a tool's --help gains a
+# value-option not listed here, so a new version cannot drift past this. Over-listing (a
+# subcommand option appears here too) is harmless: these matter only before the subcommand.
+case $tool in
+  agent-browser) valopts='--action-policy --allow-origin --allowed-domains --allowed-origins --args --body --ca-cert --cdp --color-scheme --config --confirm-actions --credential-provider --curl --depth --device --domain --download-path --enable --engine --executable-path --extension --filter --frame --headers --hide-scrollbars --idle-timeout --init-script --input-mode --item --max-output --model --namespace --params --password-selector --port --profile --provider --proxy --proxy-bypass --resource-type --restore-check-fn --restore-check-text --restore-check-url --restore-save --screenshot-dir --screenshot-format --screenshot-quality --selector --session --session-name --state --tags --timeout --url --user-agent --username-selector -d -p -s' ;;
+  agent-desktop) valopts='--agent-id --event --screenshot --session --trace --wait-for --wait-for-gone --wait-timeout -w' ;;
+esac
+
+# The subcommand: the first argument that is neither an option nor the value of one. An option
+# that takes a separate value (in the tool's valopts list above) is skipped with its value, so
+# the value is not mistaken for the subcommand; the --opt=value form carries its own value.
+# This way the word `screenshot` or `pdf` later on the line (a selector, a field value) does
+# not count as the command.
+subcmd=
+skip_val=
+for a in "$@"; do
+  if [ -n "$skip_val" ]; then skip_val=; continue; fi
+  case $a in
+    -*=*) : ;;
+    -*) case " $valopts " in *" $a "*) skip_val=1 ;; esac ;;
+    *) subcmd=$a; break ;;
+  esac
+done
+is_shot=0
+case $subcmd in
+  screenshot) is_shot=1 ;;
+  pdf) [ "$tool" = agent-browser ] && is_shot=1 ;;
+esac
+
+# The output path of such a command, recognised by its file ending (a picture or PDF
+# extension), so it is caught however the tool takes it: a plain argument (`screenshot
+# page.png`), after an option (`screenshot --screenshot-dir=x page.png`), or joined to one
+# (`screenshot --path=page.png`). The pinned agent-browser takes `screenshot [selector]
+# [path]` and `pdf <path>`; recognising the path by its ending, not its position, means a
+# selector or @ref before it is not mistaken for it, and a value that is not a path
+# (`--screenshot-format png`) is not either. out_idx is the output argument's 1-based
+# position, 0 when none; out_opt holds the `--name=` prefix for the joined form so the rewrite
+# keeps the option.
+ext_match() {
+  case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in
+    *.png | *.jpg | *.jpeg | *.webp | *.pdf) return 0 ;;
+  esac
+  return 1
+}
+out_idx=0
+out_opt=
+if [ "$is_shot" = 1 ]; then
+  i=0
+  for a in "$@"; do
+    i=$((i + 1))
+    case $a in
+      -*=*) ext_match "${a#*=}" && { out_idx=$i; out_opt=${a%%=*}=; } ;;
+      -*) : ;;
+      *) ext_match "$a" && { out_idx=$i; out_opt=; } ;;
+    esac
+  done
+fi
+
+if [ -n "$ask" ]; then
+  [ "$is_shot" = 1 ] || exit 1
+  echo "$out_idx"
+  exit 0
+fi
+
+# The desktop's user, from the marker, never a built-in number.
+[ -r "$MARKER" ] ||
+  die "this VM has no desktop ($MARKER is missing); switch the desktop on first: cove-desktop on"
+uid=$(sed -n 's/^desktop_uid=\([0-9][0-9]*\)$/\1/p' "$MARKER")
+[ -n "$uid" ] || die "$MARKER names no desktop_uid"
+name=$(getent passwd "$uid" 2>/dev/null | cut -d: -f1)
+[ -n "$name" ] || die "no user has uid $uid (the desktop's user, from $MARKER)"
+gid=$(id -g "$uid" 2>/dev/null) || die "cannot read the group of the desktop's user (uid $uid)"
+
+# Two ways in. Root (a root caller, or a `cove exec` command) drops to the desktop's user
+# with setpriv. An ordinary user the sudo rule puts here already runs AS the desktop's user
+# (sudo -u, non-login), so there is nothing to drop and no root to write anyone's files:
+# everything runs as that user. Any other caller is refused.
+me=$(id -u)
+if [ "$me" = "$uid" ]; then
+  mode=self
+elif [ "$me" = 0 ]; then
+  mode=root
+else
+  die "desktop-step-in must be run as root or as the desktop's user ($name)"
+fi
+
+# From root the step to the desktop's user is setpriv (non-login, the user's own groups);
+# already that user, there is none. setsid -w gives every command a session of its own so no
+# desktop-user program (a launched app, the browser) keeps root's controlling terminal, as
+# cove-browser-run.sh does; -w waits and returns the command's own exit status, and the
+# browser's own detached daemon is unaffected. Build the environment before the user changes.
+setsid=$(command -v setsid) || die "setsid (util-linux) is needed and is not on PATH"
+setpriv=
+if [ "$mode" = root ]; then
+  setpriv=$(command -v setpriv) || die "setpriv (util-linux) is needed and is not on PATH"
+fi
+
+# The desktop must be on AND its screen ready: cove-desktop on makes the run directory and then
+# writes the screen's cookie into it; off removes the whole run directory. The wrappers route
+# here on the run directory alone (a caller cannot read the cookie through its 0750 directory),
+# so tell apart the two ways the cookie can be missing: the directory present but no cookie yet
+# means the desktop is still starting (try again shortly); neither present means it is off.
+if [ ! -f "$COOKIE" ]; then
+  if [ -d "$RUN_DIR" ]; then
+    die "the desktop is still starting (its screen is not ready yet); try again in a moment"
+  fi
+  die "the desktop is not on; switch the desktop on first: cove-desktop on"
+fi
+
+XDG=/run/user/$uid
+
+# The full, headed Chromium the desktop installs, never the headless shell: the wrapper
+# would otherwise fall back to the headless shell and nothing would appear on the screen.
+# The headless shell's directory is chromium_headless_shell-*, which chromium-* does not match.
+chromium=
+for c in "$PLAYWRIGHT_DIR"/*/chrome-linux64/chrome; do
+  [ -x "$c" ] && chromium=$c
+done
+if [ "$tool" = agent-browser ] && [ -z "$chromium" ]; then
+  die "the desktop's full Chromium was not found under $PLAYWRIGHT_DIR , so a headed browser cannot be started"
+fi
+
+# A command as the desktop's user with a bare environment, for the small steps (reading the
+# picture back, removing the scratch directory, probing a directory): no session variables,
+# so it cannot touch the session by accident.
+drop_plain() {
+  if [ "$mode" = root ]; then
+    env -i PATH=/usr/bin:/bin "$setpriv" --reuid="$uid" --regid="$gid" --init-groups "$setsid" -w "$@"
+  else
+    env -i PATH=/usr/bin:/bin "$setsid" -w "$@"
+  fi
+}
+
+# One cleanup for the running tool, the scratch directory and the holding files, however this
+# run ends — a clean exit, or a cut-off (Ctrl-C, a cove exec timeout) — so neither the tool nor
+# anything of theirs is left behind. On a cut-off the tool is still running (run_tool waits on
+# it as a background child precisely so a signal reaches this trap at once), so the whole
+# process group it leads is signalled first, then its scratch and holding files are removed. The
+# names are empty until made below, so this is a no-op before then; tool_pid is empty except
+# while run_tool is waiting, so a clean finish never signals a group.
+scratch=
+out_cap=
+hold=
+rew=
+tool_pid=
+# shellcheck disable=SC2329  # invoked from the traps below
+cleanup() {
+  [ -n "$tool_pid" ] && kill -TERM "-$tool_pid" 2>/dev/null
+  [ -n "$scratch" ] && drop_plain rm -rf -- "$scratch" 2>/dev/null
+  [ -n "$out_cap" ] && rm -f -- "$out_cap" 2>/dev/null
+  [ -n "$hold" ] && rm -f -- "$hold" 2>/dev/null
+  [ -n "$rew" ] && rm -f -- "$rew" 2>/dev/null
+  return 0
+}
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM HUP
+
+# passed NAME: whether the caller's variable NAME reaches the tool: the same allow-list
+# cove-browser-run.sh passes to the browser (kept the same on purpose; see "The browser's
+# environment" there), EXCEPT the browser program path and the headed flag, which this helper
+# sets.
+passed() {
+  case $1 in
+    *[!A-Za-z0-9_]*) return 1 ;;
+    AGENT_BROWSER_EXECUTABLE_PATH | AGENT_BROWSER_HEADED) return 1 ;;
+    PATH | LANG | LC_*) ;;
+    http_proxy | https_proxy | no_proxy | HTTP_PROXY | HTTPS_PROXY | NO_PROXY) ;;
+    AGENT_BROWSER_* | PLAYWRIGHT_*) ;;
+    *) return 1 ;;
+  esac
+}
+
+# tool_exec CMD...: become CMD as the desktop's user, in the tool's environment. Give
+# values to the tool through the environment, never as arguments; build the environment before
+# the user changes. The names are read from env (the shell's own list can be shorter). Replaces
+# this shell: call it in a subshell.
+tool_exec() {
+  names=$(env -0 | tr '\n\0' '\001\n' | LC_ALL=C sed 's/=.*//')
+  case $names in
+    '') die "could not read the names of the environment variables" ;;
+    *"$(printf '\001')"*) die "an environment variable has a line break in its name; unset it" ;;
+  esac
+  set -- "$setsid" -w "$@"
+  if [ "$mode" = root ]; then
+    set -- "$setpriv" --reuid="$uid" --regid="$gid" --init-groups "$@"
+  fi
+  if [ "$tool" = agent-browser ]; then
+    set -- AGENT_BROWSER_HEADED=true AGENT_BROWSER_EXECUTABLE_PATH="$chromium" "$@"
+  fi
+  set -- HOME="$HOME_DIR" USER="$name" LOGNAME="$name" \
+    XDG_RUNTIME_DIR="$XDG" DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG/bus" \
+    DISPLAY=":$DISPLAY_NUM" XAUTHORITY="$COOKIE" COVE_DESKTOP_STEP_IN=1 "$@"
+  set -f
+  IFS='
+'
+  has_path=
+  for n in $names; do
+    [ "$n" = PATH ] && has_path=1
+  done
+  [ -n "$has_path" ] || set -- PATH=/usr/local/bin:/usr/bin:/bin "$@"
+  for n in $names; do
+    passed "$n" || set -- -u "$n" "$@"
+  done
+  exec env "$@"
+}
+
+# Run the tool itself as the desktop's user, with the session environment and the caller's
+# allow-listed variables. agent-browser also gets a headed window and the full Chromium; a
+# browser the caller asked to stay hidden never reaches here (the wrapper keeps it as the
+# hidden account).
+run_tool() {
+  # Run the tool in a session of its own, as a background child this function waits on, not in
+  # the foreground. A foreground command holds a trapped signal until it ends: with setsid the
+  # tool has no controlling terminal, so a Ctrl-C never reaches it and a cove exec timeout that
+  # ends in a KILL would leave the tool and its children running. As a background child, a
+  # cut-off interrupts the wait, the trap runs at once and signals the group. tool_exec makes
+  # $tool_pid the process this backgrounds with nothing forked in between, and setsid makes that
+  # same process the session and group leader, so `kill -TERM -$tool_pid` reaches the tool and
+  # everything it started. The caller's standard input is handed in on fd 3 so a streaming tool
+  # (mcp, an interactive chat) still reads it; stdout stays whatever the caller set (a holding
+  # file for the carried-file path, the live stream otherwise).
+  exec 3<&0
+  ( tool_exec "$BIN/$tool" "$@" <&3 ) &
+  tool_pid=$!
+  _rt_rc=0
+  wait "$tool_pid" || _rt_rc=$?
+  tool_pid=
+  return "$_rt_rc"
+}
+
+# The caller's working directory, for a root caller's relative output path. sudo does not pass
+# $PWD, so desktop-carry has already made a group member's path absolute.
+here=${PWD:-$(pwd)}
+
+# Carrying output back (--cove-carry). The helper runs as the desktop's user and cannot write
+# the caller's file. Its first line of standard output tells the wrapper which shape follows:
+#   COVE_STREAM\n                                             — then the tool's live output
+#   COVE_FILE\n<text-len>\n<file-len>\n<target>\n<text><file>  — a picture or PDF to write back
+# A run with a file to carry back (screenshot, pdf) sends the frame: text is the tool's own
+# output with its path rewritten to the caller's, file is the picture or PDF (len 0 and an empty
+# target when the tool failed). Every other run streams, so an interactive or long-lived tool
+# (mcp, a chat) is not buffered to the end. The wrapper keeps sudo's own exit status either way.
+# No directory both users can write to, and no second sudo rule: everything comes back through
+# the one allowed command's stdout.
+emit_carry() { # textfile filepath('' none) target('' none)
+  _ec_tf=$1 _ec_fp=$2 _ec_tg=$3
+  _ec_tlen=$(wc -c < "$_ec_tf"); _ec_tlen=$((_ec_tlen + 0))
+  if [ -n "$_ec_fp" ] && [ -f "$_ec_fp" ]; then _ec_flen=$(wc -c < "$_ec_fp"); else _ec_flen=0; _ec_fp=; fi
+  _ec_flen=$((_ec_flen + 0))
+  printf 'COVE_FILE\n%s\n%s\n%s\n' "$_ec_tlen" "$_ec_flen" "$_ec_tg"
+  cat -- "$_ec_tf"
+  [ -n "$_ec_fp" ] && cat -- "$_ec_fp"
+  return 0
+}
+
+if [ "$out_idx" -gt 0 ]; then
+  # The caller's own target, resolved before anything changes directory. Root writes only
+  # this path, which the caller controls.
+  caller_path=
+  i=0
+  for a in "$@"; do
+    i=$((i + 1))
+    if [ "$i" -eq "$out_idx" ]; then
+      if [ -n "$out_opt" ]; then caller_path=${a#*=}; else caller_path=$a; fi
+    fi
+  done
+  case $caller_path in
+    /*) caller_target=$caller_path ;;
+    *) caller_target=$here/$caller_path ;;
+  esac
+  caller_dir=$(dirname -- "$caller_target")
+
+  # A fresh directory only the desktop's user can use, named under /tmp explicitly (not the
+  # caller's TMPDIR, which the desktop's user may not be able to enter); the tool writes the
+  # file there. The scratch file keeps the caller's file ending, for a format that keys off it.
+  scratch=$(drop_plain mktemp -d /tmp/cove-step-in.XXXXXX) || die "could not make a scratch directory for the output file"
+  drop_plain chmod 0700 "$scratch" || { drop_plain rm -rf -- "$scratch"; die "could not set the scratch directory's mode"; }
+  base=${caller_path##*/}
+  case $base in '' | */) base=out ;; esac
+  dest=$scratch/$base
+
+  # Rewrite the output argument to the scratch file, keeping every other argument as given and
+  # keeping the option name when the path was joined to one (--path=...).
+  n=$#
+  i=0
+  for a in "$@"; do
+    i=$((i + 1))
+    if [ "$i" -eq "$out_idx" ]; then set -- "$@" "$out_opt$dest"; else set -- "$@" "$a"; fi
+  done
+  shift "$n"
+
+  # Run from the scratch directory, which the desktop's user can use, so a relative path the
+  # tool writes beside its output lands somewhere writable and goes with the scratch. The
+  # tool's own standard output is held, so the scratch path it prints can be shown as the
+  # caller's own path once the file is carried back.
+  out_cap=$(mktemp /tmp/cove-step-in-out.XXXXXX) && [ -e "$out_cap" ] || { drop_plain rm -rf -- "$scratch"; die "could not make a holding file for the tool output"; }
+  cd "$scratch" || { rm -f "$out_cap"; drop_plain rm -rf -- "$scratch"; die "could not enter the scratch directory"; }
+  run_rc=0
+  run_tool "$@" > "$out_cap" || run_rc=$?
+  cd "$here" 2>/dev/null || :
+
+  # The tool's standard output with the scratch path rewritten to the caller's own path (plain
+  # text and --json alike), into a holding file. awk is given the paths through the environment,
+  # so it compares them literally, with no regex or backslash handling.
+  rew=$(mktemp /tmp/cove-step-in-rew.XXXXXX) && [ -e "$rew" ] || { die "could not make a holding file for the tool output"; }
+  scratch_pfx="$scratch/" caller_pfx="$caller_dir/" awk '
+    BEGIN { f = ENVIRON["scratch_pfx"]; t = ENVIRON["caller_pfx"] }
+    { s = $0; o = ""
+      while ((p = index(s, f)) > 0) { o = o substr(s, 1, p - 1) t; s = substr(s, p + length(f)) }
+      print o s }' "$out_cap" > "$rew"
+
+  if [ -n "$carry" ]; then
+    # Stream the result to the wrapper, which writes the file as the caller. If the tool
+    # reported success but produced no file, do not claim success: fail, and stream length 0 so
+    # the caller's existing file is left untouched (as the root path refuses rather than empty
+    # it). A tool that itself failed streams length 0 too, with its own status.
+    if [ "$run_rc" -eq 0 ] && [ ! -f "$dest" ]; then
+      echo "$tool: nothing was written to $caller_target: the tool produced no output file" >&2
+      run_rc=1
+    fi
+    if [ "$run_rc" -eq 0 ]; then
+      emit_carry "$rew" "$dest" "$caller_target"
+    else
+      emit_carry "$rew" '' ''
+    fi
+    exit "$run_rc"
+  fi
+
+  if [ "$run_rc" -eq 0 ]; then
+    # Carry the file back here (root, or the desktop's user run directly). Read it AS the
+    # desktop's user through a pipe into a holding file this helper owns (so a planted symlink
+    # is followed with that user's rights, never root's), and only once that read has succeeded
+    # write the caller's own target from the holding file, so a failed read leaves the caller's
+    # existing file untouched.
+    hold=$(mktemp /tmp/cove-step-in-hold.XXXXXX) && [ -e "$hold" ] || { die "could not make a holding file for the output"; }
+    if drop_plain cat -- "$dest" > "$hold"; then
+      if cat -- "$hold" > "$caller_target"; then
+        cat -- "$rew"
+      else
+        die "could not write the output to $caller_target"
+      fi
+    else
+      die "nothing was written to $caller_target: the desktop's user did not produce the file, or it is not one that user can read"
+    fi
+  else
+    # The tool failed; show its own output (paths rewritten) and pass its status on.
+    cat -- "$rew"
+  fi
+  exit "$run_rc"
+fi
+
+# No picture or PDF to carry back. The run needs a working directory the desktop's user can
+# use; if the caller's is not one (a root caller's /root is 0700), run from the desktop user's
+# home and say so, as the hidden browser does, rather than refusing. Relative paths then mean
+# something there.
+# shellcheck disable=SC2016  # $1 is the inner sh's, the caller's directory
+if ! drop_plain sh -c 'cd -- "$1"' sh "$here" 2>/dev/null; then
+  cd "$HOME_DIR" || die "the desktop's user $name cannot use $here, and its home $HOME_DIR could not be entered either"
+  echo "$tool: it runs as the desktop's user $name, which cannot enter $here, so it runs from $HOME_DIR. Give it paths that user can use (/tmp does) for files it reads or writes." >&2
+fi
+if [ -n "$carry" ]; then
+  # No file to carry back, so stream: tell the wrapper so, then let the tool's output flow
+  # straight through as it comes (and its standard input in, for an mcp server or a chat), never
+  # buffered to the end. The marker is the whole first line, written before the tool starts, so
+  # the wrapper reads it and then passes the rest through untouched. The tool's own exit status
+  # is this helper's, which sudo carries to the wrapper.
+  printf 'COVE_STREAM\n'
+  run_tool "$@"
+  exit $?
+fi
+run_tool "$@"
+exit $?

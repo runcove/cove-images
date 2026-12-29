@@ -1,0 +1,105 @@
+#!/bin/bash
+# first-call: a program that is not in the image, fetched when somebody calls it for the first time.
+#   <name> [argument...]         (a link to this script) fetch the program if it is missing, then run it
+#   first-call --get <name>      only fetch it; prints the program's path
+#   first-call --all             fetch all of them (the service cove-first-call, off by default)
+# pins/<name>.env beside this script says which file: one version, its address and its SHA-256.
+# root installs for everybody, in SYSTEM. Any other user installs for himself alone, in his home, because
+# what one user fetched or changed must never be what another one runs. A copy in SYSTEM comes first.
+set -euo pipefail
+shopt -s inherit_errexit
+umask 022
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+SYSTEM=/opt/cove/first-call
+# shellcheck source=/dev/null
+[[ ! -e "$HERE/pins/places" ]] || . "$HERE/pins/places" # for the tests; the image has none
+self="$(basename "$0")" name="" uid="$(id -u)"
+say() { echo "$name: $*" >&2; }
+die() { say "$*. Nothing was installed; the next call tries again."; exit 1; }
+
+load() {
+    name="$1"
+    [[ "$name" =~ ^[a-z-]+$ && -f "$HERE/pins/$name.env" ]] || { echo "first-call: there is no program $name" >&2; exit 2; }
+    SIGNATURE="" SIGNED="" KEY="" UNPACK_TO="" CURRENT="" GRAPHICAL="" SETTINGS=()
+    # shellcheck source=/dev/null
+    . "$HERE/pins/$name.env"
+    if [[ "$uid" = 0 ]]; then place="$SYSTEM"; else place="${HOME:?}/.local/share/cove/first-call"; fi
+}
+have() { # sets dir to the installed copy
+    for dir in "$SYSTEM/$name/$VERSION" "$place/$name/$VERSION"; do [[ ! -x "$dir/$PROGRAM" ]] || return 0; done
+    return 1
+}
+download() { # <address> <file>; plain http only from this machine itself, for the tests
+    local proto="=https"; [[ "$1" != http://127.0.0.1:* ]] || proto="=http"
+    curl -fL --no-progress-meter --proto "$proto" --proto-redir "$proto" --connect-timeout 20 \
+        --speed-limit 1000 --speed-time 60 -o "$2" "$1" \
+        || die "could not fetch $1 (is there an internet connection?)"
+}
+get() {
+    local signed
+    mkdir -p "$place/$name" || die "can't write to $place"
+    [[ -O "$place/$name" ]] || die "$place/$name belongs to somebody else"
+    # One at a time; the second one finds the first one's result. The lock ends with its process.
+    exec 9> "$place/$name/lock"
+    flock -n 9 || { say "somebody is fetching it already, waiting"; flock 9; }
+    if have; then exec 9>&-; return; fi
+    rm -rf "$place/$name"/new.* # left by a call that was interrupted
+    work="$(mktemp -d "$place/$name/new.XXXXXX")" && [[ -e "$work" ]] || die "can't write to $place/$name"
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 130' INT TERM HUP
+    say "$TITLE $VERSION is not in this image. It is fetched now, once, from its maker ($MAKER):"
+    say "  from   $URL ($SIZE)"
+    say "  terms  $TERMS"
+    say "  to     $place/$name (for $([[ "$uid" = 0 ]] && echo "every user" || echo "you only"))"
+    download "$URL" "$work/file"
+    echo "$SHA256  $work/file" | sha256sum -c --quiet - >&2 || die "the file is not the one this image expects (wrong checksum)"
+    if [[ -n "$SIGNATURE" ]]; then
+        # Either the file itself is signed, or a list that has to name the file's checksum.
+        signed="$work/file"
+        if [[ -n "$SIGNED" ]]; then
+            signed="$work/signed"; download "$SIGNED" "$signed"
+            grep -qF "\"$SHA256\"" "$signed" || die "the maker's signed list does not name this file"
+        fi
+        download "$SIGNATURE" "$work/signature"
+        gpgv --keyring "$HERE/pins/$KEY" "$work/signature" "$signed" 2> "$work/gpgv" \
+            || { cat "$work/gpgv" >&2; die "the maker's signature is wrong"; }
+    fi
+    mkdir -p "$work/tree/$UNPACK_TO"
+    case "$KIND" in
+        program) install -m 0755 "$work/file" "$work/tree/$PROGRAM" ;;
+        tar) tar -xf "$work/file" -C "$work/tree/$UNPACK_TO" --no-same-owner ;;
+        zip) unzip -q "$work/file" -d "$work/tree/$UNPACK_TO" ;;
+    esac || die "the file could not be unpacked"
+    [[ -x "$work/tree/$PROGRAM" ]] || die "the file has no $PROGRAM"
+    dir="$place/$name/$VERSION"
+    [[ -z "$CURRENT" ]] || ln -s "$dir/$CURRENT" "$work/tree/current"
+    chmod -R go-w,a+rX "$work/tree"
+    sync -f "$work/tree"
+    rm -rf "$dir"; mv -T "$work/tree" "$dir"
+    rm -rf "$work"; trap - EXIT INT TERM HUP
+    exec 9>&-
+    say "$TITLE $VERSION is installed."
+}
+
+case "$self ${1:-}" in
+    "first-call --get") load "${2:-}"; have || get; echo "$dir/$PROGRAM"; exit ;;
+    "first-call --all")
+        rc=0
+        for f in "$HERE"/pins/*.env; do "$0" --get "$(basename "$f" .env)" || rc=1; done
+        exit "$rc" ;;
+    first-call*) sed -n '2,5s/^# \?//p' "$0" >&2; exit 2 ;;
+esac
+load "$self"
+if ! have; then
+    if [[ -n "$GRAPHICAL" && -n "${DISPLAY:-}" && ! -t 2 ]] && command -v xfce4-terminal > /dev/null; then
+        # Started from a menu: show the message in a window, which stays open when something is wrong.
+        # shellcheck disable=SC2016
+        xfce4-terminal --disable-server --title "Fetching $TITLE" -x bash -c \
+            '"$1" --get "$2" > /dev/null || { read -rp "Press Enter to close. "; exit 1; }' - "$HERE/first-call" "$name" || true
+        have || die "it could not be fetched"
+    else
+        get
+    fi
+fi
+for s in "${SETTINGS[@]}"; do export "${s//@DIR@/$dir}"; done
+exec "$dir/$PROGRAM" "$@"
