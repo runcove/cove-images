@@ -39,4 +39,5 @@
         - "bash /run/vm-checks/desktop-on.sh # Any user switches the desktop on, and its session runs"
         - "bash /run/vm-checks/desktop-viewer.sh # The viewer answers on its port, and to nobody else"
         - "bash /run/vm-checks/desktop-screen.sh # The screen server is ours and scrolls smoothly"
+        - "bash /run/vm-checks/desktop-denied.sh # AppArmor refused the desktop nothing"
         - "cove-desktop off && /usr/local/libexec/cove/check-desktop-off # The desktop goes off and leaves nothing"
