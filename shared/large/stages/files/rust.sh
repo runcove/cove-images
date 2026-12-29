@@ -26,6 +26,12 @@ fetch "$RUSTUP_URL" "$RUSTUP_SHA256" "$tmp/rustup-init"; chmod 755 "$tmp/rustup-
 RUSTUP_DIST_SERVER="file://$tmp" "$tmp/rustup-init" -y --no-modify-path --profile minimal --default-toolchain stable -c clippy -c rustfmt -c rust-analyzer
 "$CARGO_HOME/bin/rustup" set auto-self-update disable
 [[ "$("$CARGO_HOME/bin/rustc" --version)" == "rustc $RUST_VERSION "* ]] || { echo "this is not the pinned Rust" >&2; exit 1; }
+# Its makers' own licence texts and their list of the libraries in it: a copy that a VM's own `rustup update` leaves alone.
+doc=/usr/share/doc/cove-tools/rust
+install -d "$doc"
+cp -r "$RUSTUP_HOME"/toolchains/stable-*/share/doc/. "$doc"
+[[ -s "$doc/rust/COPYRIGHT.html" && -s "$doc/rust/COPYRIGHT-library.html" && -s "$doc/cargo/LICENSE-THIRD-PARTY" ]]
+xz -9 "$doc"/rust/COPYRIGHT*.html
 chmod -R a+rX,go-w "$RUSTUP_HOME" "$CARGO_HOME"
 # Small wrappers, so that they also work without a login's environment.
 for proxy in "$CARGO_HOME"/bin/*; do

@@ -57,6 +57,7 @@ jobs:
         run: |
           python3 tests/test-large-inputs.py
           python3 tests/test-judge-findings.py
+          python3 tests/test-large-libraries.py
           python3 shared/large/libraries.py --check
           tests/test-large-release.sh
           tests/test-first-call.sh
@@ -176,7 +177,9 @@ jobs:
         if: github.event_name == 'push'
         timeout-minutes: 45
         run: |
-          shared/large/pack.sh --image "$IMAGE" --base "$STATE/base" --disk "$STATE/image" --out "$STATE/layout" > "$RUNNER_TEMP/packed"
+          # In the container: pack.py needs a newer Python than the machine's.
+          docker run --rm --network none -v "$PWD:/repo:ro" -v "$STATE:/state" builder \
+            /repo/shared/large/pack.sh --image "$IMAGE" --base /state/base --disk /state/image --out /state/layout > "$RUNNER_TEMP/packed"
           { read -r digest; read -r version; } < "$RUNNER_TEMP/packed"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$version" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
           { echo "digest=$digest"; echo "version=$version"; } >> "$GITHUB_OUTPUT"

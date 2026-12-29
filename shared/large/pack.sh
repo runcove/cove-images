@@ -1,7 +1,8 @@
 #!/bin/bash
 # pack.sh --image <folder here> --base <folder of fetch-base.sh> --disk <folder of layer.sh> --out <new folder>
 # The finished large image as an OCI layout, unsigned, with the record of what it is made from: like shared/build.sh does
-# it for the others. Prints the index's checksum and the date label, one a line. Needs debugfs.
+# it for the others. Prints the index's checksum and the date label, one a line. Needs debugfs, git, and
+# Python 3.14 with numpy: the workflow runs it in the builder container, where the repository is another user's.
 set -euo pipefail
 shopt -s inherit_errexit
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,13 +19,13 @@ done
 # shellcheck source=/dev/null
 . "$HERE/../../$IMAGE/image.env"
 [[ "$IMAGE_NAME" == "$IMAGE" ]] || die "$IMAGE/image.env names another image"
-g=(git -C "$HERE")
+g=(git -c "safe.directory=*" -C "$HERE")
 [[ "$("${g[@]}" rev-parse --is-shallow-repository)" == false ]] || die "the date label needs every commit"
 created="$("${g[@]}" log -1 --format=%ct)"
 number="$("${g[@]}" log --first-parent --format=%ct | awk -v d="$((created / 86400))" 'int($1 / 86400) == d { n++ } END { print n + 0 }')"
 label="$(date -u -d "@$created" +%Y-%m-%d)"; [[ "$number" -le 1 ]] || label+=".$number"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-start="$(sfdisk -J "$DISK/golden.raw" | jq -er '.partitiontable.partitions | if length == 1 then .[0].start * 512 else error("one partition expected") end')"
+start="$(sfdisk -J "$DISK/golden.raw" | python3 -c 'import json, sys; p = json.load(sys.stdin)["partitiontable"]["partitions"]; assert len(p) == 1, "one partition expected"; print(p[0]["start"] * 512)')"
 debugfs -R "dump /usr/share/doc/cove-box/packages.tsv $T/packages.tsv" "$DISK/golden.raw?offset=$start" 2> /dev/null
 [[ -s "$T/packages.tsv" ]] || die "the image has no list of its packages"
 python3 -I - "$BASEDIR/config.json" "$DISK" "$T/packages.tsv" "$HERE/pins/mise.lock" "$IMAGE" "$("${g[@]}" rev-parse HEAD)" \

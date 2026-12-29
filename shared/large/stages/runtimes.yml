@@ -1,6 +1,6 @@
 # The runtimes stage: container tools, media tools, languages and command-line tools. Run by
 # ../layer.sh.
-# layer-inputs: files ../pins/keyring.txt ../pins/mise.lock ../pins/pip.txt ../pins/rust.env ../mise.toml
+# layer-inputs: files ../pins/keyring.txt ../pins/libraries.txt.xz ../pins/mise.lock ../pins/pip.txt ../pins/rust.env ../mise.toml
 - name: "runtimes"
   hosts: layer
   gather_facts: false
@@ -14,6 +14,7 @@
       loop:
         - {from: files/, to: ""}
         - {from: ../pins/keyring.txt, to: pins/}
+        - {from: ../pins/libraries.txt.xz, to: pins/}
         - {from: ../pins/mise.lock, to: pins/}
         - {from: ../pins/pip.txt, to: pins/}
         - {from: ../pins/rust.env, to: pins/}
