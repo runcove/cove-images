@@ -13,8 +13,8 @@ besides root, which is locked: cove adds your key when it makes a VM.
 
 Ubuntu 26.04, small. It is cove's own image based on Ubuntu, not one of Canonical's.
 
-**State:** the first image is out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2604-slim:2026-12-28`, with the checksum
-`sha256:cc7eddca6b525ea0f288c5b71c13c7c6dca8a84dca38084e3adb775eb767479a`. Anybody can fetch it without a login.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2604-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2604-slim).
 
 ### `cove-debian-13-slim`
 
@@ -26,7 +26,8 @@ stay in.** Debian's security team looks after the normal kernel of Debian 13, bu
 [not after backports](https://backports.debian.org/FAQ/): repairs for this kernel come from the people who maintain it
 there. Each new image takes in what has been repaired by then, and [a VM needs regular updates](#updates).
 
-**State:** not out yet.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-slim).
 
 ### Both
 
