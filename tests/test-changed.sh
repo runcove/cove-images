@@ -36,6 +36,7 @@ change "$BOTH" a-new-folder/file
 change "$BOTH" "shared/with a space, and"$'\n'"a line"
 change "$A" licences/a/built-in-sources.tsv
 change "$NONE" README.md LICENSE licences/a/packages.tsv tests/other.sh .github/workflows/publish.yml
+git reset -q --hard "$start"; echo "# new" >> .github/changed.sh; commit; want ".github/changed.sh" "$NONE" "$start"
 change "$A" README.md a/image.env
 change '["a","b","c"]' c/image.env shared/build.sh
 change '["c"]' c/image.env
