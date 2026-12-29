@@ -10,9 +10,8 @@ id rootless-test > /dev/null 2>&1 || useradd -m rootless-test
 loginctl enable-linger rootless-test
 for _ in {1..50}; do [[ ! -S "/run/user/$(id -u rootless-test)/bus" ]] || break; sleep 0.2; done
 as() { setpriv --reuid rootless-test --regid rootless-test --init-groups env -i HOME=/home/rootless-test PATH=/usr/bin:/bin XDG_RUNTIME_DIR="/run/user/$(id -u rootless-test)" "$@"; }
-if [[ "$limit" = 1 ]]; then
-    ! as unshare -Ur cat /etc/shadow > /dev/null 2>&1; ! as unshare -Urm mount -t tmpfs none /mnt 2> /dev/null || { echo "the limit limits nothing"; exit 1; }
-fi
+# The limit is real: a program without a profile of its own can't mount in its namespace.
+if [[ "$limit" = 1 ]] && as unshare -Urm mount -t tmpfs none /mnt 2> /dev/null; then echo "the limit limits nothing"; exit 1; fi
 # A container of this machine's own shell: there is no network here.
 mapfile -t libs < <(ldd /bin/sh | grep -o '/[^ ]*' | sed 's#^/##')
 tar -chf /tmp/rootless.tar -C / bin/sh "${libs[@]}"
