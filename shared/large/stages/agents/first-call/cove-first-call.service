@@ -1,0 +1,14 @@
+# Off by default. `systemctl enable --now cove-first-call` fetches every first-call program for all users, now and
+# after a start, once the network is up. Nothing waits for it, no login either.
+[Unit]
+Description=Fetch the programs that are not in the image
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/cove/first-call/first-call --all
+Restart=on-failure
+RestartSec=60
+Nice=10
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,45 @@
+#!/bin/sh
+real=/usr/local/lib/agent-desktop/1.2.0/agent-desktop
+step_in=/usr/local/libexec/cove/desktop-step-in
+marker=/etc/cove/desktop
+rundir=/run/cove-desktop
+# Version, help and skills need no session: run the binary as the caller.
+case ${1:-} in
+  '' | --version | -V | version | --help | -h | help | skills) exec "$real" "$@" ;;
+esac
+# COVE_DESKTOP_STEP_IN is set when the helper has already stepped this run onto the
+# desktop session (it runs this wrapper as the desktop's user): run the real binary
+# directly, do not route it a second time.
+if [ -n "${COVE_DESKTOP_STEP_IN:-}" ]; then
+  exec "$real" "$@"
+fi
+# The desktop is on when its marker is there and its run directory exists. The check tests
+# that the directory EXISTS, not that the cookie file inside is readable: /run is open to
+# traverse, so anyone can see the directory is there, but only root creates it
+# (cove-desktop on makes it, off removes it with rm -rf), so "it exists" means "the desktop
+# is on" just as reliably. Testing the cookie file instead would fail for an ordinary
+# caller, in the group or not: the directory stays 0750 root:cove-desktop so no caller can
+# read (or even stat) the cookie — the real cookie check happens afterwards in
+# desktop-step-in, as the desktop's own user.
+if ! { [ -r "$marker" ] && [ -d "$rundir" ]; }; then
+  echo "agent-desktop: switch the desktop on first: cove-desktop on" >&2
+  exit 1
+fi
+# Root, and the desktop's own user (a terminal on the desktop), go through the helper.
+me=$(id -u)
+if [ -x "$step_in" ] && { [ "$me" = 0 ] || grep -qx "desktop_uid=$me" "$marker"; }; then
+  exec "$step_in" agent-desktop "$@"
+fi
+# An ordinary user in cove-desktop-users drives the desktop as its own user through one
+# sudo rule (desktop-carry carries any output file back); any other user is told, once,
+# how an administrator grants the right.
+if [ -x /usr/local/libexec/cove/desktop-carry ] && id -Gn 2>/dev/null | tr ' ' '\n' | grep -qx cove-desktop-users; then
+  exec /usr/local/libexec/cove/desktop-carry agent-desktop "$@"
+fi
+# A caller who names a screen and a key they can read (a member of the group cove-desktop,
+# as the guide says) needs no help: the binary runs as that caller, with their own rights.
+if [ -n "${DISPLAY:-}" ] && [ -r "${XAUTHORITY:-}" ]; then
+  exec "$real" "$@"
+fi
+echo "agent-desktop: the desktop is on; to drive it (acting as the desktop's user), ask an administrator to run usermod -aG cove-desktop-users $(id -un), then sign in again." >&2
+exit 1

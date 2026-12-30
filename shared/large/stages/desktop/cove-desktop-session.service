@@ -1,0 +1,36 @@
+# The desktop's xfce session on display :1: a unit of the desktop user's own systemd
+# manager (accessibility works only on that user's own bus). Started and stopped only by
+# `cove-desktop on | off`, after the screen and the sound server; never enabled (no
+# [Install] section), and only the desktop's user can start it.
+#
+# XDG_CONFIG_DIRS puts /usr/local/share/cove-desktop/xdg first: it hides autostart entries
+# that cannot work in this session (Fedora's PolicyKit agent, which needs a logind session,
+# shows an error dialog) and keeps the session from saving and restoring applications.
+#
+# A person's Log Out ends xfce4-session cleanly; while the desktop is on, the session then
+# comes back (Restart=always). That is safe for `cove-desktop off` because off is a stop,
+# not an exit: it runs `systemctl --user stop` on this unit and then stops the user's
+# manager, and an explicit stop is never restarted. The start limit ends a session that
+# crashes in a tight loop. It is not carried from one `on` to the next: each `on` stops the
+# desktop user's manager (cove-desktop stop_all) and starts a new one, which clears this
+# unit's failed state and counters, so `on` needs no reset-failed of its own.
+[Unit]
+Description=cove desktop: the xfce session on display :1
+ConditionUser=cove-desktop
+After=pipewire.service pipewire-pulse.service wireplumber.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment=DISPLAY=:1 XAUTHORITY=/run/cove-desktop/Xauthority
+Environment=XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_DESKTOP=xfce XDG_SESSION_TYPE=x11
+Environment=XDG_CONFIG_DIRS=/usr/local/share/cove-desktop/xdg:/etc/xdg
+# The account's own shell is nologin, which would end a terminal as soon as it opens.
+Environment=SHELL=/bin/bash
+# What the session starts through systemd or D-Bus activation gets the same display.
+ExecStartPre=/usr/bin/systemctl --user import-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS SHELL
+ExecStartPre=-/bin/sh -c 'command -v dbus-update-activation-environment >/dev/null || exit 0; exec dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_CONFIG_DIRS SHELL'
+ExecStart=/usr/bin/xfce4-session
+Restart=always
+RestartSec=1

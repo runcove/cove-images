@@ -1,0 +1,58 @@
+# The runtimes stage: container tools, media tools, languages and command-line tools. Run by
+# ../layer.sh.
+# layer-inputs: files ../pins/keyring.txt ../pins/libraries.txt.xz ../pins/mise.lock ../pins/pip.txt ../pins/rust.env ../mise.toml
+- name: "runtimes"
+  hosts: layer
+  gather_facts: false
+  vars:
+    run: /run/cove-stage
+  tasks:
+    - name: Wait for the container
+      ansible.builtin.wait_for_connection: {timeout: 120}
+    - name: Hand in the scripts and the pins, outside the tree
+      ansible.builtin.copy: {src: "{{ item.from }}", dest: "{{ run }}/{{ item.to }}", mode: preserve}
+      loop:
+        - {from: files/, to: ""}
+        - {from: ../pins/keyring.txt, to: pins/}
+        - {from: ../pins/libraries.txt.xz, to: pins/}
+        - {from: ../pins/mise.lock, to: pins/}
+        - {from: ../pins/pip.txt, to: pins/}
+        - {from: ../pins/rust.env, to: pins/}
+        - {from: ../mise.toml, to: ""}
+        - {from: "{{ image }}/image.env", to: ""}
+    - name: Install the distribution's packages
+      ansible.builtin.command: "bash {{ run }}/packages.sh RUNTIME_PACKAGES"
+      changed_when: true
+    - name: Make the data of command-not-found
+      ansible.builtin.command: "bash {{ run }}/command-not-found.sh"
+      changed_when: true
+    - name: Install mise's tools
+      ansible.builtin.command: "bash {{ run }}/mise-tools.sh"
+      changed_when: true
+    - name: Install Rust
+      ansible.builtin.command: "bash {{ run }}/rust.sh"
+      changed_when: true
+    - name: Install the keyring for uv and pip
+      ansible.builtin.command: "bash {{ run }}/keyring.sh"
+      changed_when: true
+    - name: Install the licence texts of the tools and of the libraries in them
+      ansible.builtin.command: "install -D -m 0644 {{ run }}/pins/libraries.txt.xz /usr/share/doc/cove-tools/large-libraries.txt.xz"
+      changed_when: true
+    - name: Set up the container tools
+      ansible.builtin.command: "bash {{ run }}/containers.sh"
+      changed_when: true
+    - name: Print every version, as a new login has it
+      ansible.builtin.command: "env -i HOME=/root TERM=dumb bash -l {{ run }}/versions.sh"
+      register: versions
+      changed_when: false
+    - name: The versions
+      ansible.builtin.debug: {var: versions.stdout_lines}
+    - name: Name what only a VM can show
+      ansible.builtin.debug:
+        msg: "vm-check: {{ item }}"
+      loop:
+        - >-
+          systemctl start docker && docker info -f '{%raw%}{{.LiveRestoreEnabled}}{%endraw%}'
+          | grep -x true # Docker starts, with live-restore
+        - "bash -lic mutt 2>&1 | grep -q 'apt install mutt' # The shell names the package of a command that isn't there"
+        - "bash /run/vm-checks/rootless.sh # An ordinary user runs a container without root"

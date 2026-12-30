@@ -1,0 +1,230 @@
+#!/bin/sh
+# desktop-carry agent-browser|agent-desktop [ARGS...]: run an agent tool on the VM's desktop
+# session as the desktop's user, for an ordinary user in the group cove-desktop-users, and
+# carry any output file back to that user. Installed root-owned at
+# /usr/local/libexec/cove/desktop-carry; called by the /usr/local/bin/agent-browser and
+# /usr/local/bin/agent-desktop wrappers for an in-group caller.
+#
+# Why this exists. The one sudo rule lets the caller run desktop-step-in as the desktop's user
+# (non-login). Run that way, step-in is the desktop's user and cannot write a file into the
+# CALLER's home. So step-in (given --cove-carry) does not write the file; its first line of
+# standard output names the shape that follows:
+#   COVE_STREAM\n                                             — then the tool's live output
+#   COVE_FILE\n<text-len>\n<file-len>\n<target>\n<text><file>  — a picture or PDF to write back
+# This script runs AS THE CALLER. On COVE_STREAM it passes the rest through as it arrives (and
+# the caller's own standard input in), so an mcp server or an interactive chat is not buffered
+# to the end. A program that keeps standard output open holds the caller, as in any pipe; the
+# two tools (agent-browser, agent-desktop) close it. On COVE_FILE it prints the tool's text and
+# writes the file to the caller's own target with the caller's own rights. There is no directory
+# both users can write to, and no second sudo rule: everything comes back through the one allowed
+# command's standard output, whose exit status is kept. The tool's own standard error passes
+# straight through sudo to the caller.
+#
+# The output path is decided HERE, from this script's own arguments, never from the frame. A
+# cove-desktop process could tamper step-in's scratch files or trace it and so forge the frame's
+# target; were it trusted, the forged path would be written with the CALLER's rights (an agent's
+# ~/.ssh/authorized_keys, say). So a target is honoured only when it is exactly one of the paths
+# this caller itself named and ends in a picture or PDF extension, and only when the command is
+# one that makes a picture or a PDF (screenshot, pdf); anything else writes nothing.
+set -u
+# Standard input closed by the caller: /dev/null in its place, before anything here opens a file
+# or a pipe, which would otherwise take descriptor 0. The run below hands that descriptor on.
+(exec 3<&0) 2>/dev/null || exec </dev/null
+
+# Private by default: any holding file this script makes under /tmp is for this caller alone
+# (mktemp already makes them 0600; this also covers any file a redirect creates). The caller's
+# own umask is captured and restored before the caller's target is written, so that file gets
+# the rights the caller expects, not 077.
+orig_umask=$(umask)
+umask 077
+
+step=/usr/local/libexec/cove/desktop-step-in
+# Tests name another step-in with this, honoured only with COVE_STEP_IN_TEST=1 and only when
+# this file is not the installed one.
+installed=/usr/local/libexec/cove/desktop-carry
+self=$(readlink -f -- "$0" 2>/dev/null) || self=$0
+if [ "${COVE_STEP_IN_TEST:-}" = 1 ] && [ "$0" != "$installed" ] &&
+   [ "$self" != "$(readlink -f -- "$installed" 2>/dev/null || echo "$installed")" ]; then
+  step=${COVE_CARRY_STEP:-$step}
+fi
+tool=${1:-}
+case $tool in
+  agent-browser | agent-desktop) shift ;;
+  *) echo "usage: desktop-carry agent-browser|agent-desktop [args...]" >&2; exit 2 ;;
+esac
+
+# Whether this command makes a file at all, and which argument names it: step-in's own finder,
+# run here as the caller, so the list of options that take a value is in one place. An answer
+# that fails is no.
+makes_file=
+out_idx=$("$step" --cove-makes-file "$tool" "$@" </dev/null) && makes_file=1
+case $out_idx in '' | *[!0-9]*) out_idx=0 ;; esac
+
+# Without a path agent-browser saves the picture in its user's home and reports success; that
+# user is the desktop's here, and the caller cannot read its home. agent-desktop answers with the
+# picture itself, so it goes on.
+if [ -n "$makes_file" ] && [ "$out_idx" -eq 0 ] && [ "$tool" = agent-browser ]; then
+  help=
+  for a in "$@"; do
+    case $a in --help | -h) help=1 ;; esac
+  done
+  if [ -z "$help" ]; then
+    echo "agent-browser: on the desktop, give it a path for the file, ending in .png, .jpg, .jpeg, .webp or .pdf (agent-browser screenshot page.png); without one it would be saved where you cannot read it. Nothing was run." >&2
+    exit 1
+  fi
+fi
+
+# The caller's working directory. A relative output path is made absolute against it here, before
+# sudo: sudo does not pass $PWD, so in a folder reached through a link step-in would name the
+# folder the link leads to, and the path it answers would be none of the caller's.
+here=${PWD:-$(pwd)}
+if [ -n "$makes_file" ] && [ "$out_idx" -gt 0 ]; then
+  n=$#
+  i=0
+  for a in "$@"; do
+    i=$((i + 1))
+    if [ "$i" -eq "$out_idx" ]; then
+      case $a in
+        /* | -*=/*) ;;
+        -*=*) a=${a%%=*}=$here/${a#*=} ;;
+        *) a=$here/$a ;;
+      esac
+    fi
+    set -- "$@" "$a"
+  done
+  shift "$n"
+fi
+
+# Holding files, named under /tmp explicitly, removed however this ends. On a cut-off the trap
+# EXITs with the signal's status rather than falling through.
+cap=$(mktemp /tmp/cove-desktop-carry.XXXXXX) && [ -e "$cap" ] || { echo "$tool: could not make a holding file" >&2; exit 1; }
+rcf=$(mktemp /tmp/cove-desktop-carry-rc.XXXXXX) && [ -e "$rcf" ] || { rm -f -- "$cap"; echo "$tool: could not make a holding file" >&2; exit 1; }
+candf=$(mktemp /tmp/cove-desktop-carry-cand.XXXXXX) && [ -e "$candf" ] || { rm -f -- "$cap" "$rcf"; echo "$tool: could not make a holding file" >&2; exit 1; }
+# shellcheck disable=SC2329  # invoked from the traps below
+clean() { rm -f -- "$cap" "$rcf" "$candf" 2>/dev/null; }
+trap 'clean; exit 130' INT
+trap 'clean; exit 143' TERM HUP
+trap clean EXIT
+
+# The paths this caller itself named: every argument, and the part after '=' in each, made
+# absolute against our own working directory (relative joined to $here, keeping the text as
+# given so it matches step-in's own join byte for byte). These are the only paths we will write.
+for a in "$@"; do
+  case $a in
+    /*) printf '%s\n' "$a" ;;
+    *) printf '%s\n' "$here/$a" ;;
+  esac
+  case $a in
+    *=*)
+      v=${a#*=}
+      case $v in
+        /*) printf '%s\n' "$v" ;;
+        *) printf '%s\n' "$here/$v" ;;
+      esac
+      ;;
+  esac
+done > "$candf"
+
+# A frame target is honoured only when it ends in a picture/PDF extension and is exactly one of
+# the candidates above. Decided from our own arguments, so a forged frame cannot redirect it.
+# shellcheck disable=SC2329  # invoked from split_output below
+target_ok() {
+  _t=$1
+  [ -n "$_t" ] || return 1
+  case $(printf '%s' "$_t" | tr '[:upper:]' '[:lower:]') in
+    *.png | *.jpg | *.jpeg | *.webp | *.pdf) ;;
+    *) return 1 ;;
+  esac
+  while IFS= read -r _c; do
+    [ "$_c" = "$_t" ] && return 0
+  done < "$candf"
+  return 1
+}
+
+# Read the first line, then either stream the rest or split the frame. Runs as the right-hand
+# side of the pipe below (as the caller); its exit status is the pipe's, so a refusal or a
+# failed write ends this script non-zero even when the tool itself succeeded.
+# shellcheck disable=SC2329  # invoked from the pipe below
+split_output() {
+  IFS= read -r _mode || return 0
+  case $_mode in
+    COVE_STREAM)
+      exec cat
+      ;;
+    COVE_FILE)
+      IFS= read -r _tlen || true
+      IFS= read -r _flen || true
+      IFS= read -r _target || true
+      case $_tlen in '' | *[!0-9]*) _tlen=0 ;; esac
+      case $_flen in '' | *[!0-9]*) _flen=0 ;; esac
+      # Buffer the body (text then file) through the held descriptor so its length can be checked
+      # before the caller's file is opened: a frame cut in the middle (a cove exec timeout, say)
+      # must leave that file alone.
+      cat >&5
+      # When the holding file's name is gone, this is an orphaned job finishing after a cut-off
+      # (the trap removed it): say nothing more and stop, leaving the caller's terminal, its
+      # stderr and /tmp untouched.
+      [ -e "$cap" ] || return 0
+      _blen=$(wc -c < "$cap"); _blen=$((_blen + 0))
+      [ "$_tlen" -gt 0 ] && head -c "$_tlen" < "$cap"
+      if [ "$_flen" -gt 0 ]; then
+        if [ "$_blen" -lt "$((_tlen + _flen))" ]; then
+          echo "$tool: the result was cut off before the whole file arrived; $_target left unchanged" >&2
+          return 1
+        fi
+        if [ -z "$makes_file" ]; then
+          echo "$tool: refusing to write $_target: only screenshot and pdf write a file" >&2
+          return 1
+        fi
+        if ! target_ok "$_target"; then
+          echo "$tool: refusing to write $_target: it is not a picture or PDF this command asked for" >&2
+          return 1
+        fi
+        umask "$orig_umask"  # the caller's target gets the rights the caller expects, not 077
+        if ! tail -c +"$((_tlen + 1))" < "$cap" | head -c "$_flen" > "$_target"; then
+          echo "$tool: could not write the output to $_target" >&2
+          return 1
+        fi
+      fi
+      return 0
+      ;;
+    *)
+      # Not a marker we know: show what came and stream the rest, rather than swallowing it.
+      [ -n "$_mode" ] && printf '%s\n' "$_mode"
+      exec cat
+      ;;
+  esac
+}
+
+# The one allowed sudo command, run in the BACKGROUND with the caller's standard input handed in
+# on fd 3, then waited on — not in the foreground. A foreground pipeline holds a trapped signal
+# until it ends, and an agent's harness usually sends a cut-off to this very process; waiting for
+# the tool would delay it (the same fault step-in had). As a background job, a TERM interrupts the
+# wait, the trap runs at once and releases desktop-carry, removing its holding files without
+# waiting for the tool. The caller may not be allowed to signal sudo, so the tool itself may run
+# on until it ends or next writes to its output; only desktop-carry is released. sudo's own exit
+# status is written to rcf so it is kept whatever split_output does; split_output still runs as
+# the caller, reads the frame and writes the file; the backgrounded job's wait status is
+# split_output's (a refusal or a failed write). Standard error passes through.
+exec 3<&0
+# rcf is written through a held descriptor, not by name: should a cut-off orphan the background
+# job, it writes sudo's status to the (by-then-unlinked) inode rather than recreating the file
+# under /tmp after the trap removed it. On a clean finish the name still exists and is read back.
+exec 4> "$rcf"
+# cap (the picture holding file) is held the same way, so should a cut-off orphan the job, its
+# `cat >&5` writes the body to the already-unlinked inode and never recreates a world-readable
+# file under /tmp after the trap removed it.
+exec 5> "$cap"
+# shellcheck disable=SC2024  # the file writes inside split_output are meant to run as the caller
+{ { sudo -n -u cove-desktop "$step" --cove-carry "$tool" "$@"; echo $? >&4; } | split_output; } <&3 &
+carry_pid=$!
+pipe_rc=0
+wait "$carry_pid" || pipe_rc=$?
+
+srv=$(cat "$rcf" 2>/dev/null)
+case $srv in '' | *[!0-9]*) srv=$pipe_rc ;; esac
+
+# A refusal or a failed write inside split_output (pipe_rc non-zero) wins; otherwise sudo's own
+# status stands, so the tool's exit code reaches the caller.
+[ "$pipe_rc" -ne 0 ] && exit "$pipe_rc"
+exit "$srv"
