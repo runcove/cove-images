@@ -46,7 +46,7 @@ See also [What isn't there yet](#what-isnt-there-yet).
 `cove-debian-13-large` and `cove-ubuntu-2604-large` are the small images with more on top. Like those, they are cove's own,
 based on Debian and Ubuntu, and not made, approved or endorsed by either.
 
-**State:** not out yet. They will be for x86-64 only.
+**State:** not out yet: they wait for the next version of the desktop's viewer, `cove.3`. They will be for x86-64 only.
 
 | | Debian 13, large | Ubuntu 26.04, large |
 |---|---|---|
