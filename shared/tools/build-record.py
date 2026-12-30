@@ -33,7 +33,7 @@ import urllib.parse
 HERE = pathlib.Path(__file__).resolve().parent.parent
 PINS = HERE / "slim/pins"
 HOSTS = {"github.com", "gitlab.com", "pypi.org", "releases.hashicorp.com"}
-SHA, COMMIT, VERSION = r"[0-9a-f]{64}", r"[0-9a-f]{40}(\+changes)?", r"[0-9A-Za-z.+:~_-]+"
+SHA, COMMIT, VERSION = r"[0-9a-f]{64}", r"[0-9a-f]{40}(\+changes)?", r"[0-9A-Za-z.+:~^_-]+"
 FORMS = {
     "recipe": r"[a-z0-9-]+", "archive_snapshot": r"\d{8}T\d{6}Z",
     "recipe_commit": COMMIT, "agent_version": r"\d+\.\d+\.\d+", "sha256": SHA, "version": VERSION,
