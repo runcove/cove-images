@@ -12,10 +12,12 @@ Each text is in the image itself. What follows holds for every image, unless it 
 | `/usr/share/doc/cove-box/` | the guest agent's notices, the source offer (`SOURCES`), and every package with its exact version and source (`packages.tsv`) |
 
 The complete lists are [licences/ubuntu-2604-slim/packages.tsv](licences/ubuntu-2604-slim/packages.tsv) (592 packages),
-[licences/debian-13-slim/packages.tsv](licences/debian-13-slim/packages.tsv) (537 packages), both with the archive of
+[licences/ubuntu-2404-slim/packages.tsv](licences/ubuntu-2404-slim/packages.tsv) (596 packages),
+[licences/debian-13-slim/packages.tsv](licences/debian-13-slim/packages.tsv) (537 packages),
+[licences/debian-12-slim/packages.tsv](licences/debian-12-slim/packages.tsv) (540 packages), all with the archive of
 26 December 2026, [licences/fedora-44-slim/packages.tsv](licences/fedora-44-slim/packages.tsv) (479 packages of
 30 December 2026), and [licences/downloads.tsv](licences/downloads.tsv) (25 programs from elsewhere, the same in all
-images). `licences/list.py` makes the first three from an image.
+images). `licences/list.py` makes the others from an image.
 
 [licences/program-sources.tsv](licences/program-sources.tsv) has the source of the programs under or with a
 copyleft licence (`bat`, `delta`, `eza`, `mise`); `licences/sources.py` keeps a copy of it beside those of the packages,
@@ -63,9 +65,10 @@ nothing in the image needs it.
 | **`ansi_colours` in bat and delta, a shell script in mise** | LGPL 3.0 | Copyleft for that part: whoever passes it on says where its source is, and a user may change it and build the program again. The source of all three programs is open; `licences.tsv` and `libraries.txt.xz` give the addresses | their licence texts |
 | **HashiCorp Vault** | Business Source License 1.1 | Not open source, see above | its licence text |
 | **Libraries under MPL 2.0** in several programs | MPL 2.0 | Whoever passes them on says where their source is. `libraries.txt.xz` does | their licence texts |
-| **GPL and LGPL packages**, the kernel among them | GPL, LGPL | Whoever passes them on offers the source. `SOURCES` in the image is that offer, for the packages and for other source that is built into them; `built-in-sources.tsv` for [Ubuntu](licences/ubuntu-2604-slim/built-in-sources.tsv) and [Debian](licences/debian-13-slim/built-in-sources.tsv) lists the latter, and `licences/sources.py` downloads it too | their copyright files |
+| **GPL and LGPL packages**, the kernel among them | GPL, LGPL | Whoever passes them on offers the source. `SOURCES` in the image is that offer, for the packages and for other source that is built into them; `built-in-sources.tsv`, beside each image's `packages.tsv`, lists the latter, and `licences/sources.py` downloads it too | their copyright files |
 
-**Firmware:** none. No firmware or microcode package is installed. **Proprietary drivers:** none.
+**Firmware:** none, but for Debian 12: its kernel brings the package `firmware-linux-free`, small free firmware with its
+source. No microcode package is installed. **Proprietary drivers:** none.
 Of Ubuntu's archive the components *restricted* and *multiverse* are switched off for the build. The two that
 are on, *main* and *universe*, hold software that is free and may be passed on
 ([Ubuntu's definition](https://wiki.ubuntu.com/Repositories)). Of Debian's archive only *main* is on: free software
@@ -73,12 +76,15 @@ are on, *main* and *universe*, hold software that is free and may be passed on
 [licences that Fedora allows](https://docs.fedoraproject.org/en-US/legal/allowed-licenses/). A coding agent or a browser is in none of the images.
 
 **The ZFS kernel module** is not included. It is open source (CDDL 1.0), but whether it may be passed on together
-with the GPL kernel is disputed. Debian's and Fedora's kernels come without it. Ubuntu's kernel needs its package (`linux-main-modules-zfs`), so that package is
-listed as installed, and the build deletes its two modules, `zfs` and `spl`. A kernel update inside a VM brings
+with the GPL kernel is disputed. Debian's and Fedora's kernels come without it. Ubuntu's kernel needs its package (`linux-main-modules-zfs` in
+26.04, `linux-modules-<version>` with many other modules in 24.04), so that package is listed as installed, and the build
+deletes its two modules, `zfs` and `spl`. A kernel update inside a VM brings
 Ubuntu's own copy back.
 
 ## What the lists do not cover
 
+- **`systemd-zram-generator` in Ubuntu 24.04 and Debian 12** is a Rust program, and these releases name only two of the
+  sources built into it. `built-in-sources.tsv` has those two; the package's copyright file is what there is for the rest.
 - **btop and fastfetch** (C and C++), **the Python that uv installs**, **pip** and **invoke** have libraries built
   in. The image carries the licence of each program, not of every library inside it.
 - **Vault's web interface** is built into the program, and its JavaScript libraries are not in `libraries.txt.xz`: the program
