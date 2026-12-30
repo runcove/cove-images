@@ -35,7 +35,7 @@ cpp-13-x86-64-linux-gnu	13.3.0-6ubuntu2~24.04.2	gcc-13 13.3.0-6ubuntu2~24.04.2	r
 cpp-x86-64-linux-gnu	4:13.2.0-7ubuntu1	gcc-defaults 1.214ubuntu1	refers to: BSD; GPL-2
 cron	3.0pl1-184ubuntu2	cron 3.0pl1-184ubuntu2	Artistic; GPL-2+; ISC; Paul-Vixie's-license; Paul-Vixie's-license and GPL-2+ and ISC
 cron-daemon-common	3.0pl1-184ubuntu2	cron 3.0pl1-184ubuntu2	Artistic; GPL-2+; ISC; Paul-Vixie's-license; Paul-Vixie's-license and GPL-2+ and ISC
-curl	8.5.0-2ubuntu10.17	curl 8.5.0-2ubuntu10.17	BSD-3-Clause; BSD-3-clause; BSD-4-Clause-UC; curl; FSFULLR; GPL-2+ with Autoconf-data exception; GPL-2+ with Libtool exception; GPL-3+ with Autoconf-data exception; ISC; OLDAP-2.8; X11
+curl	8.5.0-2ubuntu10.18	curl 8.5.0-2ubuntu10.18	BSD-3-Clause; BSD-3-clause; BSD-4-Clause-UC; curl; FSFULLR; GPL-2+ with Autoconf-data exception; GPL-2+ with Libtool exception; GPL-3+ with Autoconf-data exception; ISC; OLDAP-2.8; X11
 dash	0.5.12-6ubuntu5	dash 0.5.12-6ubuntu5	BSD-3-Clause; BSD-3-clause; GPL-2+; public-domain
 dbus	1.14.10-4ubuntu4.2	dbus 1.14.10-4ubuntu4.2	AFL-2.1; autoconf-archive-permissive; BSD-3-clause; BSD-3-clause and BSD-3-clause-generic; BSD-3-clause-generic; Expat; FSF-unlimited-permission; g10-permissive; GPL-2+; GPL-2+ or AFL-2.1, and Expat and Tcl-BSDish; LGPL-2.1+; Tcl-BSDish
 dbus-bin	1.14.10-4ubuntu4.2	dbus 1.14.10-4ubuntu4.2	AFL-2.1; autoconf-archive-permissive; BSD-3-clause; BSD-3-clause and BSD-3-clause-generic; BSD-3-clause-generic; Expat; FSF-unlimited-permission; g10-permissive; GPL-2+; GPL-2+ or AFL-2.1, and Expat and Tcl-BSDish; LGPL-2.1+; Tcl-BSDish
@@ -165,11 +165,11 @@ libcc1-0	14.2.0-4ubuntu2~24.04.2	gcc-14 14.2.0-4ubuntu2~24.04.2	refers to: Artis
 libcom-err2	1.47.0-2.4~exp1ubuntu4.1	e2fsprogs 1.47.0-2.4~exp1ubuntu4.1	Apache-2; BSD-3-Clause; GPL or MIT-US-export; GPL-2; GPL-2+ with Texinfo exception; ISC; Kazlib; Latex2e; LGPL-2
 libcrypt-dev	1:4.4.36-4build1	libxcrypt 1:4.4.36-4build1	refers to: public domain
 libcrypt1	1:4.4.36-4build1	libxcrypt 1:4.4.36-4build1	refers to: public domain
-libcryptsetup12	2:2.7.0-1ubuntu4.2	cryptsetup 2:2.7.0-1ubuntu4.2	Apache-2.0; CC0; CC0 or Apache-2.0; GPL-2+; GPL-2+ with OpenSSL exception; GPL-3+; LGPL-2.1+; LGPL-2.1+ with OpenSSL exception; public-domain
+libcryptsetup12	2:2.7.0-1ubuntu4.4	cryptsetup 2:2.7.0-1ubuntu4.4	Apache-2.0; CC0; CC0 or Apache-2.0; GPL-2+; GPL-2+ with OpenSSL exception; GPL-3+; LGPL-2.1+; LGPL-2.1+ with OpenSSL exception; public-domain
 libctf-nobfd0	2.42-4ubuntu2.12	binutils 2.42-4ubuntu2.12	refers to: GFDL; GPL; LGPL
 libctf0	2.42-4ubuntu2.12	binutils 2.42-4ubuntu2.12	refers to: GFDL; GPL; LGPL
-libcurl3t64-gnutls	8.5.0-2ubuntu10.17	curl 8.5.0-2ubuntu10.17	BSD-3-Clause; BSD-3-clause; BSD-4-Clause-UC; curl; FSFULLR; GPL-2+ with Autoconf-data exception; GPL-2+ with Libtool exception; GPL-3+ with Autoconf-data exception; ISC; OLDAP-2.8; X11
-libcurl4t64	8.5.0-2ubuntu10.17	curl 8.5.0-2ubuntu10.17	BSD-3-Clause; BSD-3-clause; BSD-4-Clause-UC; curl; FSFULLR; GPL-2+ with Autoconf-data exception; GPL-2+ with Libtool exception; GPL-3+ with Autoconf-data exception; ISC; OLDAP-2.8; X11
+libcurl3t64-gnutls	8.5.0-2ubuntu10.18	curl 8.5.0-2ubuntu10.18	BSD-3-Clause; BSD-3-clause; BSD-4-Clause-UC; curl; FSFULLR; GPL-2+ with Autoconf-data exception; GPL-2+ with Libtool exception; GPL-3+ with Autoconf-data exception; ISC; OLDAP-2.8; X11
+libcurl4t64	8.5.0-2ubuntu10.18	curl 8.5.0-2ubuntu10.18	BSD-3-Clause; BSD-3-clause; BSD-4-Clause-UC; curl; FSFULLR; GPL-2+ with Autoconf-data exception; GPL-2+ with Libtool exception; GPL-3+ with Autoconf-data exception; ISC; OLDAP-2.8; X11
 libdb5.3t64	5.3.28+dfsg2-7	db5.3 5.3.28+dfsg2-7	Artistic or BSD-3-clause; BSD-3-clause; BSD-3-clause-fjord; GPL; GPL or Artistic; GPL-3; MIT-old; Ms-PL; Sleepycat; Sleepycat and BSD-3-clause; TCL-like; X11; zlib
 libdbus-1-3	1.14.10-4ubuntu4.2	dbus 1.14.10-4ubuntu4.2	AFL-2.1; autoconf-archive-permissive; BSD-3-clause; BSD-3-clause and BSD-3-clause-generic; BSD-3-clause-generic; Expat; FSF-unlimited-permission; g10-permissive; GPL-2+; GPL-2+ or AFL-2.1, and Expat and Tcl-BSDish; LGPL-2.1+; Tcl-BSDish
 libdebconfclient0	0.271ubuntu3	cdebconf 0.271ubuntu3	BSD-2-Clause; BSD-2-clause; GPL-2+
@@ -344,7 +344,7 @@ libslang2	2.3.3-3ubuntu0.1	slang2 2.3.3-3ubuntu0.1	GPL-2+
 libsm6	2:1.2.3-1build3	libsm 2:1.2.3-1build3	see its copyright file
 libsmartcols1	2.39.3-9ubuntu6.7	util-linux 2.39.3-9ubuntu6.7	BSD-3-clause; BSD-4-clause; BSLA; GPL-2; GPL-2+; GPL-3+; LGPL; LGPL-2+; LGPL-2.1+; LGPL-3+; MIT; public-domain
 libsodium23	1.0.18-1ubuntu0.24.04.1	libsodium 1.0.18-1ubuntu0.24.04.1	BSD-2-clause; CC0; GPL-2+; ISC; MIT; public-domain
-libsqlite3-0	3.45.1-1ubuntu2.12	sqlite3 3.45.1-1ubuntu2.12	GPL-2+; public-domain
+libsqlite3-0	3.45.1-1ubuntu2.15	sqlite3 3.45.1-1ubuntu2.15	GPL-2+; public-domain
 libss2	1.47.0-2.4~exp1ubuntu4.1	e2fsprogs 1.47.0-2.4~exp1ubuntu4.1	Apache-2; BSD-3-Clause; GPL or MIT-US-export; GPL-2; GPL-2+ with Texinfo exception; ISC; Kazlib; Latex2e; LGPL-2
 libssh-4	0.10.6-2ubuntu0.6	libssh 0.10.6-2ubuntu0.6	BSD-2-clause; BSD-3-clause; LGPL-2.1; LGPL-2.1+~OpenSSL; LGPL-2.1+~OpenSSL or BSD-2-clause or BSD-3-clause; public-domain
 libssl3t64	3.0.13-0ubuntu3.18	openssl 3.0.13-0ubuntu3.18	Apache-2.0; Artistic; Artistic or GPL-1+; GPL-1+
@@ -530,7 +530,7 @@ python3.12-minimal	3.12.3-1ubuntu0.19	python3.12 3.12.3-1ubuntu0.19	refers to: B
 readline-common	8.2-4build1	readline 8.2-4build1	GFDL-NIV-1.3+; GPL-2+; GPL-3; GPL-3+; ISC-no-attribution
 rpcsvc-proto	1.4.2-0ubuntu7	rpcsvc-proto 1.4.2-0ubuntu7	BSD-3-clause; GPL-2+-autoconf-exception; GPL-3+-autoconf-exception; MIT; permissive-autoconf-m4; permissive-autoconf-m4-no-warranty; permissive-configure; permissive-fsf; permissive-makefile-in
 rsync	3.2.8-0ubuntu0.24.04.2	rsync 3.2.8-0ubuntu0.24.04.2	refers to: GPL-3
-rsyslog	8.2312.0-3ubuntu9.7	rsyslog 8.2312.0-3ubuntu9.7	Apache-2.0; BSD-3-clause; GPL-3.0+; GPL-3.0+ and Apache-2.0; LGPL-3.0+; LGPL-3.0+ and Apache-2.0
+rsyslog	8.2312.0-3ubuntu9.8	rsyslog 8.2312.0-3ubuntu9.8	Apache-2.0; BSD-3-clause; GPL-3.0+; GPL-3.0+ and Apache-2.0; LGPL-3.0+; LGPL-3.0+ and Apache-2.0
 screen	4.9.1-1ubuntu1	screen 4.9.1-1ubuntu1	GPL-3+
 sed	4.9-2ubuntu0.24.04.1	sed 4.9-2ubuntu0.24.04.1	BSD-4-clause-UC; BSL-1; GFDL-NIV-1.3+; GPL-3+; GPL-3+ and ISC; ISC; pcre; X11
 sensible-utils	0.0.22	sensible-utils 0.0.22	All-permissive; BSD-2-clause; configure; GPL-2+; installsh
@@ -541,7 +541,7 @@ software-properties-common	0.99.49.4	software-properties 0.99.49.4	GPL-2+; GPL-3
 ssh-import-id	5.11-0ubuntu2.24.04.1	ssh-import-id 5.11-0ubuntu2.24.04.1	GPL-3
 strace	6.8-0ubuntu2	strace 6.8-0ubuntu2	refers to: GPL; LGPL-2.1
 stress-ng	0.17.06-1build1	stress-ng 0.17.06-1build1	GPL-2+
-sudo	1.9.15p5-3ubuntu5.24.04.5	sudo 1.9.15p5-3ubuntu5.24.04.5	BSD-2-Clause; BSD-3-Clause; GPL-2+; ISC; other; public-domain; Zlib
+sudo	1.9.15p5-3ubuntu5.24.04.6	sudo 1.9.15p5-3ubuntu5.24.04.6	BSD-2-Clause; BSD-3-Clause; GPL-2+; ISC; other; public-domain; Zlib
 sysstat	12.6.1-2	sysstat 12.6.1-2	GPL-2+
 systemd	255.4-1ubuntu8.19	systemd 255.4-1ubuntu8.19	CC0-1.0; Expat; GPL-2 with Linux-syscall-note exception; GPL-2+; LGPL-2.1+; public-domain
 systemd-dev	255.4-1ubuntu8.19	systemd 255.4-1ubuntu8.19	CC0-1.0; Expat; GPL-2 with Linux-syscall-note exception; GPL-2+; LGPL-2.1+; public-domain

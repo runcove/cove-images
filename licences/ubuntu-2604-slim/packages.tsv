@@ -157,7 +157,7 @@ libcc1-0	16-20260322-1ubuntu1.1	gcc-16 16-20260322-1ubuntu1.1	refers to: Apache-
 libcom-err2	1.47.2-3ubuntu4	e2fsprogs 1.47.2-3ubuntu4	0BSD; Apache-2; BSD-3-Clause; BSD-3-Clause-Variant; BSD-4-Clause-CMU; Expat; GPL or MIT-US-export; GPL-2; GPL-2+; GPL-2+ with Texinfo exception; ISC; Kazlib; Latex2e; LGPL-2
 libcrypt-dev	1:4.5.1-1	libxcrypt 1:4.5.1-1	refers to: public domain
 libcrypt1	1:4.5.1-1	libxcrypt 1:4.5.1-1	refers to: public domain
-libcryptsetup12	2:2.8.4-1ubuntu4	cryptsetup 2:2.8.4-1ubuntu4	Apache-2.0; CC-BY-SA-4.0; CC0; CC0 or Apache-2.0; GPL-2+; GPL-2+ with OpenSSL exception; GPL-3+; LGPL-2.1+; LGPL-2.1+ with OpenSSL exception; public-domain
+libcryptsetup12	2:2.8.4-1ubuntu4.1	cryptsetup 2:2.8.4-1ubuntu4.1	Apache-2.0; CC-BY-SA-4.0; CC0; CC0 or Apache-2.0; GPL-2+; GPL-2+ with OpenSSL exception; GPL-3+; LGPL-2.1+; LGPL-2.1+ with OpenSSL exception; public-domain
 libctf-nobfd0	2.46-3ubuntu2.2	binutils 2.46-3ubuntu2.2	refers to: GFDL; GPL; LGPL
 libctf0	2.46-3ubuntu2.2	binutils 2.46-3ubuntu2.2	refers to: GFDL; GPL; LGPL
 libcurl3t64-gnutls	8.18.0-1ubuntu2.9	curl 8.18.0-1ubuntu2.9	BSD-4-Clause-UC; curl; curl or ISC; FSFUL; FSFUL or curl; FSFULLR; FSFULLR or GPL-2+ with Libtool exception; GPL-2+ with Autoconf-data exception; GPL-2+ with Libtool exception; GPL-3+ with Autoconf-data exception; ISC; OLDAP-2.8; X11
@@ -321,7 +321,7 @@ libslang2	2.3.3-5ubuntu0.1	slang2 2.3.3-5ubuntu0.1	GPL-2+
 libsm6	2:1.2.6-1build1	libsm 2:1.2.6-1build1	see its copyright file
 libsmartcols1	2.41.3-3ubuntu2.4	util-linux 2.41.3-3ubuntu2.4	BSD-2-clause; BSD-3-clause; BSD-4-clause; BSLA; Expat; GPL-2; GPL-2+; GPL-3+; ISC; LGPL; LGPL-2+; LGPL-2.1+; LGPL-3+; public-domain
 libsodium23	1.0.18-2	libsodium 1.0.18-2	BSD-2-clause; CC0; GPL-2+; ISC; MIT; public-domain
-libsqlite3-0	3.46.1-9ubuntu0.5	sqlite3 3.46.1-9ubuntu0.5	GPL-2+; public-domain
+libsqlite3-0	3.46.1-9ubuntu0.7	sqlite3 3.46.1-9ubuntu0.7	GPL-2+; public-domain
 libss2	1.47.2-3ubuntu4	e2fsprogs 1.47.2-3ubuntu4	0BSD; Apache-2; BSD-3-Clause; BSD-3-Clause-Variant; BSD-4-Clause-CMU; Expat; GPL or MIT-US-export; GPL-2; GPL-2+; GPL-2+ with Texinfo exception; ISC; Kazlib; Latex2e; LGPL-2
 libssh2-1t64	1.11.1-1ubuntu0.26.04.4	libssh2 1.11.1-1ubuntu0.26.04.4	BSD3; ISC
 libssl3t64	3.5.5-1ubuntu3.8	openssl 3.5.5-1ubuntu3.8	Apache-2.0; Artistic; Artistic or GPL-1+; GPL-1+
@@ -522,7 +522,7 @@ python3.14-minimal	3.14.4-1ubuntu0.2	python3.14 3.14.4-1ubuntu0.2	refers to: BSD
 readline-common	8.3-4	readline 8.3-4	GFDL-NIV-1.3+; GPL-2+; GPL-3; GPL-3+; ISC-no-attribution
 rpcsvc-proto	1.4.3-1build1	rpcsvc-proto 1.4.3-1build1	BSD-3-clause; GPL-2+-autoconf-exception; GPL-3+-autoconf-exception; MIT; permissive-autoconf-m4; permissive-autoconf-m4-no-warranty; permissive-configure; permissive-fsf; permissive-makefile-in
 rsync	3.5.2+ds1-2ubuntu0.26.04.1	rsync 3.5.2+ds1-2ubuntu0.26.04.1	FSF-unlimited; FSFULLR; GPL-2; GPL-2+; GPL-3; GPL-3 with Autoconf-data exception; GPL-3 with OpenSSL-xxhash exception; GPL-3+; GPL-3+ and public-domain; GPL-3+ with OpenSSL-xxhash exception; ISC; PostgreSQL; public-domain; snprintf
-rsyslog	8.2512.0-1ubuntu4.5	rsyslog 8.2512.0-1ubuntu4.5	Apache-2.0; BSD-3-clause; GPL-3.0+; GPL-3.0+ and Apache-2.0; LGPL-3.0+; LGPL-3.0+ and Apache-2.0
+rsyslog	8.2512.0-1ubuntu4.6	rsyslog 8.2512.0-1ubuntu4.6	Apache-2.0; BSD-3-clause; GPL-3.0+; GPL-3.0+ and Apache-2.0; LGPL-3.0+; LGPL-3.0+ and Apache-2.0
 rust-coreutils	0.10.0-1ubuntu2~26.04.2	rust-coreutils 0.10.0-1ubuntu2~26.04.2	Apache-2.0; CC-BY-4.0; MIT; MIT or Apache-2.0; permissive
 screen	4.9.1-3ubuntu2	screen 4.9.1-3ubuntu2	GPL-3+
 sed	4.9-2ubuntu1	sed 4.9-2ubuntu1	BSD-4-clause-UC; BSL-1; GFDL-NIV-1.3+; GPL-3+; GPL-3+ and ISC; ISC; pcre; X11
@@ -534,7 +534,7 @@ software-properties-common	0.120.2	software-properties 0.120.2	GPL-2+; GPL-3; LG
 ssh-import-id	5.11-0ubuntu4	ssh-import-id 5.11-0ubuntu4	GPL-3
 strace	6.19+ds-0ubuntu5	strace 6.19+ds-0ubuntu5	BSD-2-Clause; BSD-3-Clause; Expat; GPL-2; GPL-2.0 with Linux-syscall-note exception; ISC; LGPL-2.1+; LGPL-2.1+ with Linux-syscall-note exception
 stress-ng	0.20.01-1	stress-ng 0.20.01-1	GPL-2+
-sudo	1.9.17p2-1ubuntu3.3	sudo 1.9.17p2-1ubuntu3.3	BSD-2-Clause; BSD-3-Clause; GPL-2+; ISC; other; public-domain; Zlib
+sudo	1.9.17p2-1ubuntu3.4	sudo 1.9.17p2-1ubuntu3.4	BSD-2-Clause; BSD-3-Clause; GPL-2+; ISC; other; public-domain; Zlib
 sudo-common	1.2ubuntu	sudo-common 1.2ubuntu	GPL-2+; ISC
 sudo-rs	0.2.13-0ubuntu1.3	rust-sudo-rs 0.2.13-0ubuntu1.3	Apache-2.0; Apache-2.0 or MIT; MIT
 sysstat	12.7.7-0ubuntu2	sysstat 12.7.7-0ubuntu2	GPL-2+

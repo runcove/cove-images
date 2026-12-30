@@ -22,7 +22,8 @@ Ubuntu 24.04, small, for those who need this older release: its own kernel (6.8)
 own image based on Ubuntu, not one of Canonical's. Ubuntu repairs the release until spring 2029. That promise is for its
 packages from *main*. Those from *universe*, such as neovim, are repaired less reliably.
 
-**State:** not out yet.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2404-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2404-slim).
 
 ### `cove-debian-13-slim`
 
@@ -47,7 +48,8 @@ image has. It leaves minor weaknesses open, and it has given up on some packages
 brings out no more collected updates (12.15 of July 2026 was the last). So more known weaknesses stay in than in Debian 13.
 Take Debian 13 unless something of yours needs Debian 12.
 
-**State:** not out yet.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-debian-12-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-debian-12-slim).
 
 ### `cove-fedora-44-slim`
 
@@ -148,8 +150,8 @@ With [cosign](https://github.com/sigstore/cosign) 3:
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
         --certificate-identity https://github.com/<owner>/<repository>/.github/workflows/publish.yml@refs/heads/main
 
-Take the owner and repository from the address of this page, not from an image's description. `<name>` is
-`cove-ubuntu-2604-slim`, `cove-debian-13-slim` or `cove-fedora-44-slim`. Always use the checksum: a label can be moved.
+Take the owner and repository from the address of this page, not from an image's description. `<name>` is the image's name
+above, for instance `cove-ubuntu-2604-slim`. Always use the checksum: a label can be moved.
 
 ## What isn't there yet
 
