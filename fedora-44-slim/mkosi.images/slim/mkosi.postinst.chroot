@@ -3,12 +3,15 @@
 # In this layer, as the initrd takes a while.
 set -euo pipefail
 cp -r --no-preserve=ownership "$SRCDIR/shared/rpm/tree/." /
+# The kernel's package has put a pair and a boot loader's entry there already, in places that a VM's upgrades don't renew.
+find /boot -mindepth 1 -delete
 for dir in /usr/lib/modules/*/; do
     k="$(basename "$dir")"
-    rm -rf /boot/*"${k:?}"*
     kernel-install add "$k" "$dir/vmlinuz"
     [[ -s /boot/vmlinuz-$k && -s /boot/initramfs-$k.img ]] || { echo "no kernel and initrd for $k in /boot" >&2; exit 1; }
     initrd="$(lsinitrd "/boot/initramfs-$k.img")"
     [[ "$initrd" == *virtio_blk.ko* || -n "$(grep virtio_blk "$dir/modules.builtin")" ]] || { echo "the initrd of $k has no driver for the disk" >&2; exit 1; }
     [[ "$initrd" != *lib/dracut/hostonly-files* ]] || { echo "the initrd of $k is made for one machine" >&2; exit 1; }
 done
+extra="$(find /boot ! -type d ! -name 'vmlinuz-*' ! -name 'initramfs-*.img')"
+[[ -z "$extra" ]] || { echo "more than a kernel and its initrd in /boot: $extra" >&2; exit 1; }
