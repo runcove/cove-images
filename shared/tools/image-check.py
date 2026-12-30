@@ -22,6 +22,7 @@ there. The image is refused when it holds:
 It is also refused:
   - when /etc/hosts has no 127.0.1.1 line, where cove-agent writes the VM's name;
   - when it holds a kernel module of ZFS (zfs or spl), which the recipe deletes;
+  - when mkosi put SSH units of its own into it;
   - when AppArmor's compiled profiles are missing, or are not for the kernel of apparmor-features;
   - in an image with SELinux: when it isn't enforcing, or a file has no label;
   - when a file or link of --expect (gen-inputs.py: the emergency console, sshd, the version, the
@@ -275,6 +276,8 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive
             wrong.append(f"{path!r} is an SSH host key")
         elif ZFS.fullmatch(name):
             wrong.append(f"{path!r} is a kernel module of ZFS")
+        elif name == "80-mkosi-ssh.preset":
+            wrong.append(f"{path!r} comes with SSH units of mkosi's own")
     if len(accounts) != 2 or not any(line.startswith("root:") for line in accounts["passwd"]):
         raise Unreadable("/etc/passwd or /etc/shadow is missing, or has no root")
 
