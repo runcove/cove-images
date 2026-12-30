@@ -1,13 +1,12 @@
 # Cove images
 
-The recipes of the small ("slim") Ubuntu 26.04 and Debian 13 images for [cove](https://runcove.dev) VMs.
+The recipes of the Ubuntu 26.04 and Debian 13 images for [cove](https://runcove.dev) VMs: a small one ("slim") and
+a large one of each. The small ones are out, [the large ones not yet](#the-large-images).
 
 An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
 the system's base, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
 an SSH server that takes keys only, and cove's guest agent. It has **no** SSH key, password or login
 besides root, which is locked: cove adds your key when it makes a VM.
-
-The coding agents and browsers of the large images: [shared/large/AGENTS-AND-BROWSERS.md](shared/large/AGENTS-AND-BROWSERS.md).
 
 ## The images
 
@@ -30,7 +29,7 @@ repaired by then, and [a VM needs regular updates](#updates).
 **State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-slim`. Anybody can fetch it without a login. All dates and
 checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-slim).
 
-### Both
+### Both small images
 
 - The public address has `cove-` in front. Inside, and in cove, the name goes without it: `ubuntu-2604-slim`.
 - They have the same tools and settings. Their packages differ where Ubuntu and Debian do.
@@ -42,7 +41,62 @@ checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/
 
 See also [What isn't there yet](#what-isnt-there-yet).
 
-## Build it
+## The large images
+
+`cove-debian-13-large` and `cove-ubuntu-2604-large` are the small images with more on top. Like those, they are cove's own,
+based on Debian and Ubuntu, and not made, approved or endorsed by either.
+
+**State:** not out yet. They will be for x86-64 only.
+
+| | Debian 13, large | Ubuntu 26.04, large |
+|---|---|---|
+| To download | about 2.6 GB | about 3.2 GB |
+| The disk, of which in use | 9.2 GB, 7.5 GB | 10.7 GB, 8.8 GB |
+
+The same in both, unless it says otherwise:
+
+- **Languages:** Python 3.15, Node 26 with pnpm, Bun, Go, and Rust with clippy, rustfmt and rust-analyzer.
+- **Containers:** `docker` with buildx, `podman`, `buildah`, `skopeo`; `docker compose` in Ubuntu's only. Docker starts when
+  it is first called.
+- **Command-line tools:** `kubectl`, `helm`, `k9s`, OpenTofu (`tofu`), `act`, `lazygit`, `just`, `hyperfine`, `watchexec`, `git-lfs`.
+- **Media:** `ffmpeg` and ImageMagick.
+- **A desktop,** Xfce, with a viewer for the browser on your own machine. It is off until somebody runs `cove-desktop on`.
+- **Coding agents:** Codex, Gemini CLI, Goose and pi; agent-browser and agent-desktop, with which an agent uses a browser and the desktop.
+- **The shell names the package of a command that isn't there,** also without a network (`command-not-found`). On Debian
+  its data is as old as the image: `apt update` leaves out the 80 MB it is made from, unless you remove
+  `/etc/apt/apt.conf.d/60cove-no-contents`.
+
+### Not inside: fetched on the first call
+
+**Claude Code, Junie, Crush, OpenCode, Playwright's Chromium and Firefox are not in the images.** Only their commands are. The
+first call of one says what it fetches, from which address and under whose terms, fetches it from there, checks
+it and runs it. [The list](shared/large/AGENTS-AND-BROWSERS.md#not-in-the-image-fetched-from-the-maker-on-the-first-call)
+has each one's maker, address, check and terms.
+
+### Not there at all
+
+- **Aider:** its newest release (0.86.2, February 2026) pins Python libraries with known weaknesses. It comes back once a
+  release no longer does.
+- **dive,** which shows the layers of a container image.
+
+### Known weaknesses
+
+**Programs that come in packages of Debian or Ubuntu can have known weaknesses, some of them critical.** `docker`, `podman`
+and the other container tools are among them. The scan before an image comes out leaves such a program out, if its file
+belongs to a package and is unchanged: its repair comes from the distribution, not from here. Debian says that
+packages written in Go get only limited security support. [Update a VM regularly](#updates) to get what has been repaired.
+
+Everything else is scanned, and a serious weakness that has a repair stops the build. The exceptions, each with its reason, are in
+[.grype.yaml](.grype.yaml) and [shared/large/grype.yaml](shared/large/grype.yaml).
+
+### How they are built
+
+`shared/large/fetch-base.sh` fetches the published small image and checks its signature. `shared/large/layer.sh` puts the stages in
+`shared/large/stages/` on top, in a container and without root, and `shared/large/pack.sh` packs the result.
+[build-large.yml](.github/workflows/build-large.yml) has the exact commands. Every download has its version and checksum in
+`shared/large/pins/` or beside its stage.
+
+## Build a small image
 
 On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/subgid`, with about
 15 GB free. No VM, no KVM and no root is needed.
@@ -99,6 +153,12 @@ That doesn't reach the programs that aren't packages of Ubuntu or Debian:
   days old.
 - **uv, its Python, pip, invoke and Vault** stay as they are in the image. A newer image brings newer ones.
 
+In the large images also:
+
+- **Rust:** `sudo rustup update`.
+- **The coding agents and the desktop's viewer** stay as they are in the image, and so do most programs fetched on the first call.
+  [Which ones don't](shared/large/AGENTS-AND-BROWSERS.md), and what that means for the browsers, stands with their list.
+
 ## Check an image
 
 Each image is signed by this repository's `publish.yml` on `main`, with GitHub's identity and no stored key.
@@ -111,29 +171,22 @@ With [cosign](https://github.com/sigstore/cosign) 3:
 Take the owner and repository from the address of this page, not from an image's description. `<name>` is
 `cove-ubuntu-2604-slim` or `cove-debian-13-slim`. Always use the checksum: a label can be moved.
 
-## The large images
-
-They add programs of the distribution such as `docker` and `podman`: these programs, and the security updates for them,
-come from the distribution, and Debian says that packages written in Go get only limited security support.
-
-The shell says which package has a command that isn't there, also without a network (`command-not-found`). On Debian
-its data is as old as the image: `apt update` leaves out the 80 MB it is made from, unless you remove
-`/etc/apt/apt.conf.d/60cove-no-contents`.
+The large images will be signed by another file: for them, `publish-large.yml` takes the place of `publish.yml` in the line above.
 
 ## What isn't there yet
 
 - A cove release that fetches these images from the registry.
-- Images for ARM, the large images with coding agents and a desktop, and other distributions.
-- Aider: its newest release (0.86.2, February 2026) pins Python libraries with known weaknesses. It comes back once a
-  release no longer does.
+- The [large images](#the-large-images) in the registry. Their recipe is here.
+- Images for ARM, and other distributions.
 - A build that gives the same bytes on every machine.
 
 ## Licence
 
 Apache License 2.0 for the recipe ([LICENSE](LICENSE), [NOTICE](NOTICE)). The software in an image has its own
-licences: [LICENCES.md](LICENCES.md) names those with a condition to know.
+licences: [LICENCES.md](LICENCES.md) names those with a condition to know, and
+[shared/large/LICENCES.md](shared/large/LICENCES.md) those that the large images add.
 
-**One program in the images is not open source: HashiCorp Vault** (the command `vault`), under the
+**One program in all the images is not open source: HashiCorp Vault** (the command `vault`), under the
 [Business Source License 1.1](https://github.com/hashicorp/vault/blob/v2.2.3/LICENSE). You may use it, in production
 too, and pass it on together with its licence text. You may not offer it to others in competition with the
 vendor's paid versions. [LICENCES.md](LICENCES.md#hashicorp-vault-is-not-open-source) says more.
