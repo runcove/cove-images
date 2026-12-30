@@ -1,6 +1,6 @@
 # Cove images
 
-The recipes of the small ("slim") Ubuntu 26.04 and Debian 13 images for [cove](https://runcove.dev) VMs.
+The recipes of the small ("slim") Ubuntu 26.04, Ubuntu 24.04 and Debian 13 images for [cove](https://runcove.dev) VMs.
 
 An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
 the system's base, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
@@ -16,6 +16,14 @@ Ubuntu 26.04, small. It is cove's own image based on Ubuntu, not one of Canonica
 **State:** out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2604-slim`. Anybody can fetch it without a login. All dates and
 checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2604-slim).
 
+### `cove-ubuntu-2404-slim`
+
+Ubuntu 24.04, small, for those who need this older release: its own kernel (6.8), Python 3.12 and OpenSSH 9.6. It is cove's
+own image based on Ubuntu, not one of Canonical's. Ubuntu repairs the release until spring 2029. That promise is for its
+packages from *main*. Those from *universe*, such as neovim, are repaired less reliably.
+
+**State:** not out yet.
+
 ### `cove-debian-13-slim`
 
 **Debian** 13, small, with Debian's normal kernel. It is cove's own image based on Debian. It is not part of Debian,
@@ -28,10 +36,10 @@ repaired by then, and [a VM needs regular updates](#updates).
 **State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-slim`. Anybody can fetch it without a login. All dates and
 checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-slim).
 
-### Both
+### All of them
 
 - The public address has `cove-` in front. Inside, and in cove, the name goes without it: `ubuntu-2604-slim`.
-- They have the same tools and settings. Their packages differ where Ubuntu and Debian do.
+- They have the same tools and settings. Their packages differ where the systems do.
 - One program in them is [not open source](LICENCES.md#hashicorp-vault-is-not-open-source).
 - **A VM asks Cloudflare's public name servers, `1.1.1.1` and `1.0.0.1`,** when the settings of its cove server name none.
   To use others for all VMs, set `dns_servers = ["<address>"]` under `[network]` in the server's `cove.toml`. For one VM, change
@@ -50,7 +58,7 @@ On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/sub
         --agent agent/cove-agent --agent-version <x.y.z> --agent-notices agent \
         --cove-version <x.y.z> --state <folder>
 
-- **`<image>`** is the name of a folder here: `ubuntu-2604-slim` or `debian-13-slim`.
+- **`<image>`** is the name of a folder here: `ubuntu-2604-slim`, `ubuntu-2404-slim` or `debian-13-slim`.
 - **`--agent` is cove's guest agent, only from a published cove release.** `shared/tools/agent.sh` gets it, with that
   release's `NOTICE`, `LICENSE` and `THIRD-PARTY-NOTICES`, from the addresses or the folder in `agent.env`, and
   compares every checksum. The agent runs as root in every VM.
@@ -90,6 +98,11 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 
 **A VM made from one of these images does not update itself.** The system's automatic updates are switched off, and nothing
 takes their place. Run `sudo apt update && sudo apt full-upgrade` in it regularly.
+
+**In Ubuntu 24.04, one more command after each new kernel,** before the VM is stopped. Its normal kernel keeps the module for
+compressed swap in a package of its own, which no update brings. Without it the VM has no swap after its next start:
+
+    sudo apt install "linux-modules-extra-$(ls -v /usr/lib/modules | tail -n 1)"
 
 That doesn't reach the programs that aren't packages of Ubuntu or Debian:
 

@@ -43,6 +43,8 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+~_-]*")
 ARCHIVES = {
     "ubuntu-2604-slim": ("https://snapshot.ubuntu.com/ubuntu", None, "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
                          ("resolute", "resolute-updates", "resolute-security"), ("main", "universe"), "Suite"),
+    "ubuntu-2404-slim": ("https://snapshot.ubuntu.com/ubuntu", None, "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
+                         ("noble", "noble-updates", "noble-security"), ("main", "universe"), "Suite"),
     "debian-13-slim": ("https://snapshot.debian.org/archive/debian", "https://snapshot.debian.org/archive/debian-security",
                        "/usr/share/keyrings/debian-archive-keyring.gpg",
                        ("trixie", "trixie-updates", "trixie-security"), ("main",), "Codename"),
