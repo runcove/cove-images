@@ -55,7 +55,8 @@ class Workflows(unittest.TestCase):
     def test_every_image_has_its_lists_and_texts(self):
         readme = (ROOT / "README.md").read_text()
         for f in FOLDERS:
-            for name in ("packages.tsv", "built-in-sources.tsv"):
+            # RPM packages don't say what is built into them.
+            for name in ("packages.tsv", *(() if (ROOT / f / "packages.lock").exists() else ("built-in-sources.tsv",))):
                 self.assertTrue((ROOT / "licences" / f / name).is_file(), f"licences/{f}/{name}")
             self.assertIn(f"\n### `cove-{f}`\n", readme)
             env = dict(re.findall(r'^(IMAGE_\w+)="?(.*?)"?$', (ROOT / f / "image.env").read_text(), re.M))

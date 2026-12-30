@@ -18,7 +18,7 @@ for repo in RELEASE_REPO UPDATES_REPO; do
 done
 dnf5 -y --installroot="$T/root" --use-host-config --releasever="$OS_VERSION" --forcearch=x86_64 \
     --setopt=reposdir="$T/repos" --setopt=cachedir="$T/cache" --setopt=system_cachedir="$T/cache" --setopt=excludepkgs="$exclude" \
-    --setopt=pluginpath="$T" --setopt=varsdir="$T" install --downloadonly basesystem "${names[@]}" >&2
+    --setopt=plugins=0 --setopt=varsdir="$T" install --downloadonly basesystem "${names[@]}" >&2
 mapfile -t files < <(find "$T/cache" -name '*.rpm')
 [[ ${#files[@]} -gt 100 ]] || { echo "lock: only ${#files[@]} packages" >&2; exit 1; }
 "$HERE/check-signatures.sh" "$IMAGE" "${files[@]}"

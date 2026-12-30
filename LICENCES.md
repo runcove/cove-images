@@ -1,22 +1,25 @@
 # Licences of what is in the images
 
 The recipe in this repository is under the Apache License 2.0. An image holds software of others.
-Each text is in the image itself. What follows holds for both images, unless it names one:
+Each text is in the image itself. What follows holds for every image, unless it names one:
 
 | Where in the image | What |
 |---|---|
 | `/usr/share/doc/<package>/copyright` | every Ubuntu or Debian package |
+| `/usr/share/licenses/<package>/` | the licence texts of Fedora's packages |
 | `/usr/share/doc/cove-tools/` | every program that is not a package, with its source's address |
 | `/usr/share/doc/cove-tools/libraries.txt.xz` | the libraries built into the 19 Go and Rust programs: a line for each, and every text once (read it with `xzless`) |
 | `/usr/share/doc/cove-box/` | the guest agent's notices, the source offer (`SOURCES`), and every package with its exact version and source (`packages.tsv`) |
 
 The complete lists are [licences/ubuntu-2604-slim/packages.tsv](licences/ubuntu-2604-slim/packages.tsv) (592 packages),
 [licences/debian-13-slim/packages.tsv](licences/debian-13-slim/packages.tsv) (537 packages), both with the archive of
-26 December 2026, and [licences/downloads.tsv](licences/downloads.tsv) (25 programs from elsewhere, the same in both
-images). `licences/list.py` makes the first two from an image.
+26 December 2026, [licences/fedora-44-slim/packages.tsv](licences/fedora-44-slim/packages.tsv) (@N@ packages of
+30 December 2026), and [licences/downloads.tsv](licences/downloads.tsv) (25 programs from elsewhere, the same in all
+images). `licences/list.py` makes the first three from an image.
 
 [licences/program-sources.tsv](licences/program-sources.tsv) has the source of the programs under or with a
-copyleft licence (`bat`, `delta`, `eza`, `mise`); `licences/sources.py` keeps a copy of it beside those of the packages.
+copyleft licence (`bat`, `delta`, `eza`, `mise`); `licences/sources.py` keeps a copy of it beside those of the packages,
+and `licences/rpm-sources.py` does so for Fedora.
 
 ## Libraries inside the Go and Rust programs
 
@@ -55,6 +58,7 @@ nothing in the image needs it.
 |---|---|---|---|
 | **Ubuntu as a whole** | Canonical's policy for its trademarks | Packages are unchanged except for the two deleted ZFS modules (below), but the selection and configuration are not Ubuntu's own image. The policy asks for Canonical's approval when a modified version is passed on under the name Ubuntu | [the policy](https://canonical.com/legal/intellectual-property-policy) |
 | **Debian as a whole** | Debian's policy for its trademarks | Packages are unchanged, but the selection and configuration are cove's own. The policy allows true statements about Debian and asks for a clear word that this is not Debian's own. It also has rules for the name of a product | [the policy](https://www.debian.org/trademark) |
+| **Fedora as a whole** | Fedora's guidelines for its trademarks | Packages are unchanged, but the selection and configuration are cove's own. The image's description says that it is based on Fedora, and not made or endorsed by the Fedora Project | [the guidelines](https://docs.fedoraproject.org/en-US/legal/trademarks/) |
 | **eza** | EUPL 1.2 | Copyleft: whoever passes it on says where its source is. `/usr/share/doc/cove-tools/licences.tsv` does | its licence text |
 | **`ansi_colours` in bat and delta, a shell script in mise** | LGPL 3.0 | Copyleft for that part: whoever passes it on says where its source is, and a user may change it and build the program again. The source of all three programs is open; `licences.tsv` and `libraries.txt.xz` give the addresses | their licence texts |
 | **HashiCorp Vault** | Business Source License 1.1 | Not open source, see above | its licence text |
@@ -65,10 +69,11 @@ nothing in the image needs it.
 Of Ubuntu's archive the components *restricted* and *multiverse* are switched off for the build. The two that
 are on, *main* and *universe*, hold software that is free and may be passed on
 ([Ubuntu's definition](https://wiki.ubuntu.com/Repositories)). Of Debian's archive only *main* is on: free software
-([Debian's definition](https://www.debian.org/social_contract#guidelines)). A coding agent or a browser is in neither image.
+([Debian's definition](https://www.debian.org/social_contract#guidelines)). Fedora's own repositories hold only software under
+[licences that Fedora allows](https://docs.fedoraproject.org/en-US/legal/allowed-licenses/). A coding agent or a browser is in none of the images.
 
 **The ZFS kernel module** is not included. It is open source (CDDL 1.0), but whether it may be passed on together
-with the GPL kernel is disputed. Debian's kernel comes without it. Ubuntu's kernel needs its package (`linux-main-modules-zfs`), so that package is
+with the GPL kernel is disputed. Debian's and Fedora's kernels come without it. Ubuntu's kernel needs its package (`linux-main-modules-zfs`), so that package is
 listed as installed, and the build deletes its two modules, `zfs` and `spl`. A kernel update inside a VM brings
 Ubuntu's own copy back.
 
@@ -81,5 +86,7 @@ Ubuntu's own copy back.
 - C code inside a Rust library is covered by the licence files in that library's package, not checked file by
   file. The same goes for a notice that stands only in a source file.
 - The syntax definitions and themes inside bat and delta: `bat --acknowledgements` shows theirs.
-- `packages.tsv` gives the licences that a copyright file names. The file itself is what counts:
+- **Software built into Fedora's packages from other packages** (static libraries, those of Rust and Go for example): RPM keeps
+  no list of it. The License field of a package covers it too, and that is what `packages.tsv` has.
+- `packages.tsv` gives the licences that a copyright file names (for Fedora, the License field). The file itself is what counts:
   "refers to" and "see its copyright file" mean that it is free text and was not sorted by the script.

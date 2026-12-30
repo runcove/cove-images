@@ -1,2 +1,6 @@
-# Packages that others only recommend, and that a VM has no use for.
+# Packages that others only recommend, and that a VM has no use for: files for real hardware, a boot loader
+# (cove starts the kernel directly), and the whole of Node.js, which neovim's parser generator recommends.
 linux-firmware*
+grubby
+grub2-*
+nodejs*

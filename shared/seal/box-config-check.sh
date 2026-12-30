@@ -7,6 +7,7 @@
 #     writes each VM's at run time), as the Mac box's seal does;
 #   - no apt source names a host outside the distro's and the tools' public ones (PUBLIC_HOSTS
 #     below), and no apt option sets a proxy;
+#   - the same for dnf's sources and options;
 #   - no pip, uv, npm, pnpm, yarn, bun, cargo, mise or docker config, in /etc, /root, /etc/skel or
 #     a home, names a URL on a host outside PUBLIC_HOSTS, sets a proxy, or names a registry mirror;
 #   - no proxy variable (http_proxy, https_proxy, ftp_proxy, all_proxy, any case) is set in /etc,
@@ -54,6 +55,9 @@ check_keys() { # <file> <label>
     fail "$2 sets a proxy, a mirror or another index"
   fi
 }
+
+# dnf
+for f in "$R"/etc/yum.repos.d/* "$R"/etc/dnf/dnf.conf "$R"/etc/dnf/*/*; do check_hosts "$f" "${f#"$R"}"; check_keys "$f" "${f#"$R"}"; done
 
 # apt
 for f in "$R/etc/apt/sources.list" "$R"/etc/apt/sources.list.d/*; do check_hosts "$f" "${f#"$R"}"; done
