@@ -82,8 +82,8 @@ has each one's maker, address, check and terms.
 ### Known weaknesses
 
 **Programs that come in packages of Debian or Ubuntu can have known weaknesses, some of them critical.** `docker`, `podman`
-and the other container tools are among them. The scan before an image comes out leaves such a program out, if its file
-belongs to a package and is unchanged: its repair comes from the distribution, not from here. Debian says that
+and the other container tools are among them. The scan before an image comes out leaves out what it finds inside such a program, if
+the file belongs to a package and is unchanged: its repair comes from the distribution, not from here. Debian says that
 packages written in Go get only limited security support. [Update a VM regularly](#updates) to get what has been repaired.
 
 Everything else is scanned, and a serious weakness that has a repair stops the build. The exceptions, each with its reason, are in
