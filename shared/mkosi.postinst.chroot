@@ -18,8 +18,16 @@ rm -f /etc/systemd/system/dbus-org.freedesktop.resolve1.service
 for unit in systemd-resolved-monitor.socket systemd-resolved-varlink.socket; do
     [[ ! -e /usr/lib/systemd/system/$unit ]] || systemctl disable "$unit" >/dev/null
 done
-systemctl enable cove-agent.socket cove-agent.service cove-journald-machineid-refresh.service \
+# cove-agent takes its sockets from systemd from version 254 on; with an older one it opens them itself.
+agent=(cove-agent.socket cove-agent.service)
+if [[ "$(systemctl --version | awk 'NR == 1 { print int($2) }')" -lt 254 ]]; then
+    agent=(cove-agent.service)
+    rm /etc/systemd/system/cove-agent.socket
+fi
+systemctl enable "${agent[@]}" cove-journald-machineid-refresh.service \
     fstrim.timer ssh.service systemd-timesyncd.service >/dev/null
+# Debian 12 has its units in /lib, which leads to the same place: the link is written as everywhere else.
+ln -sfn /usr/lib/systemd/system/systemd-timesyncd.service /etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service
 systemctl unmask fstrim.service fstrim.timer >/dev/null 2>&1 || true
 # Ubuntu's cloud image turns networkd on; its package does not. These three links are what the
 # cloud image has: `systemctl enable` would turn on four more units with it.

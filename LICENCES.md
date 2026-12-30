@@ -12,7 +12,8 @@ Each text is in the image itself. What follows holds for both images, unless it 
 
 The complete lists are [licences/ubuntu-2604-slim/packages.tsv](licences/ubuntu-2604-slim/packages.tsv) (592 packages),
 [licences/ubuntu-2404-slim/packages.tsv](licences/ubuntu-2404-slim/packages.tsv) (596 packages),
-[licences/debian-13-slim/packages.tsv](licences/debian-13-slim/packages.tsv) (537 packages), all with the archive of
+[licences/debian-13-slim/packages.tsv](licences/debian-13-slim/packages.tsv) (537 packages),
+[licences/debian-12-slim/packages.tsv](licences/debian-12-slim/packages.tsv) (540 packages), all with the archive of
 26 December 2026, and [licences/downloads.tsv](licences/downloads.tsv) (25 programs from elsewhere, the same in all
 images). `licences/list.py` makes the others from an image.
 
@@ -62,7 +63,8 @@ nothing in the image needs it.
 | **Libraries under MPL 2.0** in several programs | MPL 2.0 | Whoever passes them on says where their source is. `libraries.txt.xz` does | their licence texts |
 | **GPL and LGPL packages**, the kernel among them | GPL, LGPL | Whoever passes them on offers the source. `SOURCES` in the image is that offer, for the packages and for other source that is built into them; `built-in-sources.tsv`, beside each image's `packages.tsv`, lists the latter, and `licences/sources.py` downloads it too | their copyright files |
 
-**Firmware:** none. No firmware or microcode package is installed. **Proprietary drivers:** none.
+**Firmware:** none, but for Debian 12: its kernel brings the package `firmware-linux-free`, small free firmware with its
+source. No microcode package is installed. **Proprietary drivers:** none.
 Of Ubuntu's archive the components *restricted* and *multiverse* are switched off for the build. The two that
 are on, *main* and *universe*, hold software that is free and may be passed on
 ([Ubuntu's definition](https://wiki.ubuntu.com/Repositories)). Of Debian's archive only *main* is on: free software
@@ -76,7 +78,7 @@ Ubuntu's own copy back.
 
 ## What the lists do not cover
 
-- **`systemd-zram-generator` in Ubuntu 24.04** is a Rust program, and that release names only two of the
+- **`systemd-zram-generator` in Ubuntu 24.04 and Debian 12** is a Rust program, and these releases name only two of the
   sources built into it. `built-in-sources.tsv` has those two; the package's copyright file is what there is for the rest.
 - **btop and fastfetch** (C and C++), **the Python that uv installs**, **pip** and **invoke** have libraries built
   in. The image carries the licence of each program, not of every library inside it.

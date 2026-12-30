@@ -1,0 +1,7 @@
+# Used only while mkosi builds. With a snapshot, mkosi itself reads only the release and its
+# security updates. The date is Snapshot= in ../../../../mkosi.conf.
+Types: deb
+URIs: https://snapshot.debian.org/archive/debian/20261226T100000Z
+Suites: bookworm-updates
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg

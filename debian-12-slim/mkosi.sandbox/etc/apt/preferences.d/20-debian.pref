@@ -1,0 +1,5 @@
+Explanation: Used only while mkosi builds. cron recommends a mail server, and Debian's is exim. A VM
+Explanation: with the image has no use for one, and Ubuntu's image has none either.
+Package: exim4 exim4-* default-mta bsd-mailx postfix msmtp-mta dma nullmailer opensmtpd courier-mta citadel-server esmtp-run sendmail-bin ssmtp masqmail xmail lsb-invalid-mta
+Pin: release *
+Pin-Priority: -1

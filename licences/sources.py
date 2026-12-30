@@ -48,6 +48,9 @@ ARCHIVES = {
     "debian-13-slim": ("https://snapshot.debian.org/archive/debian", "https://snapshot.debian.org/archive/debian-security",
                        "/usr/share/keyrings/debian-archive-keyring.gpg",
                        ("trixie", "trixie-updates", "trixie-security"), ("main",), "Codename"),
+    "debian-12-slim": ("https://snapshot.debian.org/archive/debian", "https://snapshot.debian.org/archive/debian-security",
+                       "/usr/share/keyrings/debian-archive-keyring.gpg",
+                       ("bookworm", "bookworm-updates", "bookworm-security"), ("main",), "Codename"),
 }
 
 

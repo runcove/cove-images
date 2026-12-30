@@ -1,6 +1,6 @@
 # Cove images
 
-The recipes of the small ("slim") Ubuntu 26.04, Ubuntu 24.04 and Debian 13 images for [cove](https://runcove.dev) VMs.
+The recipes of the small ("slim") Ubuntu 26.04, Ubuntu 24.04, Debian 13 and Debian 12 images for [cove](https://runcove.dev) VMs.
 
 An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
 the system's base, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
@@ -36,6 +36,19 @@ repaired by then, and [a VM needs regular updates](#updates).
 **State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-slim`. Anybody can fetch it without a login. All dates and
 checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-slim).
 
+### `cove-debian-12-slim`
+
+**Debian** 12, small, for those who need this older release: its own kernel (6.1), Python 3.11 and OpenSSH 9.2. It is cove's
+own image based on Debian. It is not part of Debian, and not made or endorsed by the Debian project.
+
+**Debian's security team no longer looks after this release.** Since June 2026 another group does,
+[Debian LTS](https://wiki.debian.org/LTS), until 30 June 2028. Its repairs come through the same address as before, which the
+image has. It leaves minor weaknesses open, and it has given up on some packages, none of which is in this image. Debian
+brings out no more collected updates (12.15 of July 2026 was the last). So more known weaknesses stay in than in Debian 13.
+Take Debian 13 unless something of yours needs Debian 12.
+
+**State:** not out yet.
+
 ### All of them
 
 - The public address has `cove-` in front. Inside, and in cove, the name goes without it: `ubuntu-2604-slim`.
@@ -58,7 +71,7 @@ On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/sub
         --agent agent/cove-agent --agent-version <x.y.z> --agent-notices agent \
         --cove-version <x.y.z> --state <folder>
 
-- **`<image>`** is the name of a folder here: `ubuntu-2604-slim`, `ubuntu-2404-slim` or `debian-13-slim`.
+- **`<image>`** is the name of a folder here: `ubuntu-2604-slim`, `ubuntu-2404-slim`, `debian-13-slim` or `debian-12-slim`.
 - **`--agent` is cove's guest agent, only from a published cove release.** `shared/tools/agent.sh` gets it, with that
   release's `NOTICE`, `LICENSE` and `THIRD-PARTY-NOTICES`, from the addresses or the folder in `agent.env`, and
   compares every checksum. The agent runs as root in every VM.
