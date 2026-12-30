@@ -25,7 +25,7 @@ The command is there. Its first call says what it fetches, from where and under 
 | `junie` | JetBrains | 4171.6, `github.com/JetBrains/junie` | SHA-256; JetBrains signs nothing for it | [JetBrains' terms](https://www.jetbrains.com/legal/docs/terms/jetbrains-ai-service/) |
 | `crush` | Charmbracelet | 1.2.1, `github.com/charmbracelet/crush` | SHA-256, on the list that Charmbracelet's release workflow signed (checked when the image is built) | [FSL-1.1-MIT](https://github.com/charmbracelet/crush/blob/v1.2.1/LICENSE.md) |
 | `opencode` | Anomaly | 1.19.6, `github.com/anomalyco/opencode` | SHA-256; Anomaly signs nothing for it | [MIT](https://github.com/anomalyco/opencode/blob/v1.19.6/LICENSE) |
-| `chromium`, `chromium-headless-shell` | Google, served by Playwright | 158.0.8127.18, `cdn.playwright.dev` | SHA-256 | [Google Chrome's terms](https://www.google.com/chrome/terms/) |
+| `chromium`, `chromium-headless-shell` | Google, served by Playwright | 161.0.8219.4, `cdn.playwright.dev` | SHA-256 | [Google Chrome's terms](https://www.google.com/chrome/terms/) |
 | `firefox`, also the desktop's Web Browser | Mozilla | the current one, at least 162.0, `archive.mozilla.org` | Mozilla's signature on its list of SHA-256 checksums | [Firefox's terms](https://www.mozilla.org/about/legal/terms/firefox/) |
 
 - **Who gets it:** what root fetches is in `/opt/cove/first-call`, for every user. What another user fetches is in that user's
@@ -39,6 +39,7 @@ The command is there. Its first call says what it fetches, from where and under 
   somebody installs one in its maker's own way. For a browser that is, as root, `apt install ./google-chrome-stable_current_amd64.deb` with
   [Google's package](https://www.google.com/chrome/), or [Mozilla's archive](https://www.mozilla.org/firefox/all/) unpacked to `/opt/firefox`.
   Ubuntu's own profiles know both places.
+  Every new image takes the Chromium of the newest Playwright release that is at least three days old.
 - **Root** runs only what is in `/opt/cove/first-call`, also when its `HOME` is a user's (after `sudo -E`, for example).
 - **When something is wrong** (no internet, wrong checksum or signature) nothing is installed, the command says so and fails. The next call tries again.
 - **Beforehand:** `systemctl enable --now cove-first-call` fetches all of them for every user, after the network is up. It is off by default.

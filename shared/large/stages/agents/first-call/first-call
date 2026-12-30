@@ -88,6 +88,8 @@ get() {
     mkdir -p "$place/$name" || die "can't write to $place"
     [[ -O "$place/$name" ]] || die "$place/$name belongs to somebody else"
     # One at a time; the second one finds the first one's result. The lock ends with its process.
+    # Nobody else can open it: whoever holds it could keep this call waiting for ever.
+    (umask 077; : >> "$place/$name/lock"); chmod 0600 "$place/$name/lock"
     exec 9> "$place/$name/lock"
     flock -n 9 || { say "somebody is fetching it already, waiting"; flock 9; }
     if [[ -z "$renew" ]] && have; then exec 9>&-; return; fi
