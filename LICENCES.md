@@ -13,7 +13,7 @@ Each text is in the image itself. What follows holds for every image, unless it 
 
 The complete lists are [licences/ubuntu-2604-slim/packages.tsv](licences/ubuntu-2604-slim/packages.tsv) (592 packages),
 [licences/debian-13-slim/packages.tsv](licences/debian-13-slim/packages.tsv) (537 packages), both with the archive of
-26 December 2026, [licences/fedora-44-slim/packages.tsv](licences/fedora-44-slim/packages.tsv) (@N@ packages of
+26 December 2026, [licences/fedora-44-slim/packages.tsv](licences/fedora-44-slim/packages.tsv) (479 packages of
 30 December 2026), and [licences/downloads.tsv](licences/downloads.tsv) (25 programs from elsewhere, the same in all
 images). `licences/list.py` makes the first three from an image.
 
