@@ -23,11 +23,9 @@
 # gateway and loopback, which it does not need: its sound is a unix socket, its screen is a
 # unix socket.
 #
-# What it may do is pinned by the flags below, and tests/test-desktop-viewer-unit.sh fails if
-# any of them changes. Clipboard, file transfers (upload and download), microphone and window
-# resize are on, by the operator's decision of 16 Dec 2026; audio is on; there is no
-# --allowed-origins (the viewer then answers only its own page). The test still pins every
-# flag, so changing any of them is a change to this unit and to the test together. The one
+# What it may do is set by the flags below. Clipboard, file transfers (upload and download), microphone and window
+# resize are on by default, and so is audio; there is no
+# --allowed-origins (the viewer then answers only its own page). The one
 # optional flag, --allowed-hosts, comes from a host name `on` has checked
 # (/etc/cove/desktop-host, lowercase letters, digits, dots and hyphens) and wrote to the
 # environment file below; with no such file the variable is empty and the flag is absent.
