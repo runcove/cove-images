@@ -64,3 +64,13 @@ regexes = ['''^\s*SHA1: [0-9a-f]{40}\s*$''']
 paths = [
     '''/var/lib/ubuntu-advantage/apt-esm/var/lib/apt/lists/esm\.ubuntu\.com_apps_ubuntu_dists_[a-z]+-apps-security_main_binary-amd64_Packages$''',
 ]
+
+[[allowlists]]
+description = "Debian: a package's dependency on Perl's interface, perlapi-<version>, in the list of installed packages"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+regexes = ['''^\s*(Pre-)?Depends: .*\bperlapi-[0-9.]+(,|\s*$)''']
+paths = [
+    '''/var/lib/dpkg/status(-old)?$''',
+]
