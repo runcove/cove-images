@@ -96,7 +96,7 @@ class Workflows(unittest.TestCase):
         self.assertLess(first.index("sudo rm -rf"), first.index("df --output"))
         self.assertLess(first.index("df --output"), first.index("pip"))
         check = "\n".join(l for l in first.splitlines() if l.startswith(("free=", '[ "$free"')))
-        for room, code in ((44, 1), (45, 0)):
+        for room, code in ((29, 1), (30, 0)):
             done = subprocess.run(["bash", "-ec", f"df() {{ echo ' Avail'; echo ' {room}G'; }}; {check}"], check=False,
                                   capture_output=True, env={"PATH": os.environ["PATH"], "STATE": "/"})
             self.assertEqual(done.returncode, code, room)

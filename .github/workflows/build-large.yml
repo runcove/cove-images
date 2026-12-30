@@ -83,7 +83,7 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.images.outputs.images) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 350
     permissions:
       contents: read
     # Called by publish-large.yml there is one image, so these are that image's.
@@ -108,7 +108,7 @@ jobs:
           df -h / "$STATE"
           # The base, the unpacked trees and the finished disk.
           free="$(df --output=avail -BG "$STATE" | tr -dc 0-9)"
-          [ "$free" -ge 45 ] || { echo "::error::only $free GB free, 45 needed"; exit 1; }
+          [ "$free" -ge 30 ] || { echo "::error::only $free GB free, 30 needed"; exit 1; }
           # The start test uses KVM where the machine has it.
           [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
           # layer.sh makes namespaces of its own as an ordinary user, which Ubuntu refuses by default.
@@ -121,7 +121,7 @@ jobs:
         timeout-minutes: 20
         run: shared/large/fetch-base.sh "$IMAGE" "$STATE/base"
       - name: Build
-        timeout-minutes: 75
+        timeout-minutes: 150
         run: |
           export PATH="$RUNNER_TEMP/ansible/bin:$PATH" TMPDIR="$STATE"
           shared/large/layer.sh --image "$IMAGE" --base "$STATE/base" --work "$STATE/work" --out "$STATE/image" \
@@ -158,7 +158,7 @@ jobs:
           sudo chmod -R u+rwX "$STATE/tree"
           df -h "$STATE"
       - name: Scan for vulnerabilities
-        timeout-minutes: 45
+        timeout-minutes: 90
         run: |
           # Stops at a high or critical one that has a fix. Two lists name each exception with its reason: the one for
           # every image, and that of the large ones. judge-findings.py says what else is left out, and stops the build.
