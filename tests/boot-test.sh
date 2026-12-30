@@ -1,8 +1,8 @@
 #!/bin/bash
 # boot-test.sh <image folder> [<seconds> [<GiB>]]: boot an image folder in qemu the way cove does
 # (its kernel, initrd and boot_cmdline, no boot loader) and print what came up. The disk is
-# not written to (-snapshot). The check runs from a unit handed in as a systemd credential,
-# so the image needs no login and no change. Works without /dev/kvm, only slower. There is
+# not written to (-snapshot). The check runs from a unit handed in as a systemd credential, or behind
+# the initrd where systemd is older than 256, so the image needs no login and no change. Works without /dev/kvm, only slower. There is
 # no network and no cove host: the vsock side of cove-agent is not covered.
 # With <GiB> the VM's disk is that large, and the check grows the root file system to it with
 # the two commands cove-agent uses.
@@ -22,7 +22,7 @@ want "failed units" "" "$(systemctl --failed --plain --no-legend | awk '{print $
 for u in multi-user.target cove-agent.service ssh.service systemd-networkd.service cove-console.service systemd-timesyncd.service; do
     want "$u" active "$(systemctl is-active $u)"
 done
-for u in serial-getty@ttyS0.service ssh.socket cloud-init-main.service systemd-resolved.service systemd-time-wait-sync.service; do
+for u in serial-getty@ttyS0.service ssh.socket cloud-init-main.service cloud-init.service systemd-resolved.service systemd-time-wait-sync.service; do
     want "$u running" no "$(systemctl is-active --quiet $u && echo yes || echo no)"
 done
 want "kernel" "$(cd /boot && echo vmlinuz-* | sed s/^vmlinuz-//)" "$(uname -r)"
@@ -64,14 +64,35 @@ ExecStopPost=/bin/systemctl poweroff --force
 UNIT
 printf 'type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-check.service=%s' \
     "$(base64 -w0 "$work/unit")" > "$work/smbios"
-accel=(-accel kvm -cpu host) slow=()
+accel=(-accel kvm -cpu host) units=(-smbios "$(cat "$work/smbios")") initrd="$G/initrd.img"
 if [[ ! -w /dev/kvm ]]; then
     # Emulated, udev alone takes longer to start than the image waits for /dev/zram0: wait
     # longer, by a drop-in handed in the same way. With KVM the image's own limit is tested.
     accel=(-accel tcg -cpu max)
+    printf '[Unit]\nJobRunningTimeoutSec=600\n' > "$work/slow"
     printf 'type=11,value=io.systemd.credential.binary:systemd.unit-dropin.dev-zram0.device~99-slow=%s' \
-        "$(printf '[Unit]\nJobRunningTimeoutSec=600\n' | base64 -w0)" > "$work/smbios-slow"
-    slow=(-smbios "$(cat "$work/smbios-slow")")
+        "$(base64 -w0 "$work/slow")" > "$work/smbios-slow"
+    units+=(-smbios "$(cat "$work/smbios-slow")")
+fi
+# From the build record; a folder without one is taken for a newer image.
+systemd=256
+[[ ! -e "$G/sources.json" ]] || systemd="$(python3 -c 'import json, sys; print(*(p["version"] for p in json.load(open(sys.argv[1]))["packages"] if p["name"] == "systemd"))' "$G/sources.json")"
+if [[ "$systemd" =~ ^[0-9]+ && "${BASH_REMATCH[0]}" -lt 256 ]]; then
+    # It knows no credential that brings a unit. The kernel takes a second archive behind the initrd, and
+    # initramfs-tools reads conf/param.conf from it after its steps: that puts the same files into /run.
+    units=() initrd="$work/initrd"
+    mkdir "$work/conf"
+    cp "$work/unit" "$work/conf/boot-check.service"
+    [[ ! -e "$work/slow" ]] || cp "$work/slow" "$work/conf/99-slow.conf"
+    cat > "$work/conf/param.conf" <<'PARAM'
+mkdir -p /run/systemd/system/dev-zram0.device.d
+cp /conf/boot-check.service /run/systemd/system/
+[ ! -e /conf/99-slow.conf ] || cp /conf/99-slow.conf /run/systemd/system/dev-zram0.device.d/
+PARAM
+    # Each archive begins at a multiple of four bytes.
+    cp "$G/initrd.img" "$initrd"
+    truncate -s %4 "$initrd"
+    (cd "$work" && printf '%s\n' conf/* | cpio --quiet -o -H newc) >> "$initrd"
 fi
 disk="file=$G/golden.raw,format=raw"
 if [[ "$gib" -gt 0 ]]; then
@@ -80,8 +101,8 @@ if [[ "$gib" -gt 0 ]]; then
 fi
 timeout "$limit" qemu-system-x86_64 -M q35 "${accel[@]}" -smp 4 -m 3072 -nodefaults -no-reboot \
     -display none -serial stdio -serial "file:$work/check" -snapshot -drive "$disk,if=virtio" \
-    -kernel "$G/vmlinuz" -initrd "$G/initrd.img" \
+    -kernel "$G/vmlinuz" -initrd "$initrd" \
     -append "$(cat "$G/boot_cmdline") systemd.wants=boot-check.service systemd.default_device_timeout_sec=600" \
-    -smbios "$(cat "$work/smbios")" "${slow[@]}" </dev/null | stdbuf -o0 tr -d '\r'
+    "${units[@]}" </dev/null | stdbuf -o0 tr -d '\r'
 tr -d '\r' < "$work/check" | tee "$work/result"
 grep -q '^BOOT-TEST: PASS$' "$work/result"
