@@ -7,7 +7,7 @@
 #   - no ~/.ssh anywhere: the image has no key of anybody;
 #   - refused: a private key, or another file that must be different in every VM. Such a file
 #     means a build step made it, and that step is the thing to change.
-# SYSTEM and SOURCE_PAGE come from the image's image.env.
+# FAMILY, SYSTEM and SOURCE_PAGE come from the image's image.env.
 set -eu
 
 # --- source offer -------------------------------------------------------------------------
@@ -17,8 +17,16 @@ doc=/usr/share/doc/cove-box
 mkdir -p "$doc"
 printf 'binary-package\tversion\tsource-package\tsource-version\tarchitecture\n' > "$doc/packages.tsv"
 # To a file first: a pipe's status is sort's, and dash has no pipefail.
+if [ "${FAMILY:-debian}" = redhat ]; then
+    rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{SOURCERPM}\t%{ARCH}\n' | grep -v '^gpg-pubkey' \
+        | sed -E 's/\t([^\t]+)-([^-\t]+-[^-\t]+)\.src\.rpm\t/\t\1\t\2\t/' > "$doc/packages.raw"
+    # Each line has its five fields, and there are as many as rpm has packages.
+    [ -s "$doc/packages.raw" ] && awk -F'\t' 'NF != 5 { exit 1 }' "$doc/packages.raw" \
+        || { echo "seal: rpm's list is not complete, so the source offer can't be written" >&2; exit 1; }
+else
 dpkg-query -W -f='${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\t${Architecture}\n' \
     > "$doc/packages.raw" || { echo "seal: dpkg-query failed, so the source offer can't be written" >&2; exit 1; }
+fi
 sort "$doc/packages.raw" >> "$doc/packages.tsv"
 rm -f "$doc/packages.raw"
 cat > "$doc/SOURCES" <<'EOF_SOURCES'
@@ -51,6 +59,10 @@ mise, and the like) is not covered by this file. /usr/share/doc/cove-tools and
 /usr/share/doc/cove-box hold its licences.
 EOF_SOURCES
 sed -i -e "s|@SOURCE_PAGE@|${SOURCE_PAGE:?}|" -e "s|@SYSTEM@|${SYSTEM:?}|" "$doc/SOURCES"
+if [ "${FAMILY:-debian}" = redhat ]; then
+    sed -i -e 's|^  apt-get source .*|  dnf download --source <package>-<version>|' \
+        -e 's|^listed there, and of the .*|listed there, on a medium|' -e '/^Built-Using and /d' "$doc/SOURCES"
+fi
 
 # --- cloud-init: off -----------------------------------------------------------------------
 mkdir -p /etc/cloud/cloud.cfg.d
@@ -61,6 +73,12 @@ systemctl disable cloud-init-local.service cloud-init.service cloud-init-network
 cloud-init clean --logs 2>/dev/null || true
 
 # --- the data network card belongs to cove-agent -------------------------------------------
+if [ "${FAMILY:-debian}" = redhat ]; then
+    rm -f /etc/NetworkManager/system-connections/*.nmconnection /etc/sysconfig/network-scripts/ifcfg-*
+    printf '[main]\nno-auto-default=*\n\n[keyfile]\nunmanaged-devices=type:ethernet\n' > /etc/NetworkManager/conf.d/50-cove-ethernet.conf
+    # /etc/resolv.conf is cove's, too.
+    printf '[main]\ndns=none\nsystemd-resolved=false\n' > /etc/NetworkManager/conf.d/90-cove-no-dns.conf
+fi
 rm -f /etc/netplan/*.yaml
 mkdir -p /etc/systemd/network
 printf '[Match]\nName=en*\n\n[Link]\nUnmanaged=yes\n' > /etc/systemd/network/10-cove-unmanaged.network

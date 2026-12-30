@@ -37,7 +37,7 @@ SHA, COMMIT, VERSION = r"[0-9a-f]{64}", r"[0-9a-f]{40}(\+changes)?", r"[0-9A-Za-
 FORMS = {
     "recipe": r"[a-z0-9-]+", "archive_snapshot": r"\d{8}T\d{6}Z",
     "recipe_commit": COMMIT, "agent_version": r"\d+\.\d+\.\d+", "sha256": SHA, "version": VERSION,
-    "mkosi": r"\d+(\.\d+)*", "name": r"[A-Za-z0-9:/_.+-]+", "architecture": r"amd64|all", "url": r"https://[A-Za-z0-9./_%+=-]+",
+    "mkosi": r"\d+(\.\d+)*", "name": r"[A-Za-z0-9:/_.+-]+", "architecture": r"amd64|all|x86_64|noarch", "url": r"https://[A-Za-z0-9./_%+=-]+",
     "agent_sha256": SHA, "rootfs_sha256": SHA, "kernel_sha256": SHA, "initrd_sha256": SHA,
 }  # "kernel" is the image's own: --kernel-form
 
@@ -122,6 +122,17 @@ def packages(status, lists):
     return sorted(found, key=lambda p: (p["name"], p["architecture"])), wrong
 
 
+def rpm_packages(rpmdb, database, lock):
+    """Every installed RPM package, with the sha256 packages.lock gives. The build took no other bytes."""
+    known, found, wrong = rpmdb.lock(lock), [], []
+    for p in rpmdb.packages(database):
+        if sha := known.get(rpmdb.file_name(p)):
+            found.append({"name": p["name"], "version": p["version"], "architecture": p["arch"], "sha256": sha})
+        else:
+            wrong.append(f"package {rpmdb.file_name(p)} is not in packages.lock")
+    return found, wrong
+
+
 def downloads(pins=PINS):
     """What the pins name, which the build insists on (mkosi.prepare.chroot)."""
     env = dict(line.split("=", 1) for line in (pins / "downloads.env").read_text().splitlines() if not line.startswith("#"))
@@ -151,6 +162,7 @@ def main():
         ap.add_argument(f"--{name}", type=pathlib.Path, required=True)
     for name in ("agent-version", "recipe-commit", "mkosi", "snapshot-host", "kernel-form"):
         ap.add_argument(f"--{name}", required=True)
+    ap.add_argument("--snapshot", help="for RPM packages: when packages.lock was made; --lists is that file")
     args = ap.parse_args()
     FORMS["kernel"] = args.kernel_form
 
@@ -158,12 +170,17 @@ def main():
     image_check = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     spec.loader.exec_module(image_check)
-    status = image_check.tool("debugfs", "-R", "cat /var/lib/dpkg/status", image_check.Disk(args.image / "golden.raw").fs).decode()
-
-    snapshot = re.search(r"^Snapshot=(.*)$", (args.recipe / "mkosi.conf").read_text(), re.M)[1]
-    lists = [f.read_text() for f in sorted(args.lists.glob(f"{args.snapshot_host}_*_{snapshot}_*_Packages"))]
-    found, wrong = packages(status, lists)
-    kernels = [p["name"].removeprefix("linux-image-") for p in found if re.match(r"linux-image-\d", p["name"])]
+    disk = image_check.Disk(args.image / "golden.raw").fs
+    if args.lists.is_file():
+        rpmdb, snapshot = image_check.rpmdb, args.snapshot
+        found, wrong = rpm_packages(rpmdb, image_check.tool("debugfs", "-R", f"cat {rpmdb.PATH}", disk), args.lists)
+        kernels = [f"{p['version']}.{p['architecture']}" for p in found if p["name"] == "kernel-core"]
+    else:
+        status = image_check.tool("debugfs", "-R", "cat /var/lib/dpkg/status", disk).decode()
+        snapshot = re.search(r"^Snapshot=(.*)$", (args.recipe / "mkosi.conf").read_text(), re.M)[1]
+        lists = [f.read_text() for f in sorted(args.lists.glob(f"{args.snapshot_host}_*_{snapshot}_*_Packages"))]
+        found, wrong = packages(status, lists)
+        kernels = [p["name"].removeprefix("linux-image-") for p in found if re.match(r"linux-image-\d", p["name"])]
     if len(kernels) != 1:
         wrong.append(f"the disk has {len(kernels)} kernels, and one is expected")
 

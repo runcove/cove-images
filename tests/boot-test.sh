@@ -19,10 +19,11 @@ want() { # <what> <expected> <actual>
 }
 systemctl is-system-running --wait >/dev/null
 want "failed units" "" "$(systemctl --failed --plain --no-legend | awk '{print $1}' | tr '\n' ' ')"
-for u in multi-user.target cove-agent.service ssh.service systemd-networkd.service cove-console.service systemd-timesyncd.service; do
+if [ -e /etc/fedora-release ]; then ssh=sshd net=NetworkManager; else ssh=ssh net=systemd-networkd; fi
+for u in multi-user.target cove-agent.service $ssh.service $net.service cove-console.service systemd-timesyncd.service; do
     want "$u" active "$(systemctl is-active $u)"
 done
-for u in serial-getty@ttyS0.service ssh.socket cloud-init-main.service systemd-resolved.service systemd-time-wait-sync.service; do
+for u in serial-getty@ttyS0.service $ssh.socket cloud-init-main.service systemd-resolved.service systemd-time-wait-sync.service; do
     want "$u running" no "$(systemctl is-active --quiet $u && echo yes || echo no)"
 done
 want "kernel" "$(cd /boot && echo vmlinuz-* | sed s/^vmlinuz-//)" "$(uname -r)"
@@ -40,7 +41,15 @@ want "machine-id length" 32 "$(tr -d '\n' < /etc/machine-id | wc -c)"
 want "ssh host keys made" yes "$(ls /etc/ssh/ssh_host_ed25519_key >/dev/null 2>&1 && echo yes || echo no)"
 want "sshd, signing in by GSSAPI" "gssapiauthentication no" "$(/usr/sbin/sshd -T 2>&1 | grep "^gssapiauthentication ")"
 want "resolvers of a VM that is given none" "1.1.1.1 1.0.0.1 " "$(awk '$1 == "nameserver" {print $2}' /etc/resolv.conf | tr '\n' ' ')"
-want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"
+if [ $ssh = ssh ]; then want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"; else
+    want "/etc/shadow" "root:root 0" "$(stat -c '%U:%G %a' /etc/shadow)"
+    want "SELinux" Enforcing "$(getenforce)"
+    # In the journal, as there is no audit service.
+    want "what SELinux refused" "" "$(journalctl -b --no-pager -o cat | grep -a 'avc: *denied' | sort -u | head -20)"
+    want "files without a right SELinux label" "" "$(restorecon -Rnv /etc /usr /var /root /boot 2>&1 | head -20)"
+    want "types of the agent and of sshd" "unconfined_service_t sshd_t " "$(for u in cove-agent sshd; do ps -o label= -p "$(systemctl show -p MainPID --value $u)" | cut -d: -f3; done | tr '\n' ' ')"
+    want "a kernel put in place by the system" yes "$(k=$(uname -r); mv /boot/vmlinuz-$k /boot/k && kernel-install add $k /usr/lib/modules/$k/vmlinuz && cmp -s /boot/k /boot/vmlinuz-$k && echo yes || echo no)"
+fi
 if [ "$gib" -gt 0 ]; then
     growpart /dev/vda 1 && resize2fs /dev/vda1
     # ext4 keeps a few percent for itself.

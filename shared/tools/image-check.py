@@ -23,9 +23,11 @@ It is also refused:
   - when /etc/hosts has no 127.0.1.1 line, where cove-agent writes the VM's name;
   - when it holds a kernel module of ZFS (zfs or spl), which the recipe deletes;
   - when AppArmor's compiled profiles are missing, or are not for the kernel of apparmor-features;
+  - in an image with SELinux: when it isn't enforcing, or a file has no label;
   - when a file or link of --expect (gen-inputs.py: the emergency console, sshd, the version, the
     read-ahead rule) is missing or different;
-  - with --lists, when its kernel is not the newest one of the archive's package lists.
+  - with --lists, when its kernel is not the newest one of the archive's package lists; for an image of RPM
+    packages, when its packages are not exactly those of that packages.lock.
 With --notices the disk must also hold the notices of that folder, byte for byte, each licence text
 of the pins, a copyright file for every package, the source offer and the package list,
 and no .ssh for root.
@@ -36,6 +38,7 @@ known about it.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import mmap
 import os
@@ -44,8 +47,15 @@ import re
 import subprocess
 import sys
 
+spec = importlib.util.spec_from_file_location("rpmdb", pathlib.Path(__file__).resolve().parent.parent / "rpm/rpmdb.py")
+rpmdb = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(rpmdb)
+
 NO_LOGIN = {"/usr/sbin/nologin", "/sbin/nologin", "/usr/bin/nologin", "/bin/false", "/usr/bin/false"}
 ZFS = re.compile(r"(.*zfs.*|spl)\.ko(\.[a-z0-9]+)?")
+# Accounts of the system whose "shell" does one thing and ends. The last two are Fedora's.
+NO_SHELL = {("sync", "/bin/sync"), ("shutdown", "/sbin/shutdown"), ("halt", "/sbin/halt")}
 HOST_KEY = re.compile(r"ssh_host_.*key(\.pub)?")
 LINE = re.compile(rb"/(\d+)/(\d{6})/(\d+)/(\d+)/(.*)/(\d*)/")
 
@@ -160,6 +170,38 @@ def check_kernel(status, lists, snapshot, host, package):
     return [f"the kernel is {have[1]}, and the archive has {v}" for v in sorted(set(newer))]
 
 
+def check_lock(installed, lock):
+    """The installed packages are exactly those of packages.lock."""
+    have, want = {rpmdb.file_name(p) for p in installed}, set(rpmdb.lock(lock))
+    return [f"the package {n} is not in packages.lock" for n in sorted(have - want)] + [f"the package {n} is not installed" for n in sorted(want - have)]
+
+
+def check_labels(disk, inodes, config):
+    """Every file has an SELinux label, and SELinux is on. inodes: {inode: path}."""
+    wrong = [] if re.search(r"^SELINUX=enforcing$", config, re.M) else ["SELinux is not enforcing"]
+    script = "".join(f"ea_get <{i}> security.selinux\n" for i in inodes).encode()
+    asked, labels = None, {}
+    for line in tool("debugfs", "-f", "-", disk.fs, stdin=script).split(b"\n"):
+        if question := re.fullmatch(rb"debugfs: +ea_get <(\d+)> security.selinux", line):
+            asked = int(question[1])
+        elif label := re.match(rb'security\.selinux \(\d+\) = "?(\w+:\w+:\w+:s0)', line):
+            labels[asked] = label[1]
+    left = sorted(path for inode, path in inodes.items() if labels.get(inode, b"unlabeled_t").find(b"unlabeled_t") >= 0)
+    if left:
+        wrong.append(f"{len(left)} files have no SELinux label, such as {', '.join(left[:5])}")
+    return wrong
+
+
+def check_rpm_licences(installed, held):
+    """Each package names its licence, and each licence text of a package is there."""
+    wrong = [f"the package {p['name']} names no licence" for p in installed if not p["licence"]]
+    for p in installed:
+        for path, mode, _, flags in p["files"]:
+            if flags & rpmdb.LICENCE_FILE and mode & 0o170000 == 0o100000 and path not in held:
+                wrong.append(f"{path} of the package {p['name']} is missing")
+    return wrong
+
+
 def check_licences(disk, licences, files):
     """The tools' licence texts are the pinned ones, and each installed package has its copyright file."""
     wrong = []
@@ -171,6 +213,8 @@ def check_licences(disk, licences, files):
     path = "/usr/share/doc/cove-tools/libraries.txt.xz"
     if path not in files or disk.raw(files[path]) != (licences.parent / "libraries.txt.xz").read_bytes():
         wrong.append(f"{path} is not the pinned file")
+    if "/var/lib/dpkg/status" not in files:
+        return wrong
     status = disk.read(files["/var/lib/dpkg/status"])
     for stanza in status.split("\n\n"):
         if name := re.search(r"^Package: (\S+)$", stanza, re.M):
@@ -198,9 +242,15 @@ def check_build_host(disk, name):
 
 
 def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive=()):
-    wrong, accounts, files, held, compiled = [], {}, {}, {}, []
+    wrong, accounts, files, held, compiled, inodes, database = [], {}, {}, {}, [], {}, None
+    paths, rpm = set(), not (recipe / "apparmor-features").exists()
     for path, inode, mode in disk.walk():
         folder, _, name = path.rpartition("/")
+        if rpm:
+            paths.add(path)
+            if path != "/lost+found":
+                inodes.setdefault(inode, path)
+            database = inode if path == rpmdb.PATH else database
         if path.startswith("/etc/") or path == "/var/lib/dpkg/status":
             held[path] = (inode, mode)
         if path.startswith("/var/cache/apparmor/") and mode & 0o170000 == 0o100000:
@@ -231,10 +281,17 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive
     wrong += check_expected(disk, expect, held)
     if "/etc/hosts" not in held or not re.search(r"^127\.0\.1\.1\s", disk.read(held["/etc/hosts"][0]), re.M):
         wrong.append("/etc/hosts has no 127.0.1.1 line for the VM's name")
+    if rpm:
+        if database is None:
+            raise Unreadable(f"there is no {rpmdb.PATH}")
+        installed = rpmdb.packages(disk.raw(database))
+        wrong += check_labels(disk, inodes, disk.read(held["/etc/selinux/config"][0])) + check_rpm_licences(installed, paths)
     features = [disk.raw(inode) for name, inode in compiled if name == ".features"]
-    if features != [(recipe / "apparmor-features").read_bytes()] or len(compiled) < 2:
+    if not rpm and (features != [(recipe / "apparmor-features").read_bytes()] or len(compiled) < 2):
         wrong.append("/var/cache/apparmor does not hold the profiles compiled for apparmor-features")
-    if lists:
+    if lists and rpm:
+        wrong += check_lock(installed, lists)
+    elif lists:
         wrong += check_kernel(disk.read(held["/var/lib/dpkg/status"][0]), lists, *archive)
 
     if notices:
@@ -254,7 +311,7 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive
             wrong.append(f"the account {user!r} is not locked")
         if user != "root" and not uid.strip("0"):
             wrong.append(f"the account {user!r} has root's uid")
-        if user != "root" and shell not in NO_LOGIN and (user, shell) != ("sync", "/bin/sync"):
+        if user != "root" and shell not in NO_LOGIN and (user, shell) not in NO_SHELL:
             wrong.append(f"the account {user!r} can log in (shell {shell or 'not set, so /bin/sh'})")
     return wrong
 
@@ -272,7 +329,7 @@ def main():
     ap.add_argument("--build-host", default=os.uname().nodename)
     ap.add_argument("disk")
     args = ap.parse_args()
-    if args.lists and not (args.snapshot_host and args.kernel_package):
+    if args.lists and args.lists.is_dir() and not (args.snapshot_host and args.kernel_package):
         ap.error("--lists needs --snapshot-host and --kernel-package")
     try:
         disk = Disk(args.disk)

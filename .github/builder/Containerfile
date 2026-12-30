@@ -5,7 +5,7 @@ RUN apt-get -q update && apt-get -q install -y --no-install-recommends ca-certif
     && apt-get -q update --snapshot 20261226T100000Z \
     && apt-get -q install -y --snapshot 20261226T100000Z --no-install-recommends \
         apt bubblewrap cpio curl dpkg e2fsprogs fdisk git kmod \
-        python3 python3-numpy python3-pefile qemu-system-x86 qemu-utils seabios systemd systemd-repart ubuntu-keyring debian-archive-keyring uidmap util-linux zstd \
+        createrepo-c dnf5 gpg rpm python3 python3-numpy python3-pefile qemu-system-x86 qemu-utils seabios systemd systemd-repart ubuntu-keyring debian-archive-keyring uidmap util-linux zstd \
     && rm -rf /var/lib/apt/lists/*
 # mkosi 27.1, by commit: git checks the bytes against it.
 RUN git init -q /opt/mkosi && cd /opt/mkosi \

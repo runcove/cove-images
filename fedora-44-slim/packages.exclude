@@ -1,0 +1,2 @@
+# Packages that others only recommend, and that a VM has no use for.
+linux-firmware*

@@ -1,0 +1,13 @@
+#!/bin/bash
+# A VM has no boot loader: cove starts it with the pair vmlinuz-<version> and initramfs-<version>.img in /boot.
+# kernel-install calls this for each kernel that comes or goes; dracut's own step before it makes the initrd.
+set -euo pipefail
+command="$1" version="$2"
+kernel="/boot/vmlinuz-$version" initrd="/boot/initramfs-$version.img"
+case "$command" in
+    add)
+        install -m 0755 "$4" "$kernel"
+        [[ -s "$initrd" ]] || dracut --force --no-hostonly "$initrd" "$version"
+        ;;
+    remove) rm -f "$kernel" "$initrd" ;;
+esac

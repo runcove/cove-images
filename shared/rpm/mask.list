@@ -1,0 +1,5 @@
+dnf-makecache.timer
+dnf5-automatic.timer
+dnf5-offline-transaction-cleanup.service
+NetworkManager-wait-online.service
+unbound-anchor.timer

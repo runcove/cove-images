@@ -3,14 +3,19 @@
 # links. Runs in the image after the extra trees (so after cove-agent is in place) and is
 # never cached, so it must stay cheap.
 set -euo pipefail
+# shellcheck source=/dev/null
+. "$SRCDIR/image/image.env"
+FAMILY="${FAMILY:-debian}"
+# What is different for a system with RPM packages is in rpm/postinst.sh.
+if [[ "$FAMILY" == redhat ]]; then ssh=sshd; . "$SRCDIR/shared/rpm/postinst.sh"; else ssh=ssh; fi
 
 # --- services ---------------------------------------------------
 # What must work here says why when it does not: only its ordinary output is dropped.
 # Disable before masking: openssh-server's postinst links ssh.socket into
 # ssh.service.requires/, and a masked socket there keeps sshd from ever starting.
-systemctl disable ssh.socket >/dev/null
+systemctl disable $ssh.socket >/dev/null
 mapfile -t units < "$SRCDIR/shared/mask.list"
-systemctl mask "${units[@]}" ssh.socket >/dev/null
+systemctl mask "${units[@]}" $ssh.socket >/dev/null
 systemctl disable apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/dbus-org.freedesktop.resolve1.service
 # Sockets that start the masked systemd-resolved, so they can never work.
@@ -19,8 +24,9 @@ for unit in systemd-resolved-monitor.socket systemd-resolved-varlink.socket; do
     [[ ! -e /usr/lib/systemd/system/$unit ]] || systemctl disable "$unit" >/dev/null
 done
 systemctl enable cove-agent.socket cove-agent.service cove-journald-machineid-refresh.service \
-    fstrim.timer ssh.service systemd-timesyncd.service >/dev/null
+    fstrim.timer $ssh.service systemd-timesyncd.service >/dev/null
 systemctl unmask fstrim.service fstrim.timer >/dev/null 2>&1 || true
+if [[ "$FAMILY" == debian ]]; then
 # Ubuntu's cloud image turns networkd on; its package does not. These three links are what the
 # cloud image has: `systemctl enable` would turn on four more units with it.
 W=/etc/systemd/system
@@ -28,6 +34,7 @@ mkdir -p "$W"/{multi-user,sockets,network-online}.target.wants
 ln -sfn /lib/systemd/system/systemd-networkd.service "$W/multi-user.target.wants/systemd-networkd.service"
 ln -sfn /lib/systemd/system/systemd-networkd.socket "$W/sockets.target.wants/systemd-networkd.socket"
 ln -sfn /lib/systemd/system/systemd-networkd-wait-online.service "$W/network-online.target.wants/systemd-networkd-wait-online.service"
+fi
 # The emergency console: a root shell on ttyS0, always on. The drop-ins
 # 10-cove-console.conf in mkosi.extra keep the login prompt and systemd's first-boot questions
 # off that line.
@@ -38,9 +45,11 @@ chmod -x /etc/update-motd.d/* 2>/dev/null || true
 for f in /etc/pam.d/sshd /etc/pam.d/login; do sed -i 's/^session.*pam_motd.*/#&/' "$f"; done
 
 # --- locale ------------------------------------------------------------------------------
+if [[ "$FAMILY" == debian ]]; then
 sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
 locale-gen >/dev/null
 update-locale LANG=en_US.UTF-8
+fi
 
 # --- accounts ----------------------------------------------------------------------------
 passwd -l root >/dev/null
@@ -59,7 +68,8 @@ for home in /root /etc/skel; do
 done
 
 # --- zsh hook ---------------------------------------------------
-grep -q 'Cove zsh tool integrations' /etc/zsh/zshrc || cat >> /etc/zsh/zshrc <<'ZSH'
+zshrc=/etc/zsh/zshrc; [[ "$FAMILY" == debian ]] || zshrc=/etc/zshrc
+grep -q 'Cove zsh tool integrations' $zshrc || cat >> $zshrc <<'ZSH'
 # BEGIN Cove zsh tool integrations
 [ -r "/etc/zsh/cove-starship.zsh" ] && . "/etc/zsh/cove-starship.zsh"
 # END Cove zsh tool integrations
@@ -79,12 +89,10 @@ done
 # vim and neovim offer the same names at the same priority, so the first one installed has
 # them. In the cloud image that is vim.
 for name in ex rview vi view vim vimdiff; do
-    [[ ! -e /etc/alternatives/$name ]] || update-alternatives --set "$name" /usr/bin/vim.basic >/dev/null
+    [[ "$FAMILY" != debian || ! -e /etc/alternatives/$name ]] || update-alternatives --set "$name" /usr/bin/vim.basic >/dev/null
 done
 
 # --- what this image is ------------------------------------------------------------------------
-# shellcheck source=/dev/null
-. "$SRCDIR/image/image.env"
 echo "${IMAGE_NAME:?}" > /etc/cove/image-variant
 echo "${COVE_VERSION:?}" > /etc/cove/version
 sed -i -e "s/@BUILD_DATE@/${COVE_BUILD_DATE:?}/" -e "s/@SYSTEM@/${SYSTEM:?}/" -e "s/@SYSTEM_PACKAGE@/${SYSTEM_PACKAGE:?}/" \
@@ -95,10 +103,12 @@ sed -i -e "s/@BUILD_DATE@/${COVE_BUILD_DATE:?}/" -e "s/@SYSTEM@/${SYSTEM:?}/" -e
 # kernel offers, which apparmor-features holds: a copy of the .features file that a VM with this
 # kernel writes under /var/cache/apparmor. With another kernel the cache is not used, and the first
 # boot compiles the profiles as before.
+if [[ "$FAMILY" == debian ]]; then
 rm -rf /var/cache/apparmor
 mkdir -p /var/cache/apparmor
 apparmor_parser --skip-kernel-load --write-cache --kernel-features="$SRCDIR/image/apparmor-features" \
     --cache-loc=/var/cache/apparmor /etc/apparmor.d
+fi
 
 # --- gates: fail the build rather than ship a VM that boots degraded --------------------
 [[ -x /usr/local/bin/cove-agent ]] || { echo "cove-agent is missing; use build.sh" >&2; exit 1; }
@@ -120,8 +130,8 @@ done
 # cloud-init off, the data network card left to cove-agent, no key of anybody; then sshd's
 # whole configuration, and a check that the image holds exactly that.
 R="$SRCDIR/shared/seal"
-SYSTEM="$SYSTEM" SOURCE_PAGE="${SOURCE_PAGE:?}" sh "$R/seal.sh"
-sh "$R/sshd-enforce.sh" install debian --root /
+FAMILY="$FAMILY" SYSTEM="$SYSTEM" SOURCE_PAGE="${SOURCE_PAGE:?}" sh "$R/seal.sh"
+sh "$R/sshd-enforce.sh" install "$FAMILY" --root /
 mkdir -p /run/sshd
 sh "$R/seal-authorized-keys.sh" --no-root-key
-sh "$R/sshd-enforce.sh" verify debian --root / --user root
+sh "$R/sshd-enforce.sh" verify "$FAMILY" --root / --user root
