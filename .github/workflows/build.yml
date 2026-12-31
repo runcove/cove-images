@@ -155,7 +155,7 @@ jobs:
           docker build -q -t builder -f .github/builder/Containerfile .github/builder
           echo "time: $((SECONDS - before))s for the builder image, ${SECONDS}s in all"
       # Downloaded packages only, and only for a pull request: what a published image is made of
-      # never comes from a cache. Only main writes it (below), and apt checks it again.
+      # never comes from a cache. Only main writes it (below).
       - name: Packages from main's cache
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
