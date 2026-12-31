@@ -58,6 +58,7 @@ jobs:
           # test-first-call.sh plays root in a namespace of its own, which Ubuntu refuses an ordinary user by default.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           python3 tests/test-large-inputs.py
+          tests/test-seal-folder.sh
           python3 tests/test-judge-findings.py
           python3 tests/test-large-libraries.py
           python3 shared/large/libraries.py --check
