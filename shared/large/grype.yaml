@@ -6,174 +6,205 @@ ignore:
   # Go 1.27.5, the newest release. grype reads the go.mod files in its source; these list libraries, they are no program.
   # golang.org/x/mod: these go.mod files belong to the generators of Go's assembler files, which only Go's developers run.
   # Nothing in the image is built from them.
-  - vulnerability: GO-2026-6179
+  - vulnerability: CVE-2026-56865  # GO-2026-6179
+    include-aliases: true
     package:
       name: golang.org/x/mod
       location: "**/installs/go/1.27.5/src/crypto/**/_asm/**"
-  - vulnerability: GO-2026-6180
+  - vulnerability: CVE-2026-56864  # GO-2026-6180
+    include-aliases: true
     package:
       name: golang.org/x/mod
       location: "**/installs/go/1.27.5/src/crypto/**/_asm/**"
   # The same library in the go command itself: Go's entry for the two says repaired since 1.27.0, in Go's own numbering.
-  - vulnerability: GO-2026-6179
+  - vulnerability: CVE-2026-56865  # GO-2026-6179
+    include-aliases: true
     package:
       name: golang.org/x/mod
       version: v0.36.1-0.20261204171627-32bf2f0c693c
       location: "**/installs/go/1.27.5/src/cmd/go.mod"
-  - vulnerability: GO-2026-6180
+  - vulnerability: CVE-2026-56864  # GO-2026-6180
+    include-aliases: true
     package:
       name: golang.org/x/mod
       version: v0.36.1-0.20261204171627-32bf2f0c693c
       location: "**/installs/go/1.27.5/src/cmd/go.mod"
   # Go's copy of golang.org/x/text doesn't have the repair. The fault is in norm.Iter, which nothing in Go's source uses;
   # the functions it does use were run on 3 million broken texts, and none hung.
-  - vulnerability: GO-2026-5970
+  - vulnerability: CVE-2026-56852  # GO-2026-5970
+    include-aliases: true
     package:
       name: golang.org/x/text
       version: v0.37.0
       location: "**/installs/go/1.27.5/src/go.mod"
   # The flawed part, secure/precis, isn't in Go's copy.
-  - vulnerability: GO-2026-6629
+  - vulnerability: CVE-2026-56851  # GO-2026-6629
+    include-aliases: true
     package:
       name: golang.org/x/text
       version: v0.37.0
       location: "**/installs/go/1.27.5/src/go.mod"
   # The same in the go command's copy.
-  - vulnerability: GO-2026-5970
+  - vulnerability: CVE-2026-56852  # GO-2026-5970
+    include-aliases: true
     package:
       name: golang.org/x/text
       version: v0.37.0
       location: "**/installs/go/1.27.5/src/cmd/go.mod"
   # The flawed part, secure/precis, isn't in Go's copy.
-  - vulnerability: GO-2026-6629
+  - vulnerability: CVE-2026-56851  # GO-2026-6629
+    include-aliases: true
     package:
       name: golang.org/x/text
       version: v0.37.0
       location: "**/installs/go/1.27.5/src/cmd/go.mod"
   # The flawed part, ssh, isn't in Go's copy of golang.org/x/crypto.
-  - vulnerability: GO-2026-6303
+  - vulnerability: CVE-2026-56854  # GO-2026-6303
+    include-aliases: true
     package:
       name: golang.org/x/crypto
       version: v0.52.1-0.20260526024921-9beb694f9766
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-6354
+  - vulnerability: CVE-2026-78662  # GO-2026-6354
+    include-aliases: true
     package:
       name: golang.org/x/crypto
       version: v0.52.1-0.20260526024921-9beb694f9766
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-6355
+  - vulnerability: CVE-2026-56855  # GO-2026-6355
+    include-aliases: true
     package:
       name: golang.org/x/crypto
       version: v0.52.1-0.20260526024921-9beb694f9766
       location: "**/installs/go/1.27.5/src/go.mod"
   # golang.org/x/net: Go's entries for these say repaired in its standard library, at the latest in 1.27.5.
-  - vulnerability: GO-2026-5026
+  - vulnerability: CVE-2026-39821  # GO-2026-5026
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-5942
+  - vulnerability: CVE-2026-46600  # GO-2026-5942
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-6603
+  - vulnerability: CVE-2026-78659  # GO-2026-6603
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-6610
+  - vulnerability: CVE-2026-78660  # GO-2026-6610
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-6611
+  - vulnerability: CVE-2026-78669  # GO-2026-6611
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-6612
+  - vulnerability: CVE-2026-78663  # GO-2026-6612
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-6617
+  - vulnerability: CVE-2026-97032  # GO-2026-6617
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-7051
+  - vulnerability: CVE-2026-97044  # GO-2026-7051
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
-  - vulnerability: GO-2026-7052
+  - vulnerability: CVE-2026-97047  # GO-2026-7052
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
   # The flawed part, html, isn't in Go's copy.
-  - vulnerability: GO-2026-6860
+  - vulnerability: CVE-2026-78661  # GO-2026-6860
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.55.1-0.20261201025511-4a8894ccf416
       location: "**/installs/go/1.27.5/src/go.mod"
   # act 0.2.99, its newest release, built with an older Go. 7051: a very long host name costs computing time; act asks the
   # hosts that the user's own workflow names. At worst, that run hangs.
-  - vulnerability: GO-2026-7051
+  - vulnerability: CVE-2026-97044  # GO-2026-7051
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.62.0
       location: "**/installs/act/0.2.99/act"
   # The same in Go's own library.
-  - vulnerability: GO-2026-7051
+  - vulnerability: CVE-2026-97044  # GO-2026-7051
+    include-aliases: true
     package:
       name: stdlib
       version: go1.26.11
       location: "**/installs/act/0.2.99/act"
   # 7052 is in a forwarding proxy and in HTTP/2 answers; act has no such proxy, and its two servers speak plain HTTP/1.
   # 7037 is in reading uploaded forms, which act's source never does.
-  - vulnerability: GO-2026-7052
+  - vulnerability: CVE-2026-97047  # GO-2026-7052
+    include-aliases: true
     package:
       name: stdlib
       version: go1.26.11
       location: "**/installs/act/0.2.99/act"
-  - vulnerability: GO-2026-7037
+  - vulnerability: CVE-2026-97048  # GO-2026-7037
+    include-aliases: true
     package:
       name: stdlib
       version: go1.26.11
       location: "**/installs/act/0.2.99/act"
   # Helm 4.3.3, its newest release. A client only: it asks the cluster and the chart servers that the user names. 7051: such a
   # server could cost it computing time through a very long host name. At worst, the command hangs.
-  - vulnerability: GO-2026-7051
+  - vulnerability: CVE-2026-97044  # GO-2026-7051
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.62.0
       location: "**/installs/helm/4.3.3/linux-amd64/helm"
   # The same in Go's own library, and 7038: a server's JSON answer full of errors could cost it memory.
-  - vulnerability: GO-2026-7051
+  - vulnerability: CVE-2026-97044  # GO-2026-7051
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.4
       location: "**/installs/helm/4.3.3/linux-amd64/helm"
-  - vulnerability: GO-2026-7038
+  - vulnerability: CVE-2026-97050  # GO-2026-7038
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.4
       location: "**/installs/helm/4.3.3/linux-amd64/helm"
   # In a forwarding proxy, HTTP/2 answers and uploaded forms: work of a server. The only one in Helm's source is for its tests.
-  - vulnerability: GO-2026-7052
+  - vulnerability: CVE-2026-97047  # GO-2026-7052
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.4
       location: "**/installs/helm/4.3.3/linux-amd64/helm"
-  - vulnerability: GO-2026-7037
+  - vulnerability: CVE-2026-97048  # GO-2026-7037
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.4
       location: "**/installs/helm/4.3.3/linux-amd64/helm"
   # k9s 0.60.0, its newest release. A client of the user's own cluster; its source starts no server. 7051: as in Helm.
-  - vulnerability: GO-2026-7051
+  - vulnerability: CVE-2026-97044  # GO-2026-7051
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.62.0
@@ -181,107 +212,127 @@ ignore:
   # A cluster, or a proxy on the way to it, that means harm could cost k9s computing time or memory (7051, 7038, 6608), end
   # it (6607) or confuse its own connection (6605, 6610). Who runs the cluster has more direct ways, and at worst k9s hangs
   # or stops.
-  - vulnerability: GO-2026-7051
+  - vulnerability: CVE-2026-97044  # GO-2026-7051
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-7038
+  - vulnerability: CVE-2026-97050  # GO-2026-7038
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-6605
+  - vulnerability: CVE-2026-56866  # GO-2026-6605
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-6607
+  - vulnerability: CVE-2026-97031  # GO-2026-6607
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-6608
+  - vulnerability: CVE-2026-94440  # GO-2026-6608
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-6610
+  - vulnerability: CVE-2026-78660  # GO-2026-6610
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
   # Faults of a server or a forwarding proxy, which k9s doesn't start.
-  - vulnerability: GO-2026-7052
+  - vulnerability: CVE-2026-97047  # GO-2026-7052
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-7037
+  - vulnerability: CVE-2026-97048  # GO-2026-7037
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-6603
+  - vulnerability: CVE-2026-78659  # GO-2026-6603
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-6611
+  - vulnerability: CVE-2026-78669  # GO-2026-6611
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-6612
+  - vulnerability: CVE-2026-78663  # GO-2026-6612
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-6613
+  - vulnerability: CVE-2026-94439  # GO-2026-6613
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: GO-2026-6617
+  - vulnerability: CVE-2026-97032  # GO-2026-6617
+    include-aliases: true
     package:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
   # kubectl 1.38.0, its newest release. As in Helm: the cluster's address comes from the user's own settings.
-  - vulnerability: GO-2026-7051
+  - vulnerability: CVE-2026-97044  # GO-2026-7051
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.63.0
       location: "**/installs/kubectl/1.38.0/kubectl"
   # OpenTofu 1.13.14, its newest release. A client of the registries and stores the user's configuration names. 7051: as in
   # Helm. 6610: such a server could confuse the connection to itself.
-  - vulnerability: GO-2026-7051
+  - vulnerability: CVE-2026-97044  # GO-2026-7051
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.57.0
       location: "**/installs/opentofu/1.13.14/tofu"
-  - vulnerability: GO-2026-6610
+  - vulnerability: CVE-2026-78660  # GO-2026-6610
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.57.0
       location: "**/installs/opentofu/1.13.14/tofu"
   # Faults of an HTTP/2 server; OpenTofu's source starts none outside its tests.
-  - vulnerability: GO-2026-6603
+  - vulnerability: CVE-2026-78659  # GO-2026-6603
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.57.0
       location: "**/installs/opentofu/1.13.14/tofu"
-  - vulnerability: GO-2026-6611
+  - vulnerability: CVE-2026-78669  # GO-2026-6611
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.57.0
       location: "**/installs/opentofu/1.13.14/tofu"
-  - vulnerability: GO-2026-6612
+  - vulnerability: CVE-2026-78663  # GO-2026-6612
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.57.0
       location: "**/installs/opentofu/1.13.14/tofu"
-  - vulnerability: GO-2026-6617
+  - vulnerability: CVE-2026-97032  # GO-2026-6617
+    include-aliases: true
     package:
       name: golang.org/x/net
       version: v0.57.0
