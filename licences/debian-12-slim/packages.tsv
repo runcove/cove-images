@@ -382,9 +382,9 @@ libyaml-0-2	0.2.5-1	libyaml 0.2.5-1	Expat; permissive
 libyuv0	0.0~git20230123.b2528b0-1	libyuv 0.0~git20230123.b2528b0-1	BSD-3-Clause; public-domain
 libzstd1	1.5.4+dfsg2-5+deb12u1	libzstd 1.5.4+dfsg2-5+deb12u1	BSD-3-clause; BSD-3-clause or GPL-2; Expat; GPL-2; zlib
 linux-base	4.12.1~deb12u1	linux-base 4.12.1~deb12u1	GPL-2; LGPL-2.1+
-linux-image-6.1.0-59-amd64	6.1.195-1	linux-signed-amd64 6.1.195+1	BSD-2-clause; CRYPTOGAMS; GPL-2; GPL-2 or BSD-2-clause; GPL-2+-or-X11; LGPL-2.1; LGPL-2.1 or BSD-2-clause; Unicode-data; Xen-interface
-linux-image-amd64	6.1.195-1	linux-signed-amd64 6.1.195+1	BSD-2-clause; CRYPTOGAMS; GPL-2; GPL-2 or BSD-2-clause; GPL-2+-or-X11; LGPL-2.1; LGPL-2.1 or BSD-2-clause; Unicode-data; Xen-interface
-linux-libc-dev	6.1.195-1	linux 6.1.195-1	BSD-2-clause; CRYPTOGAMS; GPL-2; GPL-2 or BSD-2-clause; GPL-2+-or-X11; LGPL-2.1; LGPL-2.1 or BSD-2-clause; Unicode-data; Xen-interface
+linux-image-6.1.0-60-amd64	6.1.196-1	linux-signed-amd64 6.1.196+1	BSD-2-clause; CRYPTOGAMS; GPL-2; GPL-2 or BSD-2-clause; GPL-2+-or-X11; LGPL-2.1; LGPL-2.1 or BSD-2-clause; Unicode-data; Xen-interface
+linux-image-amd64	6.1.196-1	linux-signed-amd64 6.1.196+1	BSD-2-clause; CRYPTOGAMS; GPL-2; GPL-2 or BSD-2-clause; GPL-2+-or-X11; LGPL-2.1; LGPL-2.1 or BSD-2-clause; Unicode-data; Xen-interface
+linux-libc-dev	6.1.196-1	linux 6.1.196-1	BSD-2-clause; CRYPTOGAMS; GPL-2; GPL-2 or BSD-2-clause; GPL-2+-or-X11; LGPL-2.1; LGPL-2.1 or BSD-2-clause; Unicode-data; Xen-interface
 locales	2.36-9+deb12u15	glibc 2.36-9+deb12u15	refers to: BSD; GPL-2; ISC; LGPL-2.1
 login	1:4.13.1+dfsg1-0+deb12u1	shadow 1:4.13.1+dfsg1-0+deb12u1	BSD-3-clause; GPL-1; GPL-2+; public-domain
 logrotate	3.21.0-1	logrotate 3.21.0-1	BSD-3-Clause; GPL-2; GPL-3+
