@@ -131,8 +131,8 @@ jobs:
     permissions:
       contents: read
 
-  publish:
-    name: Put ${{ matrix.image }} into the registry
+  ready:
+    name: Which images are built
     needs:
       - images
       - build-debian-12-slim
@@ -142,15 +142,40 @@ jobs:
       - build-rocky-9-slim
       - build-ubuntu-2404-slim
       - build-ubuntu-2604-slim
-    # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
-    # A job that ran out of time counts as cancelled, and neither of the two sees it: so the results are asked as well.
+    # One failed build does not hold up the others: each image goes on alone, and the run still ends red. Not !failure()
+    # here and below: it also looks at the builds. So each job names what has to be there, by its result.
+    if: ${{ !cancelled() && needs.images.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      images: ${{ steps.ready.outputs.images }}
+    steps:
+      - id: ready
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          images="$(jq -c '. as $n | [.images.outputs.images | fromjson[] | select($n["build-" + .].result == "success")]' <<< "$NEEDS")"
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+
+  publish:
+    name: Put ${{ matrix.image }} into the registry
+    needs:
+      - ready
+      - build-debian-12-slim
+      - build-debian-13-slim
+      - build-fedora-44-slim
+      - build-rocky-10-slim
+      - build-rocky-9-slim
+      - build-ubuntu-2404-slim
+      - build-ubuntu-2604-slim
     if: >-
-      !failure() && !cancelled() && !contains(needs.*.result, 'cancelled') && needs.images.outputs.images != '[]' &&
+      !cancelled() && needs.ready.result == 'success' && needs.ready.outputs.images != '[]' &&
       vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.images.outputs.images) }}
+        image: ${{ fromJSON(needs.ready.outputs.images) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: publish
@@ -190,7 +215,7 @@ jobs:
   sign:
     name: Sign ${{ matrix.image }}
     needs:
-      - images
+      - ready
       - build-debian-12-slim
       - build-debian-13-slim
       - build-fedora-44-slim
@@ -199,16 +224,14 @@ jobs:
       - build-ubuntu-2404-slim
       - build-ubuntu-2604-slim
       - publish
-    # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
-    # A job that ran out of time counts as cancelled, and neither of the two sees it: so the results are asked as well.
     if: >-
-      !failure() && !cancelled() && !contains(needs.*.result, 'cancelled') && needs.images.outputs.images != '[]' &&
+      !cancelled() && needs.ready.result == 'success' && needs.ready.outputs.images != '[]' &&
       needs.publish.result == 'success' &&
       vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.images.outputs.images) }}
+        image: ${{ fromJSON(needs.ready.outputs.images) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: publish
@@ -252,7 +275,7 @@ jobs:
   label:
     name: Put the date label on ${{ matrix.image }}
     needs:
-      - images
+      - ready
       - build-debian-12-slim
       - build-debian-13-slim
       - build-fedora-44-slim
@@ -262,16 +285,14 @@ jobs:
       - build-ubuntu-2604-slim
       - publish
       - sign
-    # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
-    # A job that ran out of time counts as cancelled, and neither of the two sees it: so the results are asked as well.
     if: >-
-      !failure() && !cancelled() && !contains(needs.*.result, 'cancelled') && needs.images.outputs.images != '[]' &&
+      !cancelled() && needs.ready.result == 'success' && needs.ready.outputs.images != '[]' &&
       needs.publish.result == 'success' && needs.sign.result == 'success' &&
       vars.PUBLISH_AND_SIGN == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.images.outputs.images) }}
+        image: ${{ fromJSON(needs.ready.outputs.images) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: publish

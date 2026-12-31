@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """The workflows know every image, and no job has more rights than it needs. Needs PyYAML and bash."""
 import copy
+import json
 import os
 import pathlib
 import re
 import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -30,8 +32,8 @@ def wrong(folders, publish):
                 "needs": "images", "if": f"contains(fromJSON(needs.images.outputs.images), '{f}')",
                 "uses": "./.github/workflows/build.yml", "with": {"image": f}, "permissions": {"contents": "read"}}:
             out.append(f"build-{f} is not like the others")
-    for n, name in enumerate(LAST):
-        if set(jobs[name]["needs"]) != {"images", *builds, *LAST[:n]}:
+    for name, before in (("ready", ["images"]), *((name, ["ready", *LAST[:n]]) for n, name in enumerate(LAST))):
+        if set(jobs[name]["needs"]) != {*before, *builds}:
             out.append(f"{name} waits for {jobs[name]['needs']}")
     return out
 
@@ -43,7 +45,7 @@ class Workflows(unittest.TestCase):
 
     def test_a_missing_place_is_found(self):
         new = sorted([*FOLDERS, "x-1"])
-        self.assertEqual(len(wrong(new, FLOWS["publish"])), 2 + len(LAST))
+        self.assertEqual(len(wrong(new, FLOWS["publish"])), 3 + len(LAST))
         listed = copy.deepcopy(FLOWS["publish"])
         listed["env"]["IMAGES"] += " x-1"
         self.assertTrue(any(w.startswith("build jobs") for w in wrong(new, listed)))
@@ -68,7 +70,7 @@ class Workflows(unittest.TestCase):
     def test_rights(self):
         for name, flow in FLOWS.items():
             self.assertEqual(flow["permissions"], {}, name)
-        write = {"publish": {"packages": "write"}, "sign": {"id-token": "write", "packages": "write"}, "label": {"packages": "write"}}
+        write = {"ready": {}, "publish": {"packages": "write"}, "sign": {"id-token": "write", "packages": "write"}, "label": {"packages": "write"}}
         for name, job in FLOWS["publish"]["jobs"].items():
             self.assertEqual(job["permissions"], write.get(name, {"contents": "read"}), name)
         for name, job in FLOWS["build-large"]["jobs"].items():
@@ -107,7 +109,7 @@ class Workflows(unittest.TestCase):
         for name in LAST:
             job = FLOWS["publish"]["jobs"][name]
             self.assertEqual(job["if"].split(" && "), [
-                "!failure()", "!cancelled()", "!contains(needs.*.result, 'cancelled')", "needs.images.outputs.images != '[]'",
+                "!cancelled()", "needs.ready.result == 'success'", "needs.ready.outputs.images != '[]'",
                 *(f"needs.{before}.result == 'success'" for before in LAST[:LAST.index(name)]), "vars.PUBLISH_AND_SIGN == 'yes'",
                 "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "!github.event.repository.private"], name)
             # Nothing of the repository runs in a job that may write, and each looks at the name first.
@@ -117,6 +119,26 @@ class Workflows(unittest.TestCase):
                 done = subprocess.run(["bash", "-ec", run.splitlines()[0]], check=False,
                                       env={"PATH": os.environ["PATH"], "FOLDER": folder, "IMAGES": FLOWS["publish"]["env"]["IMAGES"]})
                 self.assertEqual(done.returncode, code, (name, folder))
+
+    def test_only_built_images_go_on(self):
+        for flow in (FLOWS["publish"], FLOWS["publish-large"]):
+            jobs, all_images = flow["jobs"], flow["env"]["IMAGES"].split()
+            self.assertEqual(jobs["ready"]["if"], "${{ !cancelled() && needs.images.result == 'success' }}")
+            for name in LAST:
+                self.assertEqual(jobs[name]["strategy"]["matrix"], {"image": "${{ fromJSON(needs.ready.outputs.images) }}"})
+            a, b, c = all_images[:3]
+            for wanted, results, good in (
+                    ([a, b, c], {a: "success", b: "failure", c: "success"}, [a, c]), ([a, b], {a: "cancelled", b: "success"}, [b]),
+                    ([a], {a: "skipped"}, []), ([a, b], {a: "success"}, [a]), ([], {}, []),
+                    # A build that nobody asked for does not go on either.
+                    ([a], {a: "success", b: "success"}, [a])):
+                needs = {"images": {"result": "success", "outputs": {"images": json.dumps(wanted)}},
+                         **{f"build-{i}": {"result": r, "outputs": {}} for i, r in results.items()}}
+                with tempfile.NamedTemporaryFile("r") as out:
+                    run = ["bash", "-eo", "pipefail", "-c", jobs["ready"]["steps"][0]["run"]]
+                    subprocess.run(run, check=True, capture_output=True,
+                                   env={"PATH": os.environ["PATH"], "NEEDS": json.dumps(needs), "GITHUB_OUTPUT": out.name})
+                    self.assertEqual(json.loads(out.read().removeprefix("images=")), good, results)
 
     def test_the_large_ones_are_published_the_same_way(self):
         """publish-large.yml is publish.yml with the large images, their switch and their signer, and nothing else."""
