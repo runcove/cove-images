@@ -1,0 +1,5 @@
+bash /run/vm-checks/real-fetch.sh # Each first-call program comes from its maker, for a user and for root
+bash /run/vm-checks/real-root.sh # sudo, sudo -E and su never start what a user put in his home
+bash /run/vm-checks/real-sandbox.sh # The browsers' sandboxes are on, and Firefox's updater only in a user's own copy
+bash /run/vm-checks/real-desktop.sh # Firefox from the desktop's menu, and agent-browser's browser on the desktop
+bash /run/vm-checks/real-service.sh # Everything beforehand, for all users

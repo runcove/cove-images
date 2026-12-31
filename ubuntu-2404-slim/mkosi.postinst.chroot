@@ -1,0 +1,13 @@
+#!/bin/bash
+# A new kernel comes without the package that holds its zram module (see mkosi.images/slim/mkosi.conf),
+# so the text about updates says how to get it. Runs before ../shared/mkosi.postinst.chroot.
+set -euo pipefail
+for file in /root/AGENTS.md /etc/skel/AGENTS.md; do
+    sed -i '/^uv, its Python, pip, invoke and Vault stay/r /dev/stdin' "$file" <<'TEXT'
+
+After an update that brought a new kernel, also run this before the VM is stopped. Without it the VM has no
+swap after its next start, and that start takes half a minute longer:
+`sudo apt install "linux-modules-extra-$(ls -v /usr/lib/modules | tail -n 1)"`
+TEXT
+    grep -q linux-modules-extra "$file" || { echo "$file: the place for the text about the kernel is gone" >&2; exit 1; }
+done

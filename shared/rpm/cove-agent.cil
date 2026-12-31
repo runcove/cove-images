@@ -1,0 +1,3 @@
+; What Fedora's SELinux policy lacks for cove's guest agent, which has no type of its own and so runs as
+; unconfined_service_t: systemd makes its vsock sockets for it (cove-agent.socket), and hands them over.
+(allow init_t unconfined_service_t (vsock_socket (create bind listen setopt getopt getattr)))

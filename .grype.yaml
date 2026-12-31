@@ -80,3 +80,16 @@ ignore:
       name: github.com/hashicorp/consul-template
       version: v0.42.2-0.20260928065529-0a3d8a62f7ab
       location: "**/usr/local/bin/vault"
+  # oauthlib in Fedora 44's package python3-oauthlib. Both faults are in the part that gives out tokens on a sign-in server
+  # (oauth2). In the image only cloud-init uses the package, and only oauth1, to sign its own requests. Fedora has no repaired
+  # package; upstream repaired them in 4.0.0 and 4.0.1. Since 2026-12-30; look again by 2027-01-30.
+  - vulnerability: GHSA-7984-qgvg-3j9c
+    package:
+      name: oauthlib
+      version: 3.3.1
+      location: "**/usr/lib/python3.14/site-packages/oauthlib-3.3.1.dist-info/METADATA"
+  - vulnerability: GHSA-3jp2-3mrg-2vxc
+    package:
+      name: oauthlib
+      version: 3.3.1
+      location: "**/usr/lib/python3.14/site-packages/oauthlib-3.3.1.dist-info/METADATA"

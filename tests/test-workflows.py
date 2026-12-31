@@ -10,8 +10,10 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "publish")}
-FOLDERS = sorted(p.parent.name for p in ROOT.glob("*/image.env"))
+FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "build-large", "publish", "publish-large")}
+# Without the large images (BASE), which build.yml and publish.yml do not make.
+FOLDERS = sorted(p.parent.name for p in ROOT.glob("*/image.env") if not re.search("^BASE=", p.read_text(), re.M))
+LARGE = sorted(p.parent.name for p in ROOT.glob("*/image.env") if p.parent.name not in FOLDERS)
 LAST = ("publish", "sign", "label")
 
 
@@ -55,7 +57,8 @@ class Workflows(unittest.TestCase):
     def test_every_image_has_its_lists_and_texts(self):
         readme = (ROOT / "README.md").read_text()
         for f in FOLDERS:
-            for name in ("packages.tsv", "built-in-sources.tsv"):
+            # RPM packages don't say what is built into them.
+            for name in ("packages.tsv", *(() if (ROOT / f / "packages.lock").exists() else ("built-in-sources.tsv",))):
                 self.assertTrue((ROOT / "licences" / f / name).is_file(), f"licences/{f}/{name}")
             self.assertIn(f"\n### `cove-{f}`\n", readme)
             env = dict(re.findall(r'^(IMAGE_\w+)="?(.*?)"?$', (ROOT / f / "image.env").read_text(), re.M))
@@ -68,8 +71,36 @@ class Workflows(unittest.TestCase):
         write = {"publish": {"packages": "write"}, "sign": {"id-token": "write", "packages": "write"}, "label": {"packages": "write"}}
         for name, job in FLOWS["publish"]["jobs"].items():
             self.assertEqual(job["permissions"], write.get(name, {"contents": "read"}), name)
+        for name, job in FLOWS["build-large"]["jobs"].items():
+            self.assertEqual(job["permissions"], {"contents": "read"}, name)
         for name, job in FLOWS["build"]["jobs"].items():
             self.assertEqual(job["permissions"], {} if name == "image" else {"contents": "read"}, name)
+
+    def test_the_large_images(self):
+        flow = FLOWS["build-large"]
+        # A pull request, a person, or publish-large.yml. Only for the last one the image is kept.
+        self.assertEqual(set(flow[True]), {"pull_request", "workflow_dispatch", "workflow_call"})
+        for step in flow["jobs"]["build"]["steps"]:
+            if "upload-artifact" in step.get("uses", "") or step.get("id") == "result":
+                self.assertEqual(step["if"], "github.event_name == 'push'")
+        self.assertEqual(flow[True]["workflow_dispatch"]["inputs"]["image"]["options"], LARGE)
+        text = (ROOT / ".github/workflows/build-large.yml").read_text()
+        for word in ("secrets.", "github.token", "docker push", "podman push", "actions/cache"):
+            self.assertNotIn(word, text)
+        for name, job in flow["jobs"].items():
+            self.assertIn("timeout-minutes", job, name)
+        self.assertIn("changed.sh --large", flow["jobs"]["images"]["steps"][-1]["run"])
+        steps = flow["jobs"]["build"]["steps"]
+        self.assertTrue(all("timeout-minutes" in s for s in steps if "run" in s))
+        # The room is looked at after the clean-up and before the first download, and too little of it ends the job.
+        first = next(s["run"] for s in steps if "run" in s)
+        self.assertLess(first.index("sudo rm -rf"), first.index("df --output"))
+        self.assertLess(first.index("df --output"), first.index("pip"))
+        check = "\n".join(l for l in first.splitlines() if l.startswith(("free=", '[ "$free"')))
+        for room, code in ((29, 1), (30, 0)):
+            done = subprocess.run(["bash", "-ec", f"df() {{ echo ' Avail'; echo ' {room}G'; }}; {check}"], check=False,
+                                  capture_output=True, env={"PATH": os.environ["PATH"], "STATE": "/"})
+            self.assertEqual(done.returncode, code, room)
 
     def test_only_a_push_to_main_publishes(self):
         self.assertEqual(FLOWS["publish"][True], {"push": {"branches": ["main"]}})  # YAML 1.1 reads "on" as true
@@ -86,6 +117,27 @@ class Workflows(unittest.TestCase):
                 done = subprocess.run(["bash", "-ec", run.splitlines()[0]], check=False,
                                       env={"PATH": os.environ["PATH"], "FOLDER": folder, "IMAGES": FLOWS["publish"]["env"]["IMAGES"]})
                 self.assertEqual(done.returncode, code, (name, folder))
+
+    def test_the_large_ones_are_published_the_same_way(self):
+        """publish-large.yml is publish.yml with the large images, their switch and their signer, and nothing else."""
+        def text(name):
+            lines = (ROOT / f".github/workflows/{name}.yml").read_text()
+            return lines[lines.index("\non:\n"):]
+        same = text("publish")
+        # An image without a large version is left out: its job, its places in `needs` and in IMAGES. And `needs` goes on one line.
+        for image in sorted(set(FOLDERS) - {name.replace("-large", "-slim") for name in LARGE}):
+            for gone in (rf"  build-{image}:\n(?:    .*\n)+\n", rf"      - build-{image}\n", rf"(?<=[ ]){image} "):
+                same, count = re.subn(gone, "", same)
+                self.assertTrue(count, (image, gone))
+        same = re.sub(r"    needs:\n((?:      - .*\n)+)", lambda m: f"    needs: [{', '.join(re.findall('- (.*)', m[1]))}]\n", same)
+        for old, new in (("-slim", "-large"), ("PUBLISH_AND_SIGN", "PUBLISH_LARGE"), ("/build.yml", "/build-large.yml"), ("/publish.yml@", "/publish-large.yml@"),
+                         ("group: publish\n", "group: publish-large\n"), ("changed.sh --published", "changed.sh --large --published"),
+                         ("Which images changed\n", "Which large images changed\n    if: vars.PUBLISH_LARGE == 'yes'\n"),
+                         ("timeout-minutes: 30\n", "timeout-minutes: 60\n")):
+            self.assertIn(old, same)
+            same = same.replace(old, new)
+        self.assertEqual(text("publish-large"), same)
+        self.assertEqual(sorted(FLOWS["publish-large"]["env"]["IMAGES"].split()), LARGE)
 
     def test_the_two_required_checks(self):
         jobs = FLOWS["build"]["jobs"]

@@ -1,0 +1,13 @@
+# Sources built into packages of the image (dpkg's Built-Using and Static-Built-Using) that are not
+# in packages.tsv as a source. sources.py fetches them; list.py refuses an image that names another.
+# found in: the date and series of the archive's signed list that has this version.
+# licences: of the source, from its debian/copyright.
+# duty: whether that licence asks for the source to be offered (GPL, LGPL and the like). A licence
+# of the packaging files alone does not count, as they are not built in. This is our reading, not
+# legal advice.
+installed packages	source	version	licences	found in	duty
+busybox-static	glibc	2.36-9+deb12u14	LGPL-2.1+; LGPL-2+; LGPL-3+; GPL-2; GPL-2+; GPL-3+; BSD, ISC and other permissive	20261226T100000Z bookworm	yes
+libslang2	unicode-data	15.0.0-1	Unicode	20261226T100000Z bookworm	no
+python-babel-localedata, python3-babel	unicode-cldr-core	41-0.1	Unicode-DFS-2016	20261226T100000Z bookworm	no
+systemd-zram-generator	rust-ahash-0.7	0.7.6-11	Apache-2.0 or Expat; GPL-3+ (packaging only)	20261226T100000Z bookworm	no
+systemd-zram-generator	rustc	1.63.0+dfsg1-2	MIT or Apache-2.0 (the standard library, which is what gets built in)	20261226T100000Z bookworm	no

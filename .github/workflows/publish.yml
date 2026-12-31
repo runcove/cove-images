@@ -35,7 +35,7 @@ permissions: {}
 env:
   # Every image, by its folder's name. Its public name is that with "cove-" in front. The jobs that write take
   # no other name.
-  IMAGES: debian-13-slim ubuntu-2604-slim
+  IMAGES: debian-12-slim debian-13-slim fedora-44-slim ubuntu-2404-slim ubuntu-2604-slim
 
 # With pipefail, which the default shell line lacks.
 defaults:
@@ -68,12 +68,39 @@ jobs:
           images="$(.github/changed.sh --published "$OWNER")"
           echo "images=$images" | tee -a "$GITHUB_OUTPUT"
 
+  build-debian-12-slim:
+    needs: images
+    if: contains(fromJSON(needs.images.outputs.images), 'debian-12-slim')
+    uses: ./.github/workflows/build.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
+    with:
+      image: debian-12-slim
+    permissions:
+      contents: read
+
   build-debian-13-slim:
     needs: images
     if: contains(fromJSON(needs.images.outputs.images), 'debian-13-slim')
     uses: ./.github/workflows/build.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
     with:
       image: debian-13-slim
+    permissions:
+      contents: read
+
+  build-fedora-44-slim:
+    needs: images
+    if: contains(fromJSON(needs.images.outputs.images), 'fedora-44-slim')
+    uses: ./.github/workflows/build.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
+    with:
+      image: fedora-44-slim
+    permissions:
+      contents: read
+
+  build-ubuntu-2404-slim:
+    needs: images
+    if: contains(fromJSON(needs.images.outputs.images), 'ubuntu-2404-slim')
+    uses: ./.github/workflows/build.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
+    with:
+      image: ubuntu-2404-slim
     permissions:
       contents: read
 
@@ -88,7 +115,13 @@ jobs:
 
   publish:
     name: Put ${{ matrix.image }} into the registry
-    needs: [images, build-debian-13-slim, build-ubuntu-2604-slim]
+    needs:
+      - images
+      - build-debian-12-slim
+      - build-debian-13-slim
+      - build-fedora-44-slim
+      - build-ubuntu-2404-slim
+      - build-ubuntu-2604-slim
     # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
     # A job that ran out of time counts as cancelled, and neither of the two sees it: so the results are asked as well.
     if: >-
@@ -136,7 +169,14 @@ jobs:
 
   sign:
     name: Sign ${{ matrix.image }}
-    needs: [images, build-debian-13-slim, build-ubuntu-2604-slim, publish]
+    needs:
+      - images
+      - build-debian-12-slim
+      - build-debian-13-slim
+      - build-fedora-44-slim
+      - build-ubuntu-2404-slim
+      - build-ubuntu-2604-slim
+      - publish
     # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
     # A job that ran out of time counts as cancelled, and neither of the two sees it: so the results are asked as well.
     if: >-
@@ -189,7 +229,15 @@ jobs:
 
   label:
     name: Put the date label on ${{ matrix.image }}
-    needs: [images, build-debian-13-slim, build-ubuntu-2604-slim, publish, sign]
+    needs:
+      - images
+      - build-debian-12-slim
+      - build-debian-13-slim
+      - build-fedora-44-slim
+      - build-ubuntu-2404-slim
+      - build-ubuntu-2604-slim
+      - publish
+      - sign
     # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
     # A job that ran out of time counts as cancelled, and neither of the two sees it: so the results are asked as well.
     if: >-

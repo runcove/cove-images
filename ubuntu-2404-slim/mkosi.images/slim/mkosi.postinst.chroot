@@ -1,0 +1,22 @@
+#!/bin/bash
+# The ZFS module comes with Ubuntu's kernel, whose packages need its package. Its licence (CDDL)
+# beside the kernel's (GPL) is disputed, so the image goes without it. No file system here is ZFS.
+# The build stops when nothing was there to delete: then the module has moved, or is gone.
+set -euo pipefail
+for dir in /usr/lib/modules/*/; do
+    kernel="$(basename "$dir")"
+    zfs() { find "$dir" -regextype posix-extended -regex '.*/([^/]*zfs[^/]*|spl)\.ko(\.[a-z0-9]+)?'; }
+    mapfile -t modules < <(zfs)
+    [[ ${#modules[@]} -gt 0 ]] || { echo "no zfs or spl module to delete in $dir" >&2; exit 1; }
+    rm "${modules[@]}"
+    rmdir --ignore-fail-on-non-empty "${modules[0]%/*}"
+    depmod -a -F "/boot/System.map-$kernel" "$kernel"
+    # The package scripts wrote the initrd while the modules were there. It takes in no ZFS module by
+    # itself, but its lists of modules name them.
+    update-initramfs -u -k "$kernel"
+    left="$(zfs; grep -E '(zfs[^/]*|/spl)\.ko' "$dir/modules.dep" || true)"
+    initrd="$(lsinitramfs "/boot/initrd.img-$kernel")"
+    [[ "$initrd" == *.ko* ]] || { echo "the initrd of $kernel could not be read" >&2; exit 1; }
+    left+="$(grep -E '(zfs[^/]*|/spl)\.ko' <<< "$initrd" || true)"
+    [[ -z "$left" ]] || { echo "a zfs or spl module is left: $left" >&2; exit 1; }
+done

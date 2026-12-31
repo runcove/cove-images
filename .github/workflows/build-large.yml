@@ -1,0 +1,199 @@
+# Builds a large image, starts it and runs its checks: by hand for one, and for a pull request those it changes
+# something for. publish-large.yml calls it too. It publishes nothing and has no right to write; only for that call it
+# keeps the image, as an artifact.
+#
+# A large image is made of a published one (BASE in its image.env), so it isn't part of build.yml.
+name: build-large
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: The image to build
+        type: choice
+        options: [debian-13-large, ubuntu-2604-large]
+        required: true
+  workflow_call:
+    inputs:
+      image:
+        type: string
+        required: true
+    outputs:
+      digest:
+        description: The checksum of the image's index
+        value: ${{ jobs.build.outputs.digest }}
+      version:
+        description: The date label
+        value: ${{ jobs.build.outputs.version }}
+
+permissions: {}
+
+# With pipefail, which the default shell line lacks.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: build-large-${{ github.ref }}-${{ inputs.image }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  images:
+    name: Which large images to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.images.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request is checked out as its merge with main: the commit before is main's.
+          fetch-depth: 2
+      - name: Tests that need no image
+        run: |
+          python3 tests/test-large-inputs.py
+          python3 tests/test-judge-findings.py
+          python3 tests/test-large-libraries.py
+          python3 shared/large/libraries.py --check
+          tests/test-large-release.sh
+          tests/test-first-call.sh
+          tests/test-scan-kernel.sh
+          python3 shared/large/agent-libraries.py --check
+      - id: images
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          if [ -n "$IMAGE" ]; then
+            images="$(jq -cn '$ARGS.positional' --args "$IMAGE")"
+          else
+            images="$(.github/changed.sh --large HEAD^1)"
+          fi
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.image }}
+    needs: images
+    if: needs.images.outputs.images != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.images) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    # Called by publish-large.yml there is one image, so these are that image's.
+    outputs:
+      digest: ${{ steps.result.outputs.digest }}
+      version: ${{ steps.result.outputs.version }}
+    env:
+      IMAGE: ${{ matrix.image }}
+      STATE: /mnt/state
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every commit: the date label counts those of one day.
+          fetch-depth: 0
+      - name: Build machine
+        timeout-minutes: 20
+        run: |
+          # The machine's own disk, thrown away with it: tools that no step here uses make room.
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/lib/android /usr/local/.ghcup /opt/ghc /opt/hostedtoolcache
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$STATE"
+          df -h / "$STATE"
+          # The base, the unpacked trees and the finished disk.
+          free="$(df --output=avail -BG "$STATE" | tr -dc 0-9)"
+          [ "$free" -ge 30 ] || { echo "::error::only $free GB free, 30 needed"; exit 1; }
+          # The start test uses KVM where the machine has it.
+          [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
+          # layer.sh makes namespaces of its own as an ordinary user, which Ubuntu refuses by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          podman --version
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install -q --require-hashes --only-binary :all: -r .github/large/ansible.txt
+          docker build -q -t builder -f .github/builder/Containerfile .github/builder
+      - name: The published image it is built on
+        timeout-minutes: 20
+        run: shared/large/fetch-base.sh "$IMAGE" "$STATE/base"
+      - name: Build
+        timeout-minutes: 150
+        run: |
+          export PATH="$RUNNER_TEMP/ansible/bin:$PATH" TMPDIR="$STATE"
+          shared/large/layer.sh --image "$IMAGE" --base "$STATE/base" --work "$STATE/work" --out "$STATE/image" \
+            --stage shared/large/stages/runtimes.yml --stage shared/large/stages/desktop.yml \
+            --stage shared/large/stages/agents.yml
+          df -h "$STATE"
+      - name: Start test
+        timeout-minutes: 30
+        run: |
+          version="$(podman unshare sh -c 'cat "$1"/work/trees/base-*/etc/cove/version' - "$STATE")"
+          device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
+          docker run --rm --network none "${device[@]}" -e COVE_VERSION="$version" \
+            -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/boot-test.sh /image 1500
+      - name: Checks in a VM
+        timeout-minutes: 30
+        run: |
+          device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
+          docker run --rm --network none "${device[@]}" \
+            -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/test-large-vm.sh /image 1500
+      - name: Pinned scanners
+        timeout-minutes: 5
+        run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
+      - name: Unpack the disk for the scans
+        timeout-minutes: 20
+        run: |
+          # The base and the stages' trees are not needed any more, and the copy needs their room.
+          mv "$STATE/base/config.json" "$RUNNER_TEMP/config.json"
+          podman unshare rm -rf "$STATE/work" "$STATE/base"
+          mkdir -p "$STATE/base" "$STATE/tree"
+          mv "$RUNNER_TEMP/config.json" "$STATE/base/config.json"
+          docker run --rm --network none -v "$STATE/image:/image:ro" -v "$STATE/tree:/tree" \
+            -v "$PWD:/repo:ro" builder /repo/.github/unpack.sh /image/golden.raw /tree
+          sudo chown -R "$(id -u)" "$STATE/tree"
+          sudo chmod -R u+rwX "$STATE/tree"
+          df -h "$STATE"
+      - name: Scan for vulnerabilities
+        timeout-minutes: 90
+        run: |
+          # Stops at a high or critical one that has a fix. Two lists name each exception with its reason: the one for
+          # every image, and that of the large ones. judge-findings.py says what else is left out, and stops the build.
+          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --config shared/large/grype.yaml \
+            --only-fixed -o json > "$RUNNER_TEMP/findings.json"
+          python3 .github/large/judge-findings.py "$STATE/tree" "$RUNNER_TEMP/findings.json"
+      - name: Look up Debian's kernel
+        timeout-minutes: 5
+        run: .github/scan-kernel.sh "$RUNNER_TEMP/bin/grype" "$STATE/tree"
+      - name: Scan for secrets
+        timeout-minutes: 30
+        run: |
+          .github/drop-package-files.sh "$STATE/tree"
+          [ -s "$STATE/tree/etc/passwd" ]
+          # Redacted: this log is public.
+          "$RUNNER_TEMP/bin/gitleaks" dir "$STATE/tree" --config shared/large/gitleaks.toml --redact=100 --no-banner --exit-code 1
+          rm -rf "$STATE/tree"
+      - name: Pack
+        id: result
+        if: github.event_name == 'push'
+        timeout-minutes: 45
+        run: |
+          # In the container: pack.py needs a newer Python than the machine's.
+          docker run --rm --network none -v "$PWD:/repo:ro" -v "$STATE:/state" builder \
+            /repo/shared/large/pack.sh --image "$IMAGE" --base /state/base --disk /state/image --out /state/layout > "$RUNNER_TEMP/packed"
+          { read -r digest; read -r version; } < "$RUNNER_TEMP/packed"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$version" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
+          { echo "digest=$digest"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          echo "Image \`$IMAGE\` \`$version\`, \`$digest\`, not signed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the image
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layout-${{ matrix.image }}
+          path: /mnt/state/layout
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

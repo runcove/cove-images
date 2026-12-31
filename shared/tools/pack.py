@@ -17,11 +17,13 @@ import datetime
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import struct
 import sys
 from compression import zstd
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy
 
@@ -129,9 +131,10 @@ def main():
         if role == "rootfs":
             records, at, stored_at = [], 0, 0
             digest = hashlib.sha256()
-            with open(args.image / file, "rb") as f, open(blobs / "part", "wb") as out:
-                for chunk in chunks(f):
-                    frame = zstd.compress(chunk, args.level)
+            workers = os.cpu_count() or 1
+            # Each chunk is compressed by itself, so several at once give the same bytes, in the same order.
+            with open(args.image / file, "rb") as f, open(blobs / "part", "wb") as out, ThreadPoolExecutor(workers) as pool:
+                for chunk, frame in pool.map(lambda c: (c, zstd.compress(c, args.level)), chunks(f), buffersize=4 * workers):
                     records.append(struct.pack("<32sQIIQII", hashlib.sha256(chunk).digest(), at, len(chunk), 0, stored_at, len(frame), chunk.count(0) == len(chunk)))
                     digest.update(frame)
                     out.write(frame)

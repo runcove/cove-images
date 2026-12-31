@@ -1,0 +1,20 @@
+# The browsers that first-call fetches may have user namespaces, which their sandboxes are made of, and which
+# Ubuntu's AppArmor limits for every program without a profile. Each profile does that and nothing else, as
+# Ubuntu's own for browsers do. The paths belong to root: only what root installed there has it.
+abi <abi/5.0>,
+include <tunables/global>
+
+profile cove-chromium /opt/cove/first-call/chromium/*/chrome-linux64/chrome flags=(unconfined) {
+  userns,
+  @{exec_path} mr,
+}
+
+profile cove-chrome-headless-shell /opt/cove/first-call/chromium-headless-shell/*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+  userns,
+  @{exec_path} mr,
+}
+
+profile cove-firefox /opt/cove/first-call/firefox/*/firefox/firefox flags=(unconfined) {
+  userns,
+  @{exec_path} mr,
+}

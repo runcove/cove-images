@@ -1,0 +1,45 @@
+# The desktop's screen: Xvfb on display :1, run as the desktop's own user. Started and
+# stopped only by `cove-desktop on | off` (/usr/local/libexec/cove/cove-desktop), which
+# writes the access cookie first; never enabled (no [Install] section).
+#
+# Who can use the screen: only a client that presents the cookie
+# (/run/cove-desktop/Xauthority, root:cove-desktop 0640); there is no TCP listener. The
+# screen listens on both of X's local sockets: the file /tmp/.X11-unix/X1 (0660 once
+# started, the desktop user's and group's) and the abstract-namespace name
+# @/tmp/.X11-unix/X1, which has no owner or mode, so any local user can connect to it and
+# the cookie is the gate. Xvfb must keep listening there (no -nolisten local): libX11 and
+# xcb try the abstract name first, so a name nothing held could be bound by any local user,
+# and root's clients would then hand the cookie to that program. `cove-desktop on` refuses
+# to start while another user holds display :1 (a listener on the name, the socket file or
+# the lock). The socket file is open to all for the moment between Xvfb making it and the
+# chmod below; the cookie is what closes that window.
+[Unit]
+Description=cove desktop: the screen (Xvfb :1)
+AssertPathExists=/run/cove-desktop/Xauthority
+
+[Service]
+Type=simple
+User=cove-desktop
+Group=cove-desktop
+ExecStartPre=+/bin/mkdir -p -m 1777 /tmp/.X11-unix
+# Xvfb, not root, compiles the keymap to /tmp/server-<display>.xkm when /var/lib/xkb is not writable;
+# with fs.protected_regular a file of that name owned by another user (an earlier root Xvfb on :1)
+# cannot be opened, and the screen fails with "Failed to compile keymap". Removed by root first.
+ExecStartPre=+/bin/rm -f /tmp/server-1.xkm
+# -shmem: the screen's memory is shared, so a viewer can capture it directly.
+# -noreset: the screen keeps running when its last client goes. Without it Xvfb resets each time
+# the readiness check or a viewer disconnects, compiles the keymap again, and on Fedora that
+# second compile failed ("Failed to activate virtual core keyboard") and the screen exited.
+ExecStart=/usr/bin/Xvfb :1 -screen 0 1600x1000x24 -shmem -noreset -nolisten tcp -auth /run/cove-desktop/Xauthority
+ExecStartPost=/usr/bin/timeout 10 /bin/sh -c 'until [ -S /tmp/.X11-unix/X1 ]; do sleep 0.1; done'
+ExecStartPost=/bin/chmod 0660 /tmp/.X11-unix/X1
+# Hardening: Xvfb needs only its sockets in /tmp/.X11-unix, the cookie and shared memory.
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+Restart=on-failure
+RestartSec=1

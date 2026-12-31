@@ -8,7 +8,7 @@ Usage: list.py [--image <name>] <folder> > packages.tsv      <folder> is the ima
 <name> is the image's folder here; without it, ubuntu-2604-slim. The distribution's packages come from dpkg's list and their copyright files; what is not a package comes
 from downloads.tsv beside this script, which must name every tool of the pins. A copyright file
 in the machine-readable form gives the licences by name; for the others the list names the
-licence texts it refers to, or says that the text has to be read. A package without a copyright
+licence texts it refers to, or says that the text has to be read. An RPM package names its licences in its License field. A package without a copyright
 file, or a tool without a line, ends the run with an error. So does a source that is built into
 a package (Built-Using, Static-Built-Using) and is neither a package's source nor in
 built-in-sources.tsv: sources.py would not fetch it.
@@ -22,6 +22,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 PINS = HERE.parent / "shared/slim/pins"
+RPMDB = "usr/lib/sysimage/rpm/rpmdb.sqlite"
 BUILT_IN = HERE / "ubuntu-2604-slim/built-in-sources.tsv"
 
 
@@ -83,9 +84,19 @@ def rows(tree):
         sys.exit(f"list: built into a package, but not in built-in-sources.tsv: {', '.join(unknown)}")
 
 
+def rpm_rows(tree):
+    """An RPM package names its licences itself, and all that its source package holds is in that one file."""
+    sys.path.insert(0, str(HERE.parent / "shared/rpm"))
+    sys.dont_write_bytecode = True
+    import rpmdb
+    for p in rpmdb.packages(tree / RPMDB):
+        source, version, release = p["source"].removesuffix(".src.rpm").rsplit("-", 2)
+        yield p["name"], p["version"], f"{source} {version}-{release}", p["licence"] or sys.exit(f"list: {p['name']} names no licence")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--image", choices=sorted(p.parent.name for p in HERE.glob("*/built-in-sources.tsv")))
+    ap.add_argument("--image", choices=sorted(p.parent.name for p in HERE.glob("*/packages.tsv")))
     ap.add_argument("--disk", action="store_true")
     ap.add_argument("path", type=pathlib.Path)
     args = ap.parse_args()
@@ -100,14 +111,15 @@ def main():
         tree = args.path
         if args.disk:
             tree = pathlib.Path(t)
-            for folder in ("usr/share", "var/lib/dpkg"):
+            for folder in ("usr/share", "var/lib/dpkg", "usr/lib/sysimage/rpm"):
                 (tree / folder).mkdir(parents=True)
             start = subprocess.run(["sfdisk", "-J", args.path], check=True, capture_output=True, text=True).stdout
             offset = int(re.search(r'"start": *(\d+)', start)[1]) * 512
-            for request in (f"rdump /usr/share/doc {tree}/usr/share", f"dump /var/lib/dpkg/status {tree}/var/lib/dpkg/status"):
+            for request in (f"rdump /usr/share/doc {tree}/usr/share", f"dump /var/lib/dpkg/status {tree}/var/lib/dpkg/status", f"dump /{RPMDB} {tree}/{RPMDB}"):
                 subprocess.run(["debugfs", "-R", request, f"{args.path}?offset={offset}"], check=True, capture_output=True)
-        print("package\tversion\tsource package\tlicences named in its copyright file")
-        for row in sorted(rows(tree)):
+        rpm = (tree / RPMDB).exists() and (tree / RPMDB).stat().st_size > 0
+        print("package\tversion\tsource package\tlicences named in its " + ("License field" if rpm else "copyright file"))
+        for row in sorted(rpm_rows(tree) if rpm else rows(tree)):
             print("\t".join(row))
 
 

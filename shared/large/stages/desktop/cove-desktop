@@ -1,0 +1,736 @@
+#!/bin/bash
+# cove-desktop on | off | status: starts and stops the VM's one desktop, run by its own
+# user cove-desktop (uid in /etc/cove/desktop). Installed at /usr/local/libexec/cove/cove-desktop,
+# root-owned; /usr/local/bin/cove-desktop links to it. Run by anyone else, it checks its
+# argument and then runs itself as root through the one sudo rule that allows exactly these
+# three commands (/etc/sudoers.d/cove-desktop).
+#
+#   on      makes the desktop's user linger and starts its systemd manager, the screen (Xvfb :1, a system unit
+#           running as that user), the sound server (PipeWire, PipeWire's PulseAudio server
+#           and WirePlumber, that user's own units; where the image has the viewer, `on` first
+#           makes the viewer's two folders, the microphone's pipe folder under /run/cove-desktop
+#           and the upload folder /var/lib/cove-desktop/Downloads, both the user's alone, mode 0700),
+#           then the xfce session (that user's unit),
+#           and waits until the window manager is up. A part-started desktop is stopped first.
+#           `on` first refuses (exit 1, nothing started) if a listener on tcp port 80 is the
+#           desktop's own (its socket is the desktop user's, or a process in a desktop unit's
+#           cgroup or below it holds it), or if the owner of one cannot be read: port 80 is the user's, and nothing of the
+#           desktop may sit on it. A user's own server on port 80 does not stop `on`.
+#           Where the image has the viewer (cove-desktop-viewer.service, the in-browser desktop on
+#           its own port, VIEWER_PORT below), `on` then refuses to go on if another program
+#           listens on that port,
+#           installs the firewall table inet cove_desktop (the viewer's port reachable only from
+#           loopback and the default gateway's interface, before the viewer starts) and a
+#           runtime drop-in for the unit (IPAddressAllow=<gateway>/32, which an nft flush cannot
+#           remove), starts the viewer, waits until its /healthz answers and checks the program
+#           on the viewer's port is the unit's own. Already on means the table is in place too: a missing
+#           table is a start again. Without that unit it does none of this.
+#   off     stops all of it (the lingering and the viewer's runtime drop-in too), removes the screen's access cookie and the user's runtime
+#           directory, and then checks nothing is left (check-desktop-off).
+#   status  prints one line per piece; the desktop is partial, not on, while the viewer runs
+#           without the table.
+#
+# Exits 0 ok (on: the desktop is on; off: nothing is left; status: the desktop is on),
+# 1 refused or not running (no desktop on this image, a start that failed, something left
+# after off, status of a desktop that is not on, sudo refused), 2 usage.
+#
+# The screen takes only clients that present the cookie in /run/cove-desktop/Xauthority
+# (root:cove-desktop 0640); it has no TCP listener. Its socket file is cove-desktop's user
+# and group only (0660), but it also holds the abstract name @/tmp/.X11-unix/X1, which any
+# local user can connect to, so the cookie is the gate: root and the group's members can
+# use it:
+#   DISPLAY=:1 XAUTHORITY=/run/cove-desktop/Xauthority <program>
+# `on` refuses to start while anything of another user is on display :1 (a listener on
+# the abstract name, the socket file, the lock): a program holding the name would receive
+# the cookie from every client that tries it first. `on` checks that Xvfb's own process
+# holds that name before any client of root's connects, and stops the desktop if not.
+#
+# The viewer has no login of its own, so the table is what keeps other machines on the bridge
+# out of it. /etc/cove/desktop-host, if present, holds the one host name the viewer answers to
+# besides IP addresses (lowercase letters, digits, dots and hyphens); `on` refuses to start the
+# viewer over anything else in it. Without the file the viewer starts with no --allowed-hosts.
+#
+# No `set -e`: a step that fails is handled where it runs (fail, refuse, or a return value
+# the caller reads), and the cleanup in stop_all must go on past a command that fails.
+set -uo pipefail
+
+HELPER=/usr/local/libexec/cove/cove-desktop
+CHECK_OFF=/usr/local/libexec/cove/check-desktop-off
+MARKER=/etc/cove/desktop
+NAME=cove-desktop
+HOME_DIR=/var/lib/cove-desktop
+DISPLAY_NUM=1
+RUN_DIR=/run/cove-desktop
+COOKIE=$RUN_DIR/Xauthority
+SCREEN=cove-desktop-screen.service
+SESSION=cove-desktop-session.service
+VIEWER=cove-desktop-viewer.service
+VIEWER_ENV=$RUN_DIR/viewer.env
+# The folder of the microphone's pipe (the viewer unit's --microphone-fifo, the sound server's
+# pipe source: cove-desktop-pipewire-pulse.conf) and the one folder the viewer may write
+# (its unit's ReadWritePaths=, where voxl saves uploads).
+MIC_DIR=$RUN_DIR/mic
+UPLOAD_DIR=/var/lib/cove-desktop/Downloads
+HOST_FILE=/etc/cove/desktop-host
+# On a host where cove's login proxy reaches VMs from an address other than their gateway (a
+# worker, where it comes over the mesh), the server writes that one IPv4 address here; the wall
+# then admits it as well as the gateway. Without the file, the gateway alone.
+PROXY_FILE=/etc/cove/desktop-proxy-source
+PROXY=
+DROPIN_DIR=/run/systemd/system/$VIEWER.d
+DROPIN=$DROPIN_DIR/10-gateway.conf
+GW=
+DEV=
+WALL_TABLE=cove_desktop
+# The viewer's own port, set once here. It must equal the unit's --port, the marker's
+# viewer_port line (desktop_viewer_port in distros/tier-defaults.yml); the tests pin all three.
+VIEWER_PORT=6080
+SOUND_SOCKETS=(pipewire.socket pipewire-pulse.socket)
+SOUND_SERVICES=(pipewire.service wireplumber.service pipewire-pulse.service)
+# How long on waits, in all, for Xvfb to listen on the display's name and then for the window
+# manager: one budget of 60 s of waiting, counted in WAIT_STEP's 0.2 s sleeps (the checks between
+# them are not counted), so the whole on stays well inside a caller's 120 s deadline. A first
+# start in a nested build VM on a busy host has run past 30 s.
+START_TIMEOUT=60
+WAIT_STEP=0
+
+usage() { echo "usage: cove-desktop on | off | status" >&2; exit 2; }
+[ $# -eq 1 ] || usage
+case $1 in on | off | status) verb=$1 ;; *) usage ;; esac
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo -n "$HELPER" "$verb"
+fi
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+
+refuse() { echo "cove-desktop: $*" >&2; exit 1; }
+
+[ -r "$MARKER" ] || refuse "this image has no desktop ($MARKER is missing)"
+uid=$(sed -n 's/^desktop_uid=\([0-9][0-9]*\)$/\1/p' "$MARKER")
+[ -n "$uid" ] || refuse "$MARKER names no desktop_uid"
+[ "$(id -u "$NAME" 2>/dev/null)" = "$uid" ] || refuse "user $NAME is not uid $uid, as $MARKER says"
+gid=$(id -g "$NAME")
+
+# One cove-desktop at a time: a lock on a root-only file (the helper itself is readable by
+# every user, so any user could hold a lock on it and block everyone).
+umask 077
+exec 9>>/run/cove-desktop.lock || refuse "cannot open /run/cove-desktop.lock"
+umask 022
+flock -w 60 9 || refuse "another cove-desktop is still running"
+
+# A command as the desktop user, on its own systemd manager and bus, with no PAM session (it
+# needs none, and one that closes makes logind stop a manager whose user does not linger). It
+# gets no terminal: standard input is /dev/null, so the caller's terminal is not handed to the
+# desktop's processes. Build the environment before the user changes.
+as_user() {
+    env -i HOME="$HOME_DIR" USER="$NAME" LOGNAME="$NAME" PATH=/usr/local/bin:/usr/bin:/bin \
+        XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        setpriv --reuid="$uid" --regid="$gid" --init-groups "$@" </dev/null
+}
+
+manager_up() { [ "$(systemctl is-active "user@$uid.service" 2>/dev/null)" = active ]; }
+user_state() { if manager_up; then as_user systemctl --user is-active "$@" 2>/dev/null; else echo inactive; fi; }
+
+# Whether the window manager holds display :1: _NET_SUPPORTING_WM_CHECK on the root window
+# names a window that exists (the property outlives a window manager that crashed, but its
+# window does not).
+wm_up() {
+    DISPLAY=:$DISPLAY_NUM XAUTHORITY=$COOKIE /usr/bin/python3 -I - <<'PY' 2>/dev/null
+import ctypes, sys
+x = ctypes.CDLL("libX11.so.6")
+# A request for a window that is gone is an error the client reports, not one that ends it.
+ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+HANDLER = ERROR_HANDLER(lambda d, e: 0)
+x.XSetErrorHandler.argtypes = [ERROR_HANDLER]
+x.XSetErrorHandler.restype = ctypes.c_void_p
+x.XSetErrorHandler(HANDLER)
+x.XOpenDisplay.restype = ctypes.c_void_p
+x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+d = x.XOpenDisplay(None)
+if not d:
+    sys.exit(1)
+x.XDefaultRootWindow.restype = ctypes.c_ulong
+x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+x.XInternAtom.restype = ctypes.c_ulong
+x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+x.XGetWindowProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long,
+    ctypes.c_long, ctypes.c_int, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_void_p)]
+t, f, n, a, p = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+atom = x.XInternAtom(d, b"_NET_SUPPORTING_WM_CHECK", 0)
+x.XGetWindowProperty(d, x.XDefaultRootWindow(d), atom, 0, 1, 0, 0, ctypes.byref(t), ctypes.byref(f),
+    ctypes.byref(n), ctypes.byref(a), ctypes.byref(p))
+if n.value < 1 or f.value != 32 or not p.value:
+    sys.exit(1)
+win = ctypes.cast(p, ctypes.POINTER(ctypes.c_ulong))[0]
+attrs = ctypes.create_string_buffer(512)   # XWindowAttributes is 136 bytes
+x.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]   # a pointer passed with no argtypes is cut to an int and crashes
+ok = x.XGetWindowAttributes(d, win, attrs)
+x.XSync(d, 0)
+sys.exit(0 if ok else 1)
+PY
+}
+
+# A fresh cookie for each start, written whole before the screen starts: entry for any host
+# (family 0xffff), display "1", MIT-MAGIC-COOKIE-1, 16 random bytes.
+make_cookie() {
+    install -d -m 0750 -o root -g "$gid" "$RUN_DIR" || return 1
+    local tmp
+    tmp=$(mktemp "$RUN_DIR/.Xauthority.XXXXXX") && [ -e "$tmp" ] || { echo "cove-desktop: mktemp failed" >&2; return 1; }
+    {
+        printf '\377\377\000\000\000\001%s\000\022MIT-MAGIC-COOKIE-1\000\020' "$DISPLAY_NUM"
+        head -c 16 /dev/urandom
+    } > "$tmp" || { rm -f "$tmp"; return 1; }
+    chown "root:$gid" "$tmp" && chmod 0640 "$tmp" && mv -f "$tmp" "$COOKIE"
+}
+
+# The two folders the viewer's microphone and uploads need, the desktop user's alone, mode 0700,
+# made before the sound server and the viewer start.
+# The pipe's folder is inside RUN_DIR, which is root's (0750, group the desktop's): the user
+# cannot rename or replace anything in it, so root may make it with install -d.
+# The upload folder is inside the user's own home, where the user can swap a name for a link at
+# any moment, so root does nothing to that name: the user makes it (mkdir -p, which follows a
+# link and changes nothing) and takes other users' rights off its own folder (a browser that
+# finds none makes one at 0755). Root only looks at it afterwards without following a link, and
+# refuses anything but a plain folder of the user's at mode 0700. No chown or chmod runs as
+# root on it; the unit's write access (ReadWritePaths=) is the viewer's own, as that user.
+make_viewer_dirs() {
+    install -d -m 0700 -o "$uid" -g "$gid" "$MIC_DIR" || return 1
+    as_user mkdir -p -m 0700 -- "$UPLOAD_DIR" || { echo "cove-desktop: could not make $UPLOAD_DIR as $NAME" >&2; return 1; }
+    if [ ! -L "$UPLOAD_DIR" ] && [ "$(stat -c '%u %F' -- "$UPLOAD_DIR" 2>/dev/null)" = "$uid directory" ]; then
+        as_user chmod 0700 -- "$UPLOAD_DIR"
+    fi
+    if [ -L "$UPLOAD_DIR" ] || [ "$(stat -c '%u %a %F' -- "$UPLOAD_DIR" 2>/dev/null)" != "$uid 700 directory" ]; then
+        echo "cove-desktop: $UPLOAD_DIR is not a plain folder of $NAME with mode 0700" >&2; return 1
+    fi
+}
+
+stop_all() {
+    if manager_up; then
+        as_user systemctl --user stop "$SESSION" "${SOUND_SERVICES[@]}" "${SOUND_SOCKETS[@]}" >/dev/null 2>&1
+    fi
+    # The lingering ends first, or logind would keep the user. Where logind does not answer, the
+    # file alone goes: it is all that lingering is on disk.
+    loginctl disable-linger "$NAME" >/dev/null 2>&1
+    rm -f "/var/lib/systemd/linger/$NAME"
+    systemctl stop "$VIEWER" "user@$uid.service" "$SCREEN" >/dev/null 2>&1
+    remove_gateway_dropin
+    systemctl stop "user-runtime-dir@$uid.service" >/dev/null 2>&1
+    nft delete table inet "$WALL_TABLE" >/dev/null 2>&1
+    systemctl reset-failed "$VIEWER" "$SCREEN" "user@$uid.service" "user-runtime-dir@$uid.service" >/dev/null 2>&1
+    # PolicyKit and RealtimeKit, which D-Bus starts on demand, are shared with every other
+    # user of the VM: they are left running, and D-Bus stops using them when idle.
+    rm -rf "$RUN_DIR"
+    # Anything of the desktop user's that ran outside these units.
+    local left
+    left=$({ pgrep -U "$uid"; pgrep -u "$uid"; } | sort -un | tr '\n' ' ') || true
+    if [ -n "$left" ]; then
+        echo "cove-desktop: stopping processes of $NAME outside its units: ${left% }" >&2
+        pkill -TERM -U "$uid"; pkill -TERM -u "$uid"
+        for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -U "$uid" >/dev/null || pgrep -u "$uid" >/dev/null || break; sleep 0.2; done
+        pkill -KILL -U "$uid"; pkill -KILL -u "$uid"
+        sleep 0.2
+    fi
+    # The user's System V IPC (the screen's shared memory outlives Xvfb on Fedora).
+    local kind flag col id
+    for kind in shm:-m:8 sem:-s:5 msg:-q:8; do
+        IFS=: read -r kind flag col <<<"$kind"
+        while read -r id; do
+            ipcrm "$flag" "$id" 2>/dev/null
+        done < <(awk -v c="$col" -v u="$uid" 'NR > 1 && $c == u {print $2}' "/proc/sysvipc/$kind" 2>/dev/null)
+    done
+    # What the desktop user left in the temporary directories (X and ICE sockets and locks).
+    find /tmp /var/tmp /dev/shm -xdev -mindepth 1 -user "$uid" -delete 2>/dev/null
+    return 0
+}
+
+# Whether a path is root's alone to change: owned by root and not writable by group or other.
+root_only_writable() {
+    local u m
+    read -r u m < <(stat -c '%u %a' -- "$1" 2>/dev/null) || return 1
+    case $u$m in '' | *[!0-9]*) return 1 ;; esac
+    [ "$u" = 0 ] && [ $((8#$m & 8#022)) -eq 0 ]
+}
+
+# Whether every directory above a path, up to and including /, is root's alone to change.
+ancestors_root_only_writable() {
+    local d=$1 parent
+    while :; do
+        parent=$(dirname -- "$d")
+        root_only_writable "$parent" || return 1
+        [ "$parent" = / ] && return 0
+        # A path that does not shrink toward / (a relative one) cannot be walked: refuse.
+        [ "$parent" != "$d" ] && [ "$parent" != . ] || return 1
+        d=$parent
+    done
+}
+
+# Whether the screen's own Xvfb process, and no other, listens on the abstract name
+# @/tmp/.X11-unix/X1. Checked before any client of root's connects (libX11 tries the
+# abstract name first and would hand the cookie to whatever listens there).
+screen_holds_name() {
+    local pid out want real
+    pid=$(systemctl show -p MainPID --value "$SCREEN" 2>/dev/null)
+    case $pid in '' | 0 | *[!0-9]*) return 1 ;; esac
+    # The screen server the unit itself starts: /usr/bin/Xvfb, or the patched (smooth-scroll)
+    # build that a drop-in points ExecStart at. The unit's own path is what the
+    # process must be, so a program that is not the unit's Xvfb still fails. An ExecStart
+    # that cannot be read falls back to the stock path, the stricter answer.
+    want=$(systemctl show -p ExecStart --value "$SCREEN" 2>/dev/null | sed -n 's/^{ path=\([^ ;]*\) ;.*/\1/p' | head -1)
+    [ -n "$want" ] || want=/usr/bin/Xvfb
+    real=$(readlink -f "$want" 2>/dev/null)
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$real" ] || return 1
+    # The program holds the display's cookie-gated name, so only root may be able to replace it:
+    # the file and every directory above it, up to and including /, are root's, and none is
+    # writable by group or other (a writable grandparent would let the directory be swapped out).
+    # A path that cannot be read, or a symlink, fails the check.
+    if [ -z "$real" ] || ! root_only_writable "$real" || ! ancestors_root_only_writable "$real"; then
+        echo "cove-desktop: the screen's program $want ($real) is not owned by root alone: it, or a directory above it, is owned by another user or writable by a group or others" >&2
+        return 1
+    fi
+    # Xvfb starts listening a moment after its unit is active, longer on a loaded host: wait for
+    # the name within the start budget, and tell nobody-listening apart from someone else on it.
+    while :; do
+        out=$(ss -Hlxp 2>/dev/null | awk -v a="@/tmp/.X11-unix/X$DISPLAY_NUM" '$5 == a')
+        if [ -n "$out" ]; then
+            # One listener on the name, and the only pid in it is this Xvfb.
+            if [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] \
+               && [ "$(printf '%s\n' "$out" | grep -o 'pid=[0-9]*' | sort -u | tr '\n' ' ')" = "pid=$pid " ]; then
+                return 0
+            fi
+            echo "cove-desktop: something other than the screen's Xvfb (pid $pid) holds @/tmp/.X11-unix/X$DISPLAY_NUM: $out" >&2
+            return 1
+        fi
+        WAIT_STEP=$((${WAIT_STEP:-0} + 1))
+        if [ "$WAIT_STEP" -gt $((${START_TIMEOUT:-60} * 5)) ]; then
+            echo "cove-desktop: the screen's Xvfb (pid $pid) was not listening on @/tmp/.X11-unix/X$DISPLAY_NUM within ${START_TIMEOUT:-60} s of waiting" >&2
+            return 1
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "cove-desktop: the screen's Xvfb (pid $pid) exited before it listened on @/tmp/.X11-unix/X$DISPLAY_NUM" >&2
+            return 1
+        fi
+        sleep 0.2
+    done
+}
+
+# --- The viewer: a reach wall, then the unit -------------------------------------------------
+
+has_viewer() { systemctl cat "$VIEWER" >/dev/null 2>&1; }
+
+# The listeners on the viewer's port, as "program (pid N)" lines; empty when nothing listens.
+port_listeners() {
+    ss -Hltnp "sport = :$VIEWER_PORT" 2>/dev/null | awk '{
+        who = "an unknown program"
+        if (match($0, /\(\("[^"]*",pid=[0-9]+/)) {
+            u = substr($0, RSTART + 3, RLENGTH - 3); split(u, p, "\",pid="); who = p[1] " (pid " p[2] ")"
+        }
+        print who }'
+}
+
+# Port 80 belongs to the user, so nothing of the desktop may listen on it: `on` refuses (and
+# starts nothing) while a listener on tcp port 80 is the desktop's own. A listener is the
+# desktop's when its socket's uid is the desktop user's, or when a process holding it runs in the
+# cgroup of one of the desktop's units or below it. Never by program name, which any process can
+# copy. A user's own server on port 80, root's included, does not stop `on`.
+# The socket's uid comes from the kernel's tables, /proc/net/tcp and tcp6 (ss prints no uid for
+# root's sockets); ss gives only the pids, whose cgroup is read from /proc/<pid>/cgroup (cgroup
+# v2's `0::<path>` line). Fails closed: an unreadable table, ss failing, ss and the tables
+# disagreeing, a listener with no pid, a pid whose cgroup cannot be read (it may have exited:
+# try again), or a failing systemctl is a refusal too, since an unknown owner is not known to be
+# the user's.
+PROC_ROOT=/proc
+DESKTOP_UNITS=(cove-desktop-viewer.service cove-desktop-screen.service cove-desktop-session.service)
+refuse_if_port_80_taken() {
+    local t4 t6 rows sockuid ss_out unit cg pid path line c rest
+    local -a cgs=()
+    # A kernel with IPv6 off has no tcp6 at all: no listeners there. One that exists must be readable.
+    [ -r "$PROC_ROOT/net/tcp" ] || refuse "cannot read $PROC_ROOT/net/tcp, so whether the desktop holds port 80 is not known"
+    t4=$(<"$PROC_ROOT/net/tcp") || refuse "cannot read $PROC_ROOT/net/tcp, so whether the desktop holds port 80 is not known"
+    t6=
+    if [ -e "$PROC_ROOT/net/tcp6" ]; then
+        [ -r "$PROC_ROOT/net/tcp6" ] || refuse "cannot read $PROC_ROOT/net/tcp6, so whether the desktop holds port 80 is not known"
+        t6=$(<"$PROC_ROOT/net/tcp6") || refuse "cannot read $PROC_ROOT/net/tcp6, so whether the desktop holds port 80 is not known"
+    fi
+    # Listening sockets (state 0A) on local port 0x0050; the 8th field is the uid.
+    rows=$(printf '%s\n%s\n' "$t4" "$t6" | awk '$4 == "0A" { n = split($2, a, ":"); if (a[n] == "0050") print $8 }')
+    ss_out=$(ss -Hltnp 'sport = :80' 2>/dev/null) || refuse "cannot read the listeners on port 80 (ss failed), so the desktop is not started"
+    if [ -n "$ss_out" ] && [ -z "$rows" ]; then
+        refuse "ss shows a listener on port 80 that $PROC_ROOT/net/tcp does not, so its owner is not known and the desktop is not started"
+    fi
+    for sockuid in $rows; do
+        [ "$sockuid" != "$uid" ] || refuse "not starting the desktop: the desktop user's own socket listens on port 80, which stays the user's (the viewer has its own port, $VIEWER_PORT)"
+    done
+    [ -n "$ss_out" ] || return 0
+    for unit in "${DESKTOP_UNITS[@]}"; do
+        cg=$(systemctl show -p ControlGroup --value "$unit" 2>/dev/null) || refuse "cannot read the control group of $unit, so whether the desktop holds port 80 is not known"
+        [ -z "$cg" ] || cgs+=("$cg")
+    done
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        [[ $line == *pid=* ]] || refuse "a listener on port 80 shows no process, so the desktop is not started"
+        rest=$line
+        while [[ $rest =~ pid=([0-9]+)(.*) ]]; do
+            pid=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
+            [ -r "$PROC_ROOT/$pid/cgroup" ] || refuse "cannot read $PROC_ROOT/$pid/cgroup for a process holding port 80 (it may have exited), so the desktop is not started: try again"
+            path=
+            while IFS= read -r c; do
+                [[ $c == 0::* ]] && path=${c#0::}
+            done <"$PROC_ROOT/$pid/cgroup"
+            [ -n "$path" ] || refuse "$PROC_ROOT/$pid/cgroup has no cgroup v2 path for a process holding port 80, so the desktop is not started"
+            for cg in "${cgs[@]}"; do
+                if [ "$path" = "$cg" ] || [[ $path == "$cg"/* ]]; then
+                    refuse "not starting the desktop: a process of the desktop's own units (pid $pid) listens on port 80, which stays the user's (the viewer has its own port, $VIEWER_PORT)"
+                fi
+            done
+        done
+    done <<<"$ss_out"
+}
+
+# The one host name in HOST_FILE, if the file exists: printed; returns 1 when the file is
+# there but is not root's alone or does not hold exactly one valid name.
+viewer_host() {
+    [ -e "$HOST_FILE" ] || return 0
+    local h
+    root_only_writable "$HOST_FILE" || return 1
+    h=$(cat "$HOST_FILE" 2>/dev/null) || return 1
+    [[ $h =~ ^[a-z0-9.-]+$ ]] || return 1
+    printf '%s' "$h"
+}
+
+# The environment the viewer unit reads: the desktop user's sound socket (its path holds the
+# uid) and, with a host name, the --allowed-hosts flag. Written under RUN_DIR, which off removes.
+write_viewer_env() {
+    local host
+    host=$(viewer_host) || { echo "cove-desktop: $HOST_FILE must be root's alone and hold one host name (lowercase letters, digits, dots and hyphens)" >&2; return 1; }
+    {
+        echo "PULSE_SERVER=unix:/run/user/$uid/pulse/native"
+        if [ -n "$host" ]; then echo "VOXL_HOST_ARG=--allowed-hosts=$host"; else echo "VOXL_HOST_ARG="; fi
+    } > "$VIEWER_ENV" && chmod 0600 "$VIEWER_ENV"
+}
+
+# The default route: its gateway in GW and its interface in DEV, both checked. Fails with
+# no gateway found, or an interface name holding anything but name characters.
+gateway_route() {
+    local line
+    line=$(ip -4 route show default 2>/dev/null | awk '$1 == "default" {
+        gw = ""; dev = ""
+        for (i = 2; i < NF; i++) { if ($i == "via") gw = $(i + 1); if ($i == "dev") dev = $(i + 1) }
+        if (gw != "") { print gw, dev; exit } }')
+    GW=${line%% *}; DEV=
+    [ "$line" = "$GW" ] || DEV=${line#* }
+    [[ $GW =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { GW=; echo "cove-desktop: this VM has no IPv4 default gateway, so the viewer has no one to be reached from" >&2; return 1; }
+    [[ $DEV =~ ^[A-Za-z0-9_.:@-]+$ ]] || { GW=; DEV=; echo "cove-desktop: the default route's interface is missing or has an odd name, so the viewer's wall cannot be pinned to it" >&2; return 1; }
+}
+
+# The table: the viewer's tcp port from loopback and the default gateway (on the default route's
+# interface) only, dropped from everyone else, IPv4 and IPv6. It is made new each time. Fails
+# with no nft or no gateway_route.
+install_wall() {
+    command -v nft >/dev/null 2>&1 || { echo "cove-desktop: nft is missing, so the viewer cannot be walled off" >&2; return 1; }
+    [ -n "$GW" ] && [ -n "$DEV" ] || { echo "cove-desktop: no default route to wall the viewer to" >&2; return 1; }
+    # One transaction: the add makes the delete safe when no table is there yet, and the old
+    # table is never gone while the new one is not yet in.
+    nft -f - <<NFT || return 1
+  add table inet $WALL_TABLE
+  delete table inet $WALL_TABLE
+  table inet $WALL_TABLE {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        # Match loopback by INTERFACE, not by ip saddr 127.0.0.0/8: on the VM's own address a
+        # connect also arrives on lo, and on's self-probe (viewer_filter_in_force) relies on the
+        # table letting it through, so that only the unit's IP filter can stop it. With a
+        # source-address match nft would refuse the probe and on would pass with no unit filter.
+        tcp dport $VIEWER_PORT iifname "lo" accept
+        tcp dport $VIEWER_PORT iifname "$DEV" ip saddr $GW accept${PROXY:+
+        tcp dport $VIEWER_PORT iifname \"$DEV\" ip saddr $PROXY accept}
+        tcp dport $VIEWER_PORT drop
+    }
+  }
+NFT
+}
+
+# The wall the unit itself carries, which nft cannot flush: a runtime drop-in naming the
+# gateway, read at the daemon-reload that follows. The unit asserts it exists.
+# Whether IPv4 address $1 lies in a.b.c.d/len $2.
+in_subnet() {
+    local a=$1 n=${2%/*} len=${2#*/} x=0 y=0 o mask
+    [[ $len =~ ^[0-9]+$ ]] && [ "$len" -le 32 ] || return 1
+    for o in ${a//./ }; do x=$(( (x << 8) | 10#$o )); done
+    for o in ${n//./ }; do y=$(( (y << 8) | 10#$o )); done
+    mask=$(( len == 0 ? 0 : (0xffffffff << (32 - len)) & 0xffffffff ))
+    [ $(( x & mask )) = $(( y & mask )) ]
+}
+
+# The proxy source the running viewer was walled for: the second IPAddressAllow of its drop-in
+# (the first is the gateway); empty when there is none.
+dropin_proxy() { sed -n 's#^IPAddressAllow=\(.*\)/32$#\1#p' "$DROPIN" 2>/dev/null | sed -n 2p; }
+
+# Whether the gateway and the proxy-source file still say what the running wall was built for.
+# The server rewrites the file on every switch-on, so a change or a removal must restart the
+# viewer with the new wall, never leave the old address admitted.
+wall_current() {
+    local gw_was
+    gw_was=$(sed -n 's#^IPAddressAllow=\(.*\)/32$#\1#p' "$DROPIN" 2>/dev/null | sed -n 1p)
+    gateway_route >/dev/null 2>&1 && [ "$GW" = "$gw_was" ] || return 1
+    proxy_source >/dev/null 2>&1 || return 1
+    [ "$PROXY" = "$(dropin_proxy)" ]
+}
+
+# Reads PROXY_FILE into PROXY: empty when the file is absent; returns 1 when the file is not
+# root's alone or does not hold exactly one IPv4 address.
+proxy_source() {
+    local p o
+    PROXY=
+    [ -e "$PROXY_FILE" ] || return 0
+    root_only_writable "$PROXY_FILE" || { echo "cove-desktop: $PROXY_FILE must be root's alone" >&2; return 1; }
+    p=$(cat "$PROXY_FILE" 2>/dev/null) || return 1
+    # No leading zeros: nft and systemd must read the very address that was checked.
+    [[ $p =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] || { echo "cove-desktop: $PROXY_FILE must hold one IPv4 address, written without leading zeros" >&2; return 1; }
+    for o in "${BASH_REMATCH[@]:1}"; do [ $((10#$o)) -le 255 ] || { echo "cove-desktop: $PROXY_FILE must hold one IPv4 address" >&2; return 1; }; done
+    # One unicast address, never one that would widen the wall: not 0.0.0.0, loopback,
+    # multicast or broadcast, and not the VM's own address.
+    o=$((10#${BASH_REMATCH[1]}))
+    if [ "$p" = 0.0.0.0 ] || [ "$p" = 255.255.255.255 ] || [ "$o" = 0 ] || [ "$o" = 127 ] || [ "$o" -ge 224 ]; then
+        echo "cove-desktop: $PROXY_FILE holds $p, which is not one unicast address" >&2; return 1
+    fi
+    # Captured first, then matched: under pipefail a grep -q that stops at its first match can
+    # make the writer die of SIGPIPE, and the pipeline would read a match as a miss.
+    local own
+    own=$(ip -4 -o addr show 2>/dev/null | awk '{split($4, a, "/"); print a[1]}')
+    if grep -qxF -- "$p" <<<"$own"; then
+        echo "cove-desktop: $PROXY_FILE holds $p, this VM's own address" >&2; return 1
+    fi
+    # Nor an address in the VM's own subnet: a neighbour VM there could not forge it, but its
+    # real address would be let in.
+    local net
+    while read -r net; do
+        [ -n "$net" ] || continue
+        if in_subnet "$p" "$net"; then
+            echo "cove-desktop: $PROXY_FILE holds $p, inside this VM's own subnet $net on $DEV" >&2; return 1
+        fi
+    done < <(ip -4 -o addr show dev "$DEV" 2>/dev/null | awk '{print $4}')
+    PROXY=$p
+}
+
+write_gateway_dropin() {
+    [ -n "$GW" ] || return 1
+    install -d -m 0755 "$DROPIN_DIR" || return 1
+    { printf '[Service]\nIPAddressAllow=%s/32\n' "$GW"; [ -z "$PROXY" ] || printf 'IPAddressAllow=%s/32\n' "$PROXY"; } | install -m 0644 /dev/stdin "$DROPIN" || return 1
+    systemctl daemon-reload
+}
+
+# Removes the drop-in (after the viewer is stopped) and reloads, only if it was there.
+remove_gateway_dropin() {
+    [ -e "$DROPIN" ] || [ -d "$DROPIN_DIR" ] || return 0
+    rm -f "$DROPIN"
+    rmdir "$DROPIN_DIR" 2>/dev/null
+    systemctl daemon-reload >/dev/null 2>&1
+    return 0
+}
+
+# A TCP connect to <address> on the viewer's port, given 2 s: returns 0 when it completes, 124
+# when it times out (what the unit's filter does: it drops the SYN), anything else otherwise.
+connect_probe() {
+    # shellcheck disable=SC2016  # $0 and $1 are the inner shell's: the address and the port
+    timeout 2 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$1" "$VIEWER_PORT" >/dev/null 2>&1
+}
+
+# Proof that the unit's IP filter is in force, run after the viewer answers on loopback:
+# (a) systemd's own settings: deny is all, allow holds only loopback and the gateway /32;
+# (b) a connect to the VM's own non-loopback address(es) on the default route's interface must
+# NOT complete: the unit's filter drops the SYN (the nft table lets it through on lo), so a
+# timeout is walled and a completed connect means the filter is not attached. `show`
+# alone is not proof: it prints the setting even if the cgroup filter could not be attached.
+# Only the address families the viewer listens on are probed: the unit binds 0.0.0.0, so on a VM
+# with a global IPv6 address a connect to it is refused by the kernel (nothing listens there),
+# which says nothing about the filter and would fail on for no reason; a family with no listener
+# is not reachable through the viewer, so it needs no probe. A `[::]` or `*` socket is taken to
+# take both families, so both are probed (a refused probe then fails closed).
+# The listeners are read live from ss; if they cannot be read, this fails rather than skips.
+# Prints what is wrong; returns 1 then.
+viewer_filter_in_force() {
+    local shown deny allow tok a fam rc probed4=0 listeners fams
+    shown=$(systemctl show -p IPAddressDeny -p IPAddressAllow "$VIEWER" 2>/dev/null)
+    deny=$(sed -n 's/^IPAddressDeny=//p' <<<"$shown")
+    allow=$(sed -n 's/^IPAddressAllow=//p' <<<"$shown")
+    case " $deny " in
+        " any ") ;;
+        " 0.0.0.0/0 ::/0 " | " ::/0 0.0.0.0/0 ") ;;
+        *) echo "cove-desktop: the viewer's IPAddressDeny is '$deny', not any" >&2; return 1 ;;
+    esac
+    [ -n "$allow" ] || { echo "cove-desktop: the viewer's IPAddressAllow is empty" >&2; return 1; }
+    for tok in $allow; do
+        case $tok in
+            localhost | 127.0.0.0/8 | ::1/128 | "$GW"/32) ;;
+            "$PROXY"/32) [ -n "$PROXY" ] || { echo "cove-desktop: the viewer's IPAddressAllow holds $tok, which is neither loopback nor the gateway $GW/32" >&2; return 1; } ;;
+            *) echo "cove-desktop: the viewer's IPAddressAllow holds $tok, which is neither loopback nor the gateway $GW/32" >&2; return 1 ;;
+        esac
+    done
+    # The control: the same connect to loopback completes, so a timeout below is the filter.
+    connect_probe 127.0.0.1 || { echo "cove-desktop: the viewer does not accept a connection on 127.0.0.1:$VIEWER_PORT, so its IP filter cannot be probed" >&2; return 1; }
+    # The families the viewer listens on, from its live sockets on the port (ss prints the local
+    # address as 0.0.0.0:$VIEWER_PORT, *:$VIEWER_PORT or [::]:$VIEWER_PORT): 4 and 6 for * and [::], 4 for a plain IPv4
+    # address, 6 for another IPv6 one.
+    listeners=$(ss -Hltn "sport = :$VIEWER_PORT" 2>/dev/null) || { echo "cove-desktop: cannot read the listeners on port $VIEWER_PORT (ss failed), so the viewer's IP filter cannot be probed" >&2; return 1; }
+    fams=$(awk 'NF >= 4 { a = $4; sub(/:[0-9]+$/, "", a)
+        if (a == "*" || a == "[::]") print "4\n6"; else if (a ~ /^\[/) print 6; else print 4 }' <<<"$listeners" | sort -u)
+    [ -n "$fams" ] || { echo "cove-desktop: no listener on port $VIEWER_PORT, so the viewer's IP filter cannot be probed" >&2; return 1; }
+    for fam in 4 6; do
+        grep -qx "$fam" <<<"$fams" || continue
+        while read -r a; do
+            [ -n "$a" ] || continue
+            # Only a timeout is walled: a refusal could come from something other than the filter.
+            connect_probe "$a"; rc=$?
+            if [ "$rc" != 124 ]; then
+                if [ "$rc" = 0 ]; then
+                    echo "cove-desktop: the viewer's IP filter is not in force: $a:$VIEWER_PORT, the VM's own address, accepted a connection" >&2
+                else
+                    echo "cove-desktop: a connect to $a:$VIEWER_PORT, the VM's own address, ended without timing out (exit $rc), so the viewer's IP filter is not proven" >&2
+                fi
+                return 1
+            fi
+            [ "$fam" != 4 ] || probed4=$((probed4 + 1))
+        done < <(ip -"$fam" -o addr show dev "$DEV" scope global 2>/dev/null | awk '{split($4, p, "/"); print p[1]}')
+    done
+    # No address probed proves nothing: a VM with a gateway on $DEV has an IPv4 address there.
+    [ "$probed4" -gt 0 ] || { echo "cove-desktop: no IPv4 address on $DEV to probe the viewer's IP filter from" >&2; return 1; }
+    return 0
+}
+
+# What systemd actually applied to the viewer, merged from the unit and any drop-in: the user,
+# no new privileges, and no capability at all (its port, 6080, is above 1023, so the unit's
+# bounding set is empty and it gets no ambient one). The repo's unit test guards the
+# file; this guards a key ignored in the wrong section or overridden by a drop-in. Prints what is
+# wrong; returns 1 then.
+viewer_settings_applied() {
+    local shown k v want bad=0
+    shown=$(systemctl show -p User -p NoNewPrivileges -p CapabilityBoundingSet -p AmbientCapabilities "$VIEWER" 2>/dev/null)
+    for want in User=cove-desktop NoNewPrivileges=yes CapabilityBoundingSet= AmbientCapabilities=; do
+        k=${want%%=*}
+        v=$(sed -n "s/^$k=//p" <<<"$shown")
+        [ "$k=$v" = "$want" ] || { echo "cove-desktop: systemd runs the viewer with $k='$v', not '${want#*=}'" >&2; bad=1; }
+    done
+    return "$bad"
+}
+
+wall_present() { nft list table inet "$WALL_TABLE" >/dev/null 2>&1; }
+
+# Whether the only listener on the viewer's port is the unit's own main process.
+viewer_owns_port() {
+    local pid who
+    pid=$(systemctl show -p MainPID --value "$VIEWER" 2>/dev/null)
+    case $pid in '' | 0 | *[!0-9]*) return 1 ;; esac
+    who=$(port_listeners)
+    [ -n "$who" ] && [ "$(grep -vc "(pid $pid)\$" <<<"$who")" = 0 ]
+}
+
+# Whether the viewer answers /healthz on loopback.
+viewer_healthy() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:$VIEWER_PORT/healthz" 2>/dev/null
+    else
+        # shellcheck disable=SC2016  # $0 is the inner shell's, the port
+        timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/$0 && printf "GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && head -n1 <&3 | grep -q " 200 "' "$VIEWER_PORT" 2>/dev/null
+    fi
+}
+
+cmd_on() {
+    refuse_if_port_80_taken
+    # Already on takes the viewer and its table too, where the image has it: a viewer that
+    # stopped, a table that was flushed away, or a gateway or proxy source that changed since the
+    # wall was built, is a start again (which puts the right table back first).
+    if [ "$(systemctl is-active "$SCREEN")" = active ] && [ "$(user_state "$SESSION")" = active ] && wm_up \
+        && { ! has_viewer || { [ "$(systemctl is-active "$VIEWER")" = active ] && wall_present && wall_current; }; }; then
+        echo "the desktop is already on: DISPLAY=:$DISPLAY_NUM XAUTHORITY=$COOKIE"
+        return 0
+    fi
+    stop_all
+    # What stop_all could not remove is another user's: refuse to start over it.
+    local held
+    if ! held=$("$CHECK_OFF" --uid "$uid" --display "$DISPLAY_NUM" 2>&1); then
+        echo "cove-desktop: not starting: display :$DISPLAY_NUM or the desktop's user is in use by something that is not this desktop:" >&2
+        printf '%s\n' "$held" >&2
+        exit 1
+    fi
+    local t0 s
+    t0=$(date +%s.%N)
+    fail() {
+        echo "cove-desktop: could not $1; see journalctl -u $SCREEN -u user@$uid.service, and journalctl --user-unit $SESSION" >&2
+        stop_all
+        exit 1
+    }
+    make_cookie || fail "write the screen's cookie"
+    ! has_viewer || make_viewer_dirs || fail "make the viewer's microphone and upload folders"
+    # logind stops a user's manager when the user's last session closes, unless the user lingers.
+    # Without this, one `systemctl --user -M cove-desktop@ ...` by root would end the desktop.
+    # The file it leaves under /var is removed at boot (/etc/tmpfiles.d/50-cove-desktop.conf).
+    loginctl enable-linger "$NAME" || fail "keep the desktop user's manager running (loginctl enable-linger)"
+    systemctl start "user@$uid.service" || fail "start the desktop user's manager"
+    systemctl start "$SCREEN" || fail "start the screen"
+    screen_holds_name || fail "confirm the screen holds @/tmp/.X11-unix/X$DISPLAY_NUM"
+    as_user systemctl --user start "${SOUND_SOCKETS[@]}" "${SOUND_SERVICES[@]}" || fail "start the sound server"
+    as_user systemctl --user start "$SESSION" || fail "start the session"
+    until wm_up; do
+        WAIT_STEP=$((WAIT_STEP + 1))
+        [ "$WAIT_STEP" -le $((START_TIMEOUT * 5)) ] || fail "see the window manager up within $START_TIMEOUT s of waiting, counted from starting the screen"
+        sleep 0.2
+    done
+    if has_viewer; then
+        local who
+        who=$(port_listeners)
+        [ -z "$who" ] || { echo "cove-desktop: not starting the viewer: port $VIEWER_PORT is in use by ${who//$'\n'/, }" >&2; stop_all; exit 1; }
+        write_viewer_env || fail "write the viewer's settings"
+        gateway_route || fail "find the default route to wall the viewer to"
+        proxy_source || fail "read the login proxy's source address ($PROXY_FILE)"
+        write_gateway_dropin || fail "write the viewer's gateway drop-in ($DROPIN)"
+        install_wall || fail "put the viewer's firewall table in place"
+        systemctl reset-failed "$VIEWER" >/dev/null 2>&1
+        systemctl start "$VIEWER" || fail "start the viewer ($VIEWER)"
+        step=0
+        until viewer_healthy; do
+            step=$((step + 1))
+            [ "$step" -le $((START_TIMEOUT * 5)) ] || fail "see the viewer answer on port $VIEWER_PORT within $START_TIMEOUT s (journalctl -u $VIEWER)"
+            sleep 0.2
+        done
+        viewer_settings_applied || fail "confirm systemd applied the viewer's user and privileges (see above)"
+        viewer_filter_in_force || fail "prove the viewer's IP filter is in force (see above)"
+        viewer_owns_port || fail "confirm the program on port $VIEWER_PORT is the viewer unit's own process (journalctl -u $VIEWER)"
+    fi
+    printf 'the desktop is on in %.1f s: DISPLAY=:%s XAUTHORITY=%s\n' \
+        "$(echo "$(date +%s.%N) $t0" | awk '{print $1 - $2}')" "$DISPLAY_NUM" "$COOKIE"
+}
+
+cmd_off() {
+    stop_all
+    "$CHECK_OFF" --uid "$uid" --display "$DISPLAY_NUM" || exit 1
+}
+
+cmd_status() {
+    local screen session sound s viewer state wall
+    screen=$(systemctl is-active "$SCREEN" 2>/dev/null)
+    session=$(user_state "$SESSION")
+    sound=active
+    for s in "${SOUND_SERVICES[@]}"; do [ "$(user_state "$s")" = active ] || sound=inactive; done
+    if systemctl cat "$VIEWER" >/dev/null 2>&1; then viewer=$(systemctl is-active "$VIEWER" 2>/dev/null); else viewer=absent; fi
+    if nft list table inet "$WALL_TABLE" >/dev/null 2>&1; then wall=present; else wall=absent; fi
+    if [ "$screen" = active ] && [ "$session" = active ] && [ "$sound" = active ] && wm_up; then
+        state=on
+    elif [ "$screen" = inactive ] && ! manager_up; then
+        state=off
+    else
+        state=partial
+    fi
+    # A viewer that runs with no table has lost its first wall: not fully on.
+    [ "$state" = on ] && [ "$viewer" = active ] && [ "$wall" = absent ] && state=partial
+    printf 'desktop: %s\ndisplay: :%s\nscreen: %s\nsound: %s\nsession: %s\nviewer: %s\nwall: %s\n' \
+        "$state" "$DISPLAY_NUM" "$screen" "$sound" "$session" "$viewer" "$wall"
+    # Exit 0 only when the desktop is on; 1 for off, partial and a refused sudo alike.
+    [ "$state" = on ]
+}
+
+"cmd_$verb"

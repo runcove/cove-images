@@ -44,6 +44,10 @@ class Record(unittest.TestCase):
     def test_good(self):
         self.assertEqual(br.refusals(GOOD, NAMES), [])
 
+    def test_versions_of_rpm_packages(self):  # ^: a snapshot after the release, ~: before it
+        packages = [GOOD["packages"][0] | {"version": v, "architecture": "x86_64"} for v in ("9.18.51^git20261102.973d8646-3.fc44", "2.0~rc1-1.fc44")]
+        self.assertEqual(br.refusals(GOOD | {"packages": packages}, NAMES), [])
+
     def test_the_real_pins_are_public(self):
         made = br.downloads()
         self.assertGreater(len(made), 20)
