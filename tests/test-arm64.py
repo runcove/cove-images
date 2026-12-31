@@ -51,6 +51,15 @@ class Arm64(unittest.TestCase):
         self.assertIn("console=ttyS0", (SHARED / "boot_cmdline").read_text())
         self.assertEqual((SHARED / "arm64/boot_cmdline").read_text(), "console=hvc0 root=/dev/vda1 rw panic=1\n")
 
+    def test_debian_12_has_its_console_from_the_initrd_on(self):
+        """Its kernel has virtio_console as a module: two files for initramfs-tools, on arm64 only."""
+        layer = ROOT / "debian-12-slim/mkosi.images/slim"
+        files = layer / "arm64/usr/share/initramfs-tools"
+        self.assertEqual([w for w in (files / "modules.d/cove-console").read_text().splitlines() if w[:1] != "#"], ["virtio_console"])
+        # mkinitramfs reads the second one too, and must not lose its own output by it.
+        done = subprocess.run(["sh", "-ec", '. "$1"; echo still here', "-", files / "conf.d/cove-console"], check=True, capture_output=True, text=True)
+        self.assertEqual((done.stdout, done.stderr), ("still here\n", ""))
+
     def test_the_console_and_the_archive(self):
         with tempfile.TemporaryDirectory() as t:
             found = {}
@@ -91,7 +100,9 @@ class Arm64(unittest.TestCase):
                 elif image.name.startswith("debian"):
                     self.assertEqual((x86[1], arm[1]), ("linux-image-amd64", "linux-image-arm64"))
                     parts = {p.name: p.read_text() for p in (image / "mkosi.images/slim/mkosi.conf.d").iterdir()}
-                    self.assertEqual(parts, {f"kernel-{a}.conf": f"[Match]\nArchitecture={m}\n\n[Content]\nPackages=linux-image-{a}\n" for a, m in (("amd64", "x86-64"), ("arm64", "arm64"))})
+                    more = {"arm64": "SkeletonTrees=arm64\n"} if image.name == "debian-12-slim" else {}  # its console, see below
+                    self.assertEqual(parts, {f"kernel-{a}.conf": f"[Match]\nArchitecture={m}\n\n[Content]\nPackages=linux-image-{a}\n{more.get(a, '')}"
+                                             for a, m in (("amd64", "x86-64"), ("arm64", "arm64"))})
                     self.assertNotIn("linux-image-amd64\n", (image / "mkosi.images/slim/mkosi.conf").read_text())
                 else:
                     self.assertEqual((x86[3], arm[3]), ("archive.ubuntu.com security.ubuntu.com", "ports.ubuntu.com"))

@@ -1,0 +1,3 @@
+# The console of a VM on arm64, hvc0. Debian 12's kernel has its driver as a module only, and the initrd's last step
+# opens the console.
+virtio_console
