@@ -20,9 +20,14 @@ fetch() { # <url> <sha256> <file>
     echo "$2  $3" | sha256sum -c --quiet - || { echo "$1 is not the pinned file" >&2; exit 1; }
 }
 
-# pip new enough for the relative cooldown in /etc/pip.conf, which an older one cannot read
-PIP_CONFIG_FILE=/dev/null retry pip3 install -q --require-hashes --no-deps --only-binary :all: --ignore-installed \
-    --break-system-packages --root-user-action=ignore -r "$PINS/pip.txt"
+# pip new enough for the relative cooldown in /etc/pip.conf, which an older one cannot read. A system whose Python is too
+# old for it keeps the pip of its packages, and its image has a pip.conf without the cooldown.
+if [[ -e "$SRCDIR/image/mkosi.images/slim/pip.conf" ]]; then
+    install -m 0644 "$SRCDIR/image/mkosi.images/slim/pip.conf" /etc/pip.conf
+else
+    PIP_CONFIG_FILE=/dev/null retry pip3 install -q --require-hashes --no-deps --only-binary :all: --ignore-installed \
+        --break-system-packages --root-user-action=ignore -r "$PINS/pip.txt"
+fi
 
 fetch "$MISE_URL" "$MISE_SHA256" "$tmp/mise"
 install -m 0755 "$tmp/mise" /usr/local/bin/mise

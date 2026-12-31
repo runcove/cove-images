@@ -35,7 +35,7 @@ permissions: {}
 env:
   # Every image, by its folder's name. Its public name is that with "cove-" in front. The jobs that write take
   # no other name.
-  IMAGES: debian-12-slim debian-13-slim fedora-44-slim ubuntu-2404-slim ubuntu-2604-slim
+  IMAGES: debian-12-slim debian-13-slim fedora-44-slim rocky-10-slim rocky-9-slim ubuntu-2404-slim ubuntu-2604-slim
 
 # With pipefail, which the default shell line lacks.
 defaults:
@@ -95,6 +95,24 @@ jobs:
     permissions:
       contents: read
 
+  build-rocky-10-slim:
+    needs: images
+    if: contains(fromJSON(needs.images.outputs.images), 'rocky-10-slim')
+    uses: ./.github/workflows/build.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
+    with:
+      image: rocky-10-slim
+    permissions:
+      contents: read
+
+  build-rocky-9-slim:
+    needs: images
+    if: contains(fromJSON(needs.images.outputs.images), 'rocky-9-slim')
+    uses: ./.github/workflows/build.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
+    with:
+      image: rocky-9-slim
+    permissions:
+      contents: read
+
   build-ubuntu-2404-slim:
     needs: images
     if: contains(fromJSON(needs.images.outputs.images), 'ubuntu-2404-slim')
@@ -120,6 +138,8 @@ jobs:
       - build-debian-12-slim
       - build-debian-13-slim
       - build-fedora-44-slim
+      - build-rocky-10-slim
+      - build-rocky-9-slim
       - build-ubuntu-2404-slim
       - build-ubuntu-2604-slim
     # Not failure() and not cancelled(): else a build that wasn't needed, and so was skipped, would stop this too.
@@ -174,6 +194,8 @@ jobs:
       - build-debian-12-slim
       - build-debian-13-slim
       - build-fedora-44-slim
+      - build-rocky-10-slim
+      - build-rocky-9-slim
       - build-ubuntu-2404-slim
       - build-ubuntu-2604-slim
       - publish
@@ -234,6 +256,8 @@ jobs:
       - build-debian-12-slim
       - build-debian-13-slim
       - build-fedora-44-slim
+      - build-rocky-10-slim
+      - build-rocky-9-slim
       - build-ubuntu-2404-slim
       - build-ubuntu-2604-slim
       - publish

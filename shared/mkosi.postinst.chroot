@@ -8,6 +8,13 @@ set -euo pipefail
 FAMILY="${FAMILY:-debian}"
 # What is different for a system with RPM packages is in rpm/postinst.sh.
 if [[ "$FAMILY" == redhat ]]; then ssh=sshd; . "$SRCDIR/shared/rpm/postinst.sh"; else ssh=ssh; fi
+# The one time service: systemd's, or chrony where the image's folder has a configuration for it.
+clock=systemd-timesyncd
+if [[ -e "$SRCDIR/image/chrony.conf" ]]; then
+    clock=chronyd
+    install -m 0644 "$SRCDIR/image/chrony.conf" /etc/chrony.conf
+    rm -r /etc/systemd/timesyncd.conf.d
+fi
 
 # --- services ---------------------------------------------------
 # What must work here says why when it does not: only its ordinary output is dropped.
@@ -30,9 +37,10 @@ if [[ "$(systemctl --version | awk 'NR == 1 { print int($2) }')" -lt 254 ]]; the
     rm /etc/systemd/system/cove-agent.socket
 fi
 systemctl enable "${agent[@]}" cove-journald-machineid-refresh.service \
-    fstrim.timer $ssh.service systemd-timesyncd.service >/dev/null
+    fstrim.timer $ssh.service $clock.service >/dev/null
 # Debian 12 has its units in /lib, which leads to the same place: the link is written as everywhere else.
-ln -sfn /usr/lib/systemd/system/systemd-timesyncd.service /etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service
+[[ $clock != systemd-timesyncd ]] ||
+    ln -sfn /usr/lib/systemd/system/systemd-timesyncd.service /etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service
 systemctl unmask fstrim.service fstrim.timer >/dev/null 2>&1 || true
 if [[ "$FAMILY" == debian ]]; then
 # Ubuntu's cloud image turns networkd on; its package does not. These three links are what the

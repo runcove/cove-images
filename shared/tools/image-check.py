@@ -251,7 +251,7 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive
             paths.add(path)
             if path != "/lost+found":
                 inodes.setdefault(inode, path)
-            database = inode if path == rpmdb.PATH else database
+            database = inode if path in rpmdb.PATHS else database
         if path.startswith("/etc/") or path == "/var/lib/dpkg/status":
             held[path] = (inode, mode)
         if path.startswith("/var/cache/apparmor/") and mode & 0o170000 == 0o100000:
@@ -286,7 +286,7 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive
         wrong.append("/etc/hosts has no 127.0.1.1 line for the VM's name")
     if rpm:
         if database is None:
-            raise Unreadable(f"there is no {rpmdb.PATH}")
+            raise Unreadable(f"there is no {' or '.join(rpmdb.PATHS)}")
         installed = rpmdb.packages(disk.raw(database))
         wrong += check_labels(disk, inodes, disk.read(held["/etc/selinux/config"][0])) + check_rpm_licences(installed, paths)
     features = [disk.raw(inode) for name, inode in compiled if name == ".features"]

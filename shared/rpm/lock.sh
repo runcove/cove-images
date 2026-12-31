@@ -12,8 +12,10 @@ T="$(mktemp -d)" && [ -d "$T" ]; trap 'rm -rf "$T"' EXIT
 mapfile -t names < <(sed -n '/^Packages=/,$s/^ \+//p' "$IMAGE/mkosi.images/slim/mkosi.conf")
 exclude="$(grep -v '^#' "$IMAGE/packages.exclude" | paste -sd,)"
 mkdir -p "$T"/{repos,root,cache}
-for repo in RELEASE_REPO UPDATES_REPO; do
-    printf '[%s]\nname=%s\nbaseurl=%s\nenabled=1\ngpgcheck=1\ngpgkey=file://%s\n' "$repo" "$repo" "${!repo}" \
+n=0
+for url in ${REPOS:-$RELEASE_REPO $UPDATES_REPO}; do
+    n=$((n + 1)) repo="repo$n"
+    printf '[%s]\nname=%s\nbaseurl=%s\nenabled=1\ngpgcheck=1\ngpgkey=file://%s\n' "$repo" "$repo" "$url" \
         "$IMAGE/mkosi.sandbox/etc/pki/rpm-gpg/$RPM_KEY" > "$T/repos/$repo.repo"
 done
 dnf5 -y --installroot="$T/root" --use-host-config --releasever="$OS_VERSION" --forcearch=x86_64 \

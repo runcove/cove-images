@@ -8,16 +8,20 @@ HERE="$(cd "$(dirname "$0")" && pwd)" IMAGE="$1" CACHE="$2" REPO="$3"
 # shellcheck source=/dev/null
 . "$IMAGE/image.env"
 mkdir -p "$CACHE"
-export CACHE RELEASE_REPO UPDATES_REPO UPDATES_ARCHIVE BUILD_SYSTEM RPM_KEY_FINGERPRINT
+# Or the image names its places in REPOS and REPOS_LATER.
+REPOS="${REPOS:-} ${REPOS_LATER:-}" RELEASE_REPO="${RELEASE_REPO:-}" UPDATES_REPO="${UPDATES_REPO:-}" UPDATES_ARCHIVE="${UPDATES_ARCHIVE:-}" BUILD_SYSTEM="${BUILD_SYSTEM:-}"
+export REPOS CACHE RELEASE_REPO UPDATES_REPO UPDATES_ARCHIVE BUILD_SYSTEM RPM_KEY_FINGERPRINT
 one() { # <sha256> <file> <source package>
-    local sha="$1" file="$2" key="${RPM_KEY_FINGERPRINT: -8}" build url first arch
+    local sha="$1" file="$2" key="${RPM_KEY_FINGERPRINT: -8}" build url first arch repo urls=()
     right() { [[ -f "$CACHE/$file" ]] && echo "$sha  $CACHE/$file" | sha256sum -c --quiet - >/dev/null 2>&1; }
     ! right || return 0
     [[ "$3" =~ ^(.+)-([^-]+)-([^-]+)\.src\.rpm$ ]] || { echo "fetch: not a source package's name: $3" >&2; return 1; }
     build="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"
     first="${file:0:1}" arch="${file%.rpm}" arch="${arch##*.}"
-    for url in "$RELEASE_REPO/Packages/${first,,}/$file" "$UPDATES_ARCHIVE/Packages/${first,,}/$file" \
-        "$UPDATES_REPO/Packages/${first,,}/$file" "$BUILD_SYSTEM/$build/data/signed/${key,,}/$arch/$file"; do
+    for repo in $REPOS; do urls+=("$repo/Packages/${first,,}/$file"); done
+    [[ -z "$RELEASE_REPO" ]] || urls+=("$RELEASE_REPO/Packages/${first,,}/$file" "$UPDATES_ARCHIVE/Packages/${first,,}/$file"
+        "$UPDATES_REPO/Packages/${first,,}/$file" "$BUILD_SYSTEM/$build/data/signed/${key,,}/$arch/$file")
+    for url in "${urls[@]}"; do
         curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 900 -o "$CACHE/$file.part" "${url//+/%2B}" 2>/dev/null || continue
         mv "$CACHE/$file.part" "$CACHE/$file"
         ! right || return 0

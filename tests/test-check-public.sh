@@ -57,6 +57,14 @@ expect agent-and-ignored 1 'a private word' 'agent; echo cove-agent/more > .giti
 expect agent-one-missing 1 'a private word' 'agent; rm cove-agent/LICENSE; git commit -qam less'
 expect agent-and-past-file 1 'cove-agent/more' 'agent; echo secretname > cove-agent/more; git add .; git commit -qm more; git rm -q cove-agent/more; git commit -qm less'
 expect agent-elsewhere 1 'a private word' 'agent; mkdir other; cp cove-agent/NOTICE other/'
+# The program for arm64, which only another branch has: by its checksum alone.
+# shellcheck disable=SC2329  # the cases below call it through eval
+arm64() { # <what the file holds in the other branch> <what the checksum is of>
+    sed -i "s/ arm64_sha256=.*/ arm64_sha256=$(sha256sum <<< "$2" | cut -d' ' -f1)/" tests/check-public.sh; agent
+    git switch -qc arm64; echo "$1" > cove-agent/cove-agent-aarch64-unknown-linux-musl; git add .; git commit -qm arm64; git switch -q main
+}
+expect agent-arm64-elsewhere 0 'check-public: ok' 'arm64 "secretname arm64" "secretname arm64"'
+expect agent-arm64-changed 1 'cove-agent-aarch64' 'arm64 "secretname arm64" other'
 expect agent-in-a-message 1 'message' 'agent; git commit -q --allow-empty -m "for secretname"'
 # The refused text itself is never printed: the log may be public.
 place() { # <name> <the place the output must name> <commands>
