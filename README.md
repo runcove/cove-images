@@ -1,8 +1,7 @@
 # Cove images
 
 The recipes of the Ubuntu 26.04, Ubuntu 24.04, Debian 13, Debian 12, Fedora 44, Rocky Linux 10 and Rocky Linux 9 images
-for [cove](https://runcove.dev) VMs: a small one ("slim") of each, and [a large one](#the-large-images) of Ubuntu 26.04, Ubuntu 24.04,
-Debian 13 and Fedora 44.
+for [cove](https://runcove.dev) VMs: a small one ("slim") of each, and [a large one](#the-large-images) of each except Rocky Linux.
 
 An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
 the system's base, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
@@ -136,11 +135,11 @@ The same in both, unless it says otherwise:
 
 ### Ubuntu 24.04, Debian 12 and Fedora 44
 
-**State:** Ubuntu 24.04 and Fedora 44 are out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2404-large` and
+**State:** out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2404-large`, `ghcr.io/runcove/cove-debian-12-large` and
 `ghcr.io/runcove/cove-fedora-44-large`. Anybody can fetch them without a login. All dates and checksums are on their package pages
 ([Ubuntu 24.04](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2404-large),
+[Debian 12](https://github.com/runcove/cove-images/pkgs/container/cove-debian-12-large),
 [Fedora 44](https://github.com/runcove/cove-images/pkgs/container/cove-fedora-44-large)).
-`cove-debian-12-large` is not out yet: its recipe is here, and the image follows.
 
 They hold the same as the other two, with these differences:
 
