@@ -273,7 +273,7 @@ ancestors_root_only_writable() {
 # @/tmp/.X11-unix/X1. Checked before any client of root's connects (libX11 tries the
 # abstract name first and would hand the cookie to whatever listens there).
 screen_holds_name() {
-    local pid out want real
+    local pid pids out want real
     pid=$(systemctl show -p MainPID --value "$SCREEN" 2>/dev/null)
     case $pid in '' | 0 | *[!0-9]*) return 1 ;; esac
     # The screen server the unit itself starts: /usr/bin/Xvfb, or the patched (smooth-scroll)
@@ -297,10 +297,19 @@ screen_holds_name() {
     while :; do
         out=$(ss -Hlxp 2>/dev/null | awk -v a="@/tmp/.X11-unix/X$DISPLAY_NUM" '$5 == a')
         if [ -n "$out" ]; then
+            pids=$(printf '%s\n' "$out" | grep -o 'pid=[0-9]*' | sort -u | tr '\n' ' ')
             # One listener on the name, and the only pid in it is this Xvfb.
-            if [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] \
-               && [ "$(printf '%s\n' "$out" | grep -o 'pid=[0-9]*' | sort -u | tr '\n' ' ')" = "pid=$pid " ]; then
+            if [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] && [ "$pids" = "pid=$pid " ]; then
                 return 0
+            fi
+            # As it starts, Xvfb runs xkbcomp through sh, and both inherit its socket for a
+            # moment: while this Xvfb is among the holders of its one listener, look again until
+            # it is alone, within the same start budget. Any other holder is refused at once.
+            if [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] && [[ " $pids" == *" pid=$pid "* ]] \
+               && [ "${WAIT_STEP:-0}" -lt $((${START_TIMEOUT:-60} * 5)) ] && kill -0 "$pid" 2>/dev/null; then
+                WAIT_STEP=$((${WAIT_STEP:-0} + 1))
+                sleep 0.2
+                continue
             fi
             echo "cove-desktop: something other than the screen's Xvfb (pid $pid) holds @/tmp/.X11-unix/X$DISPLAY_NUM: $out" >&2
             return 1
