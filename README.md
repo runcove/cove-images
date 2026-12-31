@@ -72,7 +72,8 @@ It contains the newest packages of the day its list, `rocky-10-slim/packages.loc
 and [a VM needs regular updates](#updates). Rocky's own repositories don't have `gdisk`, `htop`, `lsb_release`, `ncdu`, `neovim`,
 `screen` and the terminal description of kitty, so they are not in this image. The clock is set by chrony, not systemd-timesyncd.
 
-**State:** not out yet.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-rocky-10-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-rocky-10-slim).
 
 ### `cove-rocky-9-slim`
 
@@ -89,7 +90,8 @@ What is different from Rocky Linux 10:
 
 Its list of packages is `rocky-9-slim/packages.lock`, and [a VM needs regular updates](#updates). The clock is set by chrony.
 
-**State:** not out yet.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-rocky-9-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-rocky-9-slim).
 
 ### All small images
 
@@ -108,7 +110,10 @@ See also [What isn't there yet](#what-isnt-there-yet).
 `cove-debian-13-large` and `cove-ubuntu-2604-large` are the small images with more on top. Like those, they are cove's own,
 based on Debian and Ubuntu, and not made, approved or endorsed by either.
 
-**State:** not out yet. Their recipes are here, and the images follow.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-large` and `ghcr.io/runcove/cove-ubuntu-2604-large`. Anybody can fetch
+them without a login. All dates and checksums are on their package pages
+([Debian](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-large),
+[Ubuntu](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2604-large)).
 
 | | Debian 13, large | Ubuntu 26.04, large |
 |---|---|---|
@@ -127,6 +132,30 @@ The same in both, unless it says otherwise:
 - **The shell names the package of a command that isn't there,** also without a network (`command-not-found`). On Debian
   its data is as old as the image: `apt update` leaves out the 80 MB it is made from, unless you remove
   `/etc/apt/apt.conf.d/60cove-no-contents`.
+
+### Ubuntu 24.04, Debian 12 and Fedora 44
+
+**State:** not out yet. The recipes of `cove-ubuntu-2404-large`, `cove-debian-12-large` and `cove-fedora-44-large` are here, and the
+images follow. They hold the same as the other two, with these differences:
+
+| System | Tool | What instead |
+|---|---|---|
+| Ubuntu 24.04 | Podman, Buildah, Skopeo | the release's own older versions: 4.9, 1.33 and 1.13 |
+| Ubuntu 24.04 | Xfce, PipeWire | the release's own older versions: 4.18 and 1.0 |
+| Debian 12 | Docker | the release's own older version, 20.10 |
+| Debian 12 | buildx, `docker compose` | not there: Debian 12 has no package of either |
+| Debian 12 | Podman, Buildah, Skopeo | the release's own older versions: 4.3, 1.28 and 1.9 |
+| Debian 12 | Xfce, PipeWire | the release's own older versions: 4.18 and 0.3 |
+| Fedora 44 | `ffmpeg` | Fedora's own `ffmpeg-free`: it lacks the formats that Fedora leaves out over patents, such as H.264 with x264 |
+| Fedora 44 | the package of a command that isn't there | not there: Fedora's `command-not-found` needs PackageKit, a service that looks it up over the network. `dnf provides '*/bin/<command>'` finds it |
+| Fedora 44 | AppArmor | SELinux, enforcing |
+
+**One library in the Fedora image is not Fedora's:** x264, with which the desktop's viewer makes its video. It is the package
+`x264-libs` of [RPM Fusion](https://rpmfusion.org)'s free archive, because Fedora leaves x264 out over patents. The recipe pins
+that one file by version and checksum and checks RPM Fusion's signature. Neither the archive nor its key is in the image, so
+`dnf upgrade` brings **no update for this library**; a newer image does. Its source, `x264-fedora-44-source.tar.gz`, is in
+[the viewer's release](https://github.com/runcove/voxl/releases/tag/v0.4.1-cove.4-build.1). Without it only the viewer stops
+working: `sudo dnf remove x264-libs`.
 
 ### Not inside: fetched on the first call
 
@@ -154,7 +183,8 @@ Everything else is scanned, and a serious weakness that has a repair stops the b
 ### How they are built
 
 `shared/large/fetch-base.sh` fetches the published small image and checks its signature. `shared/large/layer.sh` puts the stages in
-`shared/large/stages/` on top, in a container and without root, and `shared/large/pack.sh` packs the result.
+`shared/large/stages/` on top, in a container and without root (for Fedora with the packages that `fedora-44-large/packages.lock` names;
+`shared/large/lock-rpm.sh` renews it), and `shared/large/pack.sh` packs the result.
 [build-large.yml](.github/workflows/build-large.yml) has the exact commands. Every download has its version and checksum in
 `shared/large/pins/` or beside its stage.
 

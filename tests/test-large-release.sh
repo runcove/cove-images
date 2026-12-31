@@ -38,4 +38,25 @@ cp "$T/net/"* "$T/run/release/"; rm -r "$T/net"
 try "a changed file brought along is refused" "xvfb-debian-13-amd64.tar.gz is not the pinned file" 2:21.1-1
 rm "$T/run/release/"*; rm "$T/made/voxl-debian-13-amd64/GPL-3"; pack
 try "a missing licence text is refused" "the release has no voxl/GPL-3" 2:21.1-1
+
+# A system with RPM packages: the X server's version comes from rpm.
+printf 'SYSTEM=Debian\nOS_VERSION=13\nFAMILY=redhat\n' > "$T/run/image.env"
+printf '#!/bin/sh\n[ "$1 $4" = "-q xorg-x11-server-Xvfb" ] && [ -n "$HAVE" ] && echo "$HAVE"\n' > "$T/bin/rpm"; chmod +x "$T/bin/rpm"
+echo text > "$T/made/voxl-debian-13-amd64/GPL-3"; pack
+try "rpm: another X server version is refused" "was built for X server 2:21.1-1, and the image has 2:21.1-2" 2:21.1-2
+try "rpm: no X server is refused" "was built for X server" ""
+try "rpm: the same version goes on to the program" "install: cannot" 2:21.1-1
+
+# encoder.sh: x264 from another archive.
+cp "$stage/desktop/encoder.sh" "$stage/desktop/rpmfusion-free.asc" "$T/run/"
+encoder() { # <name> <text it must say> <exit code> <line of image.env>...
+    local out rc=0 name="$1" text="$2" want="$3"; shift 3
+    printf '%s\n' "$@" > "$T/run/image.env"
+    out="$(PATH="$T/bin:$PATH" bash "$T/run/encoder.sh" 2>&1)" || rc=$?
+    if [[ "$rc" -eq "$want" && "$out" == *"$text"* ]]; then echo "ok: $name"; else echo "FAIL: $name: $rc $out"; fails=1; fi
+}
+echo text > "$T/net/x264.rpm"; sum="$(sha256sum < "$T/net/x264.rpm" | cut -d' ' -f1)" url=X264_URL=https://example.invalid/x264.rpm
+encoder "a system with an x264 of its own needs nothing" "one of the distribution's packages" 0 "SYSTEM=Debian"
+encoder "another x264 is refused" "x264.rpm is not the pinned file" 1 "$url" "X264_SHA256=${sum//[0-9]/0}"
+encoder "another key is refused" "the key is not ABC, but: E9A491A3DE247814E7E067EAE06F8ECDD651FF2E" 1 "$url" "X264_SHA256=$sum" X264_KEY_FINGERPRINT=ABC
 exit "$fails"

@@ -14,7 +14,7 @@ mapfile -t names < <(cd "$PINS"; for f in *.env; do echo "${f%.env}"; done)
 stand_ins "${names[@]}"
 useradd -m beforehand
 [[ " $(systemctl show -P After $u) " = *" network-online.target "* ]] || fail "it doesn't wait for the network"
-for before in systemd-user-sessions.service ssh.service ssh.socket systemd-logind.service; do
+for before in systemd-user-sessions.service ssh.service ssh.socket sshd.service systemd-logind.service; do
     [[ " $(systemctl show -P After "$before") " != *" $u "* ]] || fail "$before waits for it"
 done
 

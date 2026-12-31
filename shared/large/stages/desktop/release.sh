@@ -31,7 +31,14 @@ for text in voxl/{LICENSE,GPL-2,GPL-3,x264-copyright,SOURCES} xvfb/{copyright,SO
 done
 value() { sed -n "s/^$2=//p" "$doc/$1/manifest"; }
 [[ "$(value voxl version)" = "$VOXL_VERSION" ]] || { echo "the viewer is $(value voxl version), not $VOXL_VERSION" >&2; exit 1; }
-have="$(dpkg-query -W -f '${source:Version}' xvfb)" built="$(value xvfb source_version)"
+if [[ "${FAMILY:-debian}" == redhat ]]; then
+    have="$(rpm -q --qf '%{VERSION}-%{RELEASE}' xorg-x11-server-Xvfb)" || have=""
+    # Which files are programs, for SELinux's labels.
+    [[ -n "${DESKTOP_DOC:-}" ]] || semodule -N -i "$RUN/cove-desktop.cil"
+else
+    have="$(dpkg-query -W -f '${source:Version}' xvfb)"
+fi
+built="$(value xvfb source_version)"
 [[ -n "$have" && "$have" = "$built" ]] || { echo "the screen server was built for X server $built, and the image has $have: a new release is needed" >&2; exit 1; }
 # <file> <folder>: a program goes to its folder, out of the documents.
 place() {

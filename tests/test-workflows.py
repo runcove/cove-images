@@ -124,12 +124,11 @@ class Workflows(unittest.TestCase):
             lines = (ROOT / f".github/workflows/{name}.yml").read_text()
             return lines[lines.index("\non:\n"):]
         same = text("publish")
-        # An image without a large version is left out: its job, its places in `needs` and in IMAGES. And `needs` goes on one line.
+        # An image without a large version is left out: its job, its places in `needs` and in IMAGES.
         for image in sorted(set(FOLDERS) - {name.replace("-large", "-slim") for name in LARGE}):
             for gone in (rf"  build-{image}:\n(?:    .*\n)+\n", rf"      - build-{image}\n", rf"(?<=[ ]){image} "):
                 same, count = re.subn(gone, "", same)
                 self.assertTrue(count, (image, gone))
-        same = re.sub(r"    needs:\n((?:      - .*\n)+)", lambda m: f"    needs: [{', '.join(re.findall('- (.*)', m[1]))}]\n", same)
         for old, new in (("-slim", "-large"), ("PUBLISH_AND_SIGN", "PUBLISH_LARGE"), ("/build.yml", "/build-large.yml"), ("/publish.yml@", "/publish-large.yml@"),
                          ("group: publish\n", "group: publish-large\n"), ("changed.sh --published", "changed.sh --large --published"),
                          ("Which images changed\n", "Which large images changed\n    if: vars.PUBLISH_LARGE == 'yes'\n"),

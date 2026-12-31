@@ -25,7 +25,14 @@ visudo -cqf "$tmp/sudo"
 install -o root -g root -m 0440 "$tmp/sudo" /etc/sudoers.d/cove-desktop
 
 # The packages switch the sound server on for every login. It is the desktop's only.
-systemctl --global disable pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service filter-chain.service
+units=(pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service)
+# Older versions of PipeWire don't have this one.
+[[ ! -e /usr/lib/systemd/user/filter-chain.service ]] || units+=(filter-chain.service)
+systemctl --global disable "${units[@]}"
+# Fedora's presets also switch on services of packages that the desktop only brings along: for discs, RAID and real-time
+# priority. D-Bus still starts the first and the last when something asks for them.
+# shellcheck source=/dev/null
+[[ "$(. "$RUN/image.env"; echo "${FAMILY:-debian}")" == debian ]] || systemctl disable udisks2.service mdmonitor.service raid-check.timer rtkit-daemon.service
 # Without compositing a picture of the whole screen has the real windows.
 mkdir -p /etc/xdg/xfce4/xfconf/xfce-perchannel-xml
 cat > /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml <<'X'

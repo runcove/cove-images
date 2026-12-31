@@ -2,7 +2,7 @@
 # runs `cove-desktop on`. There is no browser in it. Run by ../layer.sh, after the runtimes stage.
 #
 # LARGE_RELEASE_FILES in the environment names a folder of files that stand in for the release's downloads.
-# layer-inputs: desktop files/common.sh files/packages.sh
+# layer-inputs: desktop files/common.sh files/packages.sh files/packages-rpm.sh
 - name: "desktop"
   hosts: layer
   gather_facts: false
@@ -14,7 +14,7 @@
       ansible.builtin.wait_for_connection: {timeout: 120}
     - name: Hand in the scripts and the pins, outside the tree
       ansible.builtin.copy: {src: "{{ item }}", dest: "{{ run }}/", mode: preserve}
-      loop: [desktop/, files/common.sh, files/packages.sh, "{{ image }}/image.env"]
+      loop: [desktop/, files/common.sh, files/packages.sh, files/packages-rpm.sh, "{{ image }}/image.env"]
     - name: Hand in the release's files that are here already
       ansible.builtin.copy: {src: "{{ release }}/", dest: "{{ run }}/release/", mode: "0644"}
       when: release | length > 0
@@ -23,6 +23,9 @@
       changed_when: true
     - name: Install the distribution's packages
       ansible.builtin.command: "bash {{ run }}/packages.sh DESKTOP_PACKAGES --no-install-recommends"
+      changed_when: true
+    - name: Install the viewer's video encoder where the distribution has none
+      ansible.builtin.command: "bash {{ run }}/encoder.sh"
       changed_when: true
     - name: Install the viewer and the screen server
       ansible.builtin.command: "bash {{ run }}/release.sh"
@@ -39,5 +42,5 @@
         - "bash /run/vm-checks/desktop-on.sh # Any user switches the desktop on, and its session runs"
         - "bash /run/vm-checks/desktop-viewer.sh # The viewer answers on its port, and to nobody else"
         - "bash /run/vm-checks/desktop-screen.sh # The screen server is ours and scrolls smoothly"
-        - "bash /run/vm-checks/desktop-denied.sh # AppArmor refused the desktop nothing"
+        - "bash /run/vm-checks/desktop-denied.sh # AppArmor or SELinux refused the desktop nothing"
         - "cove-desktop off && /usr/local/libexec/cove/check-desktop-off # The desktop goes off and leaves nothing"

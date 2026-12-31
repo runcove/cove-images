@@ -11,6 +11,7 @@ last=$SECONDS; part() { echo "seal: $((SECONDS - last))s $*"; last=$SECONDS; }
 refuse() { echo "seal: refused: $*" >&2; exit 1; }
 # shellcheck source=/dev/null
 . "$image/image.env"
+FAMILY="${FAMILY:-debian}"
 mkdir -p "$run/upper" "$run/ovl" "$R"
 LIBMOUNT_FORCE_MOUNT2=always mount -t overlay overlay -o "userxattr,volatile,lowerdir=$lower,upperdir=$run/upper,workdir=$run/ovl" "$R"
 mount --rbind /dev "$R/dev"; mount -t proc proc "$R/proc"
@@ -23,10 +24,12 @@ find "$R/var/log" -type f \( -name '*.log' -o -name '*.log.*' -o -name '*.gz' -o
     -o -name syslog -o -name messages -o -name wtmp.db \) -delete
 find "$R/var/log" -type f \( -name btmp -o -name wtmp -o -name lastlog \) -exec truncate -s 0 {} +
 # systemd's marks that a VM of this image was started before, and what it made on that start.
+# .autorelabel: Fedora's own, made on a start without SELinux, and a VM would label every file again and restart.
+rm -f "$R/.autorelabel"
 rm -rf "$R"/{etc,var}/.updated "$R/etc/.pwd.lock" "$R/root/.ansible"
 [[ -e "$base/etc/udev/hwdb.bin" ]] || rm -f "$R/etc/udev/hwdb.bin"
 [[ -e "$base/var/lib/systemd/linger" ]] || rmdir "$R/var/lib/systemd/linger" 2> /dev/null || true
-rm -rf "$R"/var/cache/apt/archives/*.deb "$R"/var/spool/cron/crontabs/*
+rm -rf "$R"/var/cache/apt/archives/*.deb "$R"/var/cache/libdnf5/* "$R"/var/spool/cron/crontabs/*
 find "$R/tmp" "$R/var/tmp" -mindepth 1 -delete
 
 # Container images made in here are stored in a form a VM's Docker or Podman can't use (another
@@ -41,12 +44,12 @@ done
 rm -rf "${D:?}"/{fuse-overlayfs,overlay2,vfs} "${D:?}"/image/{fuse-overlayfs,overlay2,vfs}
 
 # The same seal and checks as in the base, with the image's own environment and nothing of the caller's.
-in_tree() { env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C SYSTEM="$SYSTEM" SOURCE_PAGE="$SOURCE_PAGE" chroot "$R" "$@"; }
+in_tree() { env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C FAMILY="$FAMILY" SYSTEM="$SYSTEM" SOURCE_PAGE="$SOURCE_PAGE" chroot "$R" "$@"; }
 in="$R/run/layer-seal"; mkdir "$in"
 cp "$shared"/seal/*.sh "$in/"
 in_tree sh /run/layer-seal/seal.sh
 in_tree sh /run/layer-seal/seal-authorized-keys.sh --no-root-key
-in_tree sh /run/layer-seal/sshd-enforce.sh verify debian --root / --user root
+in_tree sh /run/layer-seal/sshd-enforce.sh verify "$FAMILY" --root / --user root
 # What podman writes into a container, back as the base has it. The resolvers come below, after the check.
 rm -f "$R/etc/resolv.conf"; : > "$R/etc/resolv.conf"
 for f in etc/hosts etc/hostname; do
@@ -58,6 +61,13 @@ COVE_BOX_ROOT="$R" COVE_SEAL_TEST=1 APT_HOSTS="${APT_HOSTS:?}" sh "$shared/seal/
 last_files=(etc/resolv.conf etc/ssh/sshd_config.d/00-cove-hardening.conf)
 for f in "${last_files[@]}"; do install -D -m 0644 "$shared/last/$f" "$R/$f"; done
 umount "$R/proc" "$R/run"; umount -l "$R/dev"
+# The start tests look here for systemd's version. pack.sh writes the whole record in its place.
+python3 -I - "$R/usr/share/doc/cove-box/packages.tsv" > "$run/disk/sources.json" <<'P'
+import csv, json, sys
+with open(sys.argv[1], newline="") as f:
+    rows = csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
+    json.dump({"packages": [{"name": r["binary-package"], "version": r["version"]} for r in rows]}, sys.stdout)
+P
 part "clean, seal and check"
 
 # The disk: the base's partition table, with its one partition as large as the files need. cove-agent
@@ -76,6 +86,12 @@ sfdisk -d "$disk" | sed -E -e '/^last-lba:/d' -e "s/, size= *[0-9]+/, size= $((m
 mke2fs -q -t ext4 -F -b 4096 -U "$uuid" -L "$label" -m 1 -E "offset=$start,lazy_itable_init=1,root_owner=0:0" -d "$R" "$new" "$((mib * 256))"
 part "write the file system"
 e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the new file system has errors" >&2; exit 1; }
+if [[ "$FAMILY" == redhat ]]; then
+    grep -qx 'SELINUX=enforcing' "$R/etc/selinux/config" || refuse "SELinux is not enforcing in this image"
+    python3 -I "$shared/large/labels.py" "$new" "$R"
+    part "write SELinux's labels"
+    e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the file system has errors after the labels" >&2; exit 1; }
+fi
 for f in "${last_files[@]}"; do
     debugfs -R "cat /$f" "$new?offset=$start" 2>/dev/null | cmp -s - "$shared/last/$f" || refuse "/$f on the disk is not shared/last/$f"
 done

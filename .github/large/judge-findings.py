@@ -6,21 +6,28 @@ This takes out the findings inside files that belong to the distribution: its ow
 compares those with the libraries' makers, not with what the distribution repaired. The distribution's packages themselves
 are checked against the distribution's own data, and a finding there always counts.
 
-A file belongs to the distribution only when dpkg's own list of an installed package has it and it still has that list's
-checksum. So no folder is left out: a file the build added, or changed, counts. Each finding left out goes into the third
+A file belongs to the distribution only when an installed package's own list (dpkg's, or rpm's database) has it and it still has
+that list's checksum. So no folder is left out: a file the build added, or changed, counts. Each finding left out goes into the third
 file, and the log has them by program.
 """
 import collections
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import sys
 
+spec = importlib.util.spec_from_file_location("rpmdb", pathlib.Path(__file__).resolve().parent.parent.parent / "shared/rpm/rpmdb.py")
+rpmdb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rpmdb)
+
 
 def listed(tree):
     """{file: checksums} from the lists of the installed packages, each file under its real folder's name."""
+    if (tree / rpmdb.PATH[1:]).is_file():
+        return listed_by_rpm(tree)
     info = tree / "var/lib/dpkg"
     files, folders = collections.defaultdict(set), {}
     for block in (info / "status").read_text(errors="replace").split("\n\n"):
@@ -38,12 +45,26 @@ def listed(tree):
     return files
 
 
+def listed_by_rpm(tree):
+    files, folders = collections.defaultdict(set), {}
+    for package in rpmdb.packages(tree / rpmdb.PATH[1:]):
+        for path, mode, digest, _ in package["files"] if package["sha256"] else ():
+            folder, _, file = path[1:].rpartition("/")
+            if folder not in folders:
+                folders[folder] = os.path.realpath(tree / folder)
+            if mode & 0o170000 == 0o100000 and digest:
+                files[f"{folders[folder]}/{file}"].add(digest)
+    return files
+
+
 def distribution_file(tree, files, path):
     real = os.path.realpath(tree / path.lstrip("/"))
     if real not in files or not os.path.isfile(real):
         return False
     with open(real, "rb") as f:
-        return hashlib.file_digest(f, "md5").hexdigest() in files[real]
+        # dpkg's sums are MD5, rpm's SHA-256: the length says which.
+        kind = "sha256" if len(next(iter(files[real]))) == 64 else "md5"
+        return hashlib.file_digest(f, kind).hexdigest() in files[real]
 
 
 def judge(tree, report):
@@ -63,7 +84,7 @@ def judge(tree, report):
         for path in paths:
             if path not in known:
                 known[path] = distribution_file(tree, files, path)
-        left_out = package["type"] != "deb" and paths and all(known[path] for path in paths)
+        left_out = package["type"] not in ("deb", "rpm") and paths and all(known[path] for path in paths)
         (out if left_out else count).append(match)
     return count, out
 

@@ -57,6 +57,9 @@ change_large "$BOTH" '["d"]' shared/seal/seal.sh
 change_large "$BOTH" '["d"]' tests/boot-test.sh
 change_large "$A" "$NONE" a/conf
 change_large "$NONE" "$NONE" README.md
+# Without the digest of its base it can't be built, so it holds up none of the others.
+printf 'BASE=a\nBASE_DIGEST=\n' > d/image.env; commit; want "d waits for its base" "$NONE" --large "$start"
+printf 'BASE=a\nBASE_DIGEST=sha256:1\n' > d/image.env; commit; want "d's base is there" '["d"]' --large "$start"
 git reset -q --hard "$start"; git mv b/conf a/conf; commit; want "a file moves from b to a" "$BOTH" "$start"
 git reset -q --hard "$start"; git rm -qr b; commit; want "an image goes" "$NONE" "$start"
 git reset -q --hard "$start"

@@ -6,6 +6,7 @@
 . "$(dirname "$0")/common.sh"
 # shellcheck source=/dev/null
 . "$RUN/image.env"
+[[ "${FAMILY:-debian}" == debian ]] || { rm -rf "$tmp"; exec bash "$RUN/packages-rpm.sh" "$1"; }
 export DEBIAN_FRONTEND=noninteractive
 while read -r url suites; do
     printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: %s\nCheck-Valid-Until: no\nSigned-By: %s\n\n' \

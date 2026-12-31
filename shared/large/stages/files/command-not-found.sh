@@ -4,6 +4,9 @@
 # leaves its sources in $RUN.
 # shellcheck source-path=SCRIPTDIR source=common.sh
 . "$(dirname "$0")/common.sh"
+if ! command -v apt-get > /dev/null; then
+    echo "command-not-found: Fedora's asks PackageKit over the network, so the image goes without it"; exit 0
+fi
 apt=(apt-get -q -y -o "Dir::Etc::SourceList=$RUN/stage.sources" -o Dir::Etc::SourceParts=- -o "Dir::State::Lists=$RUN/lists" -o Acquire::Retries=5)
 if [[ -e /etc/apt/apt.conf.d/50apt-file.conf ]]; then
     # Debian has no list of commands: they come from the lists of every package's files, about 80 MB.

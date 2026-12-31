@@ -4,7 +4,7 @@
 #
 #   layer.sh --image <image folder> --base <dir> --work <dir> --out <dir>
 #            --stage <playbook.yml> [--stage ...]
-#            [--secret <name>=<file>]... [--fresh] [--retry] [-- <ansible-playbook option>...]
+#            [--packages <folder>] [--secret <name>=<file>]... [--fresh] [--retry] [-- <ansible-playbook option>...]
 #
 # <base> holds golden.raw, vmlinuz, initrd.img and boot_cmdline, as fetch-base.sh writes them. The
 # steps:
@@ -30,6 +30,9 @@
 # A secret is a file on this machine. The stage sees it at /run/layer-secrets/<name>, a
 # read-only mount in the container's /run, which is not part of the tree.
 #
+# An image with RPM packages has a packages.lock beside its image.env, which counts for every stage. --packages names the
+# repository that ../rpm/fetch.sh made from it. The stages see it at /run/layer-packages.
+#
 # While a stage runs, these are mounts too, never files in the tree: the ssh key the playbook
 # comes in with, the ssh host key, and a stand-in for cove-agent (it needs a VM) and for
 # sysctl's writes (the kernel is the host's). Checks that need a VM's own kernel or a desktop
@@ -43,7 +46,7 @@ FORMAT=1 # raise it when a stage would come out differently: it is part of every
 T0=$SECONDS TLAST=$SECONDS
 step() { echo "layer: time $((SECONDS - TLAST))s $*" | tee -a "$WORK/times"; TLAST=$SECONDS; }
 
-ARGS=("$@") IMAGE="" BASE="" WORK="" OUT="" FRESH=0 RETRY=0
+ARGS=("$@") IMAGE="" BASE="" WORK="" OUT="" PACKAGES="" FRESH=0 RETRY=0
 STAGES=() SECRETS=() ANSIBLE=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -52,6 +55,7 @@ while [[ $# -gt 0 ]]; do
         --out) OUT="${2:?}"; shift 2 ;;
         --image) IMAGE="$(realpath "${2:?}")"; shift 2 ;;
         --stage) STAGES+=("${2:?}"); shift 2 ;;
+        --packages) PACKAGES="$(realpath "${2:?}")"; shift 2 ;;
         --secret) SECRETS+=("${2:?}"); shift 2 ;;
         --fresh) FRESH=1; shift ;;
         --retry) RETRY=1; shift ;;
@@ -65,6 +69,7 @@ for f in golden.raw vmlinuz initrd.img boot_cmdline; do [[ -f "$BASE/$f" ]] || d
 [[ -n "$WORK" && -n "$OUT" ]] || die "--work and --out are required"
 [[ "${#STAGES[@]}" -gt 0 ]] || die "at least one --stage is required"
 [[ ! -e "$OUT" ]] || die "$OUT exists"
+[[ ! -e "$IMAGE/packages.lock" || -s "$PACKAGES/repodata/repomd.xml" ]] || die "$IMAGE has a packages.lock: --packages wants its repository"
 umask 022
 mkdir -p "$WORK/trees"; WORK="$(realpath "$WORK")"
 # -o: podman's helpers outlive the build and must not keep the lock.
@@ -88,6 +93,8 @@ for s in "${SECRETS[@]}"; do
     [[ "$n" =~ ^[A-Za-z0-9_-]+$ && -s "$f" ]] || die "--secret wants <name>=<file that is not empty>"
     secret_mounts+=(-v "$f:/run/layer-secrets/$n:ro"); secret_files+=("$f")
 done
+
+package_mount=(); [[ -z "$PACKAGES" ]] || package_mount=(-v "$PACKAGES:/run/layer-packages:ro")
 
 hash_files() { find "$@" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-32; }
 # The kernel a tree carries: /boot's kernels and every module.
@@ -117,7 +124,7 @@ STUB
         -p 127.0.0.1::22 \
         -v "$RUN/key.pub:/root/.ssh/authorized_keys" -v "$RUN/host:/etc/ssh/ssh_host_ed25519_key" \
         -v "$RUN/agent:/usr/local/bin/cove-agent" -v "$RUN/sysctl:/usr/local/sbin/sysctl:ro" \
-        "${secret_mounts[@]}" --rootfs "$tree" /sbin/init >/dev/null
+        "${package_mount[@]}" "${secret_mounts[@]}" --rootfs "$tree" /sbin/init >/dev/null
     # Some programs behave differently when they see podman's marker (a browser may turn its
     # sandbox off by itself). The tasks are written for a VM, so take the marker away.
     podman exec "$NAME" sh -c 'umount /run/.containerenv 2>/dev/null; rm -f /run/.containerenv; test ! -e /run/.containerenv' \
@@ -153,7 +160,7 @@ for s in "${STAGES[@]}"; do
     [[ "${#inputs[@]}" -gt 0 ]] || inputs=(.)
     inputs=("${inputs[@]/#/$(dirname "$play")/}")
     for i in "${inputs[@]}"; do [[ -e "$i" ]] || die "$play: no input $i"; done
-    key="$({ echo "$FORMAT $key ${ANSIBLE[*]}"; sha256sum < "$play"; sha256sum < "$IMAGE/image.env"; hash_files "${inputs[@]}"; } | sha256sum | cut -c1-32)"
+    key="$({ echo "$FORMAT $key ${ANSIBLE[*]}"; sha256sum < "$play"; sha256sum < "$IMAGE/image.env"; [[ ! -e "$IMAGE/packages.lock" ]] || sha256sum < "$IMAGE/packages.lock"; hash_files "${inputs[@]}"; } | sha256sum | cut -c1-32)"
     next="$WORK/trees/$key" label="$(basename "$play" .yml)"
     if [[ -f "$next.ok" && "$FRESH" -eq 0 ]]; then
         lower="$key:$lower"; cat "$next.vm-checks" >> "$RUN/vm-checks"; step "$label: unchanged, reused"; continue
