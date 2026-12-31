@@ -1,13 +1,14 @@
 #!/bin/bash
 # To be read by the checks of the first-call programs. stand_ins <name...>: a server on this machine has a small
 # script in each program's place, which says how it was started and stays. While the file $S/wait is there, the
-# server lets everybody wait. stand_ins_off puts everything back.
+# server lets everybody wait. stand_ins_off puts everything back, also the program that the image has in that place.
 S=/run/stand-ins F=/usr/local/libexec/cove/first-call; PINS=$F/pins
 stand_ins() {
     local name PROGRAM
     mkdir -m 755 "$S" "$S/www"; cp -a "$PINS" "$S/pins"; : > "$S/requests"
     # Every user's stand-in writes here.
     chmod 1777 "$S"
+    [[ ! -e /opt/cove/first-call ]] || mv /opt/cove/first-call /opt/cove/first-call.kept
     cat > "$S/server.py" <<'P'
 import http.server, os, time
 os.chdir("/run/stand-ins/www")
@@ -42,4 +43,5 @@ P
 }
 stand_ins_off() {
     kill "$server"; rm -f "$PINS"/*; cp -a "$S/pins/." "$PINS/"; rm -rf "$S" /opt/cove/first-call
+    [[ ! -e /opt/cove/first-call.kept ]] || mv /opt/cove/first-call.kept /opt/cove/first-call
 }

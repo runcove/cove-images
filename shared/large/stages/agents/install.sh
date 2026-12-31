@@ -1,5 +1,5 @@
 #!/bin/bash
-# The coding agents that may be passed on, each at its pinned version, and the first-call commands for the others.
+# The coding agents that may be in the image, each at its pinned version, and the first-call commands for the others.
 # Nothing of npm's install scripts runs. npm checks each package against package-lock.json.
 # shellcheck source-path=SCRIPTDIR source=../files/common.sh
 . "$(dirname "$0")/common.sh"
@@ -57,6 +57,9 @@ done
 bash "$RUN/crush-signature.sh" "$F/pins/crush.env"
 for f in "$F"/pins/*.env; do n="$(basename "$f" .env)"; [[ ! -e "/usr/local/bin/$n" ]]; ln -s "$F/first-call" "/usr/local/bin/$n"; done
 ln -s "$F/first-call" /usr/local/bin/first-call
+# Claude Code is in the image, as its maker publishes it: first-call fetches it here as it fetches the others later,
+# with the same checksum and signature, to the place for every user. The command stays the same link.
+"$F/first-call" --get claude; rm /opt/cove/first-call/claude/lock
 install -m 0644 "$RUN/first-call/cove-first-call.service" /etc/systemd/system/ # not switched on
 # The desktop's menu entry "Web Browser" asks for x-www-browser. Any browser's package has a higher number and wins.
 update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/firefox 5
