@@ -119,7 +119,7 @@ umask 077
 exec 9>>/run/cove-desktop.lock || refuse "cannot open /run/cove-desktop.lock"
 umask 022
 flock -w 60 9 || refuse "another cove-desktop is still running"
-# These two get no copy of the open lock: on Fedora they run in SELinux domains of their own, and SELinux would
+# These two, and check-desktop-off, which runs nft too, get no copy of the open lock: on Fedora they run in SELinux domains of their own, and SELinux would
 # refuse them the file and write that down each time.
 nft() { command nft "$@" 9>&-; }
 ip() { command ip "$@" 9>&-; }
@@ -665,7 +665,7 @@ cmd_on() {
     stop_all
     # What stop_all could not remove is another user's: refuse to start over it.
     local held
-    if ! held=$("$CHECK_OFF" --uid "$uid" --display "$DISPLAY_NUM" 2>&1); then
+    if ! held=$("$CHECK_OFF" --uid "$uid" --display "$DISPLAY_NUM" 2>&1 9>&-); then
         echo "cove-desktop: not starting: display :$DISPLAY_NUM or the desktop's user is in use by something that is not this desktop:" >&2
         printf '%s\n' "$held" >&2
         exit 1
@@ -720,7 +720,7 @@ cmd_on() {
 
 cmd_off() {
     stop_all
-    "$CHECK_OFF" --uid "$uid" --display "$DISPLAY_NUM" || exit 1
+    "$CHECK_OFF" --uid "$uid" --display "$DISPLAY_NUM" 9>&- || exit 1
 }
 
 cmd_status() {
