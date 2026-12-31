@@ -136,16 +136,24 @@ jobs:
         run: shared/tools/agent.sh "$RUNNER_TEMP/agent"
       - name: Build machine
         run: |
-          # The machine's own disk, thrown away with it: tools that no step here uses make room.
-          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/lib/android /usr/local/.ghcup /opt/ghc /opt/hostedtoolcache
           sudo install -d -o "$(id -u)" -g "$(id -g)" "$STATE"
           df -h / "$STATE"
+          # The machine's own disk, thrown away with it: tools that no step here uses make room. That takes minutes, so
+          # only where there is too little.
+          avail() { df --output=avail -BG "$1" | tr -dc 0-9; }
+          if [ "$(avail "$STATE")" -lt 30 ] || [ "$(avail /)" -lt 15 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/lib/android /usr/local/.ghcup /opt/ghc /opt/hostedtoolcache
+            df -h / "$STATE"
+          fi
+          echo "time: ${SECONDS}s until there is room"
           # The build and the copy for the scans need about 17 GB.
           free="$(df --output=avail -BG "$STATE" | tr -dc 0-9)"
           [ "$free" -ge 20 ] || { echo "::error::only $free GB free, 20 needed"; exit 1; }
           # The start test uses KVM where the machine has it.
           [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
+          before=$SECONDS
           docker build -q -t builder -f .github/builder/Containerfile .github/builder
+          echo "time: $((SECONDS - before))s for the builder image, ${SECONDS}s in all"
       # Downloaded packages only, and only for a pull request: what a published image is made of
       # never comes from a cache. Only main writes it (below), and apt checks it again.
       - name: Packages from main's cache
