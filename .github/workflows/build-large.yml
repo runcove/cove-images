@@ -12,7 +12,7 @@ on:
       image:
         description: The image to build
         type: choice
-        options: [debian-12-large, debian-13-large, fedora-44-large, ubuntu-2404-large, ubuntu-2604-large]
+        options: [debian-12-loaded, debian-13-loaded, fedora-44-loaded, ubuntu-2404-loaded, ubuntu-2604-loaded]
         required: true
   workflow_call:
     inputs:

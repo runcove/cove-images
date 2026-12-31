@@ -147,11 +147,11 @@ class Workflows(unittest.TestCase):
             return lines[lines.index("\non:\n"):]
         same = text("publish")
         # An image without a large version is left out: its job, its places in `needs` and in IMAGES.
-        for image in sorted(set(FOLDERS) - {name.replace("-large", "-slim") for name in LARGE}):
+        for image in sorted(set(FOLDERS) - {name.replace("-loaded", "-slim") for name in LARGE}):
             for gone in (rf"  build-{image}:\n(?:    .*\n)+\n", rf"      - build-{image}\n", rf"(?<=[ ]){image} "):
                 same, count = re.subn(gone, "", same)
                 self.assertTrue(count, (image, gone))
-        for old, new in (("-slim", "-large"), ("PUBLISH_AND_SIGN", "PUBLISH_LARGE"), ("/build.yml", "/build-large.yml"), ("/publish.yml@", "/publish-large.yml@"),
+        for old, new in (("-slim", "-loaded"), ("PUBLISH_AND_SIGN", "PUBLISH_LARGE"), ("/build.yml", "/build-large.yml"), ("/publish.yml@", "/publish-large.yml@"),
                          ("group: publish\n", "group: publish-large\n"), ("changed.sh --published", "changed.sh --large --published"),
                          ("Which images changed\n", "Which large images changed\n    if: vars.PUBLISH_LARGE == 'yes'\n"),
                          ("timeout-minutes: 30\n", "timeout-minutes: 60\n")):

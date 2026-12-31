@@ -1,8 +1,7 @@
 # Cove images
 
 The recipes of the Ubuntu 26.04, Ubuntu 24.04, Debian 13, Debian 12, Fedora 44, Rocky Linux 10 and Rocky Linux 9 images
-for [cove](https://runcove.dev) VMs: a small one ("slim") of each, and [a large one](#the-large-images) of Ubuntu 26.04, Ubuntu 24.04,
-Debian 13 and Fedora 44.
+for [cove](https://runcove.dev) VMs: a small one ("slim") of each, and [a loaded one](#the-loaded-images) of each except Rocky Linux.
 
 An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
 the system's base, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
@@ -106,17 +105,17 @@ checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/
 
 See also [What isn't there yet](#what-isnt-there-yet).
 
-## The large images
+## The loaded images
 
-`cove-debian-13-large` and `cove-ubuntu-2604-large` are the small images with more on top. Like those, they are cove's own,
+`cove-debian-13-loaded` and `cove-ubuntu-2604-loaded` are the small images with more on top. Like those, they are cove's own,
 based on Debian and Ubuntu, and not made, approved or endorsed by either.
 
-**State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-large` and `ghcr.io/runcove/cove-ubuntu-2604-large`. Anybody can fetch
+**State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-loaded` and `ghcr.io/runcove/cove-ubuntu-2604-loaded`. Anybody can fetch
 them without a login. All dates and checksums are on their package pages
-([Debian](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-large),
-[Ubuntu](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2604-large)).
+([Debian](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-loaded),
+[Ubuntu](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2604-loaded)).
 
-| | Debian 13, large | Ubuntu 26.04, large |
+| | Debian 13, loaded | Ubuntu 26.04, loaded |
 |---|---|---|
 | To download | about 2.6 GB | about 3.2 GB |
 | The disk, of which in use | 9.2 GB, 7.5 GB | 10.7 GB, 8.8 GB |
@@ -136,11 +135,11 @@ The same in both, unless it says otherwise:
 
 ### Ubuntu 24.04, Debian 12 and Fedora 44
 
-**State:** Ubuntu 24.04 and Fedora 44 are out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2404-large` and
-`ghcr.io/runcove/cove-fedora-44-large`. Anybody can fetch them without a login. All dates and checksums are on their package pages
-([Ubuntu 24.04](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2404-large),
-[Fedora 44](https://github.com/runcove/cove-images/pkgs/container/cove-fedora-44-large)).
-`cove-debian-12-large` is not out yet: its recipe is here, and the image follows.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2404-loaded`, `ghcr.io/runcove/cove-debian-12-loaded` and
+`ghcr.io/runcove/cove-fedora-44-loaded`. Anybody can fetch them without a login. All dates and checksums are on their package pages
+([Ubuntu 24.04](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2404-loaded),
+[Debian 12](https://github.com/runcove/cove-images/pkgs/container/cove-debian-12-loaded),
+[Fedora 44](https://github.com/runcove/cove-images/pkgs/container/cove-fedora-44-loaded)).
 
 They hold the same as the other two, with these differences:
 
@@ -189,7 +188,7 @@ Everything else is scanned, and a serious weakness that has a repair stops the b
 ### How they are built
 
 `shared/large/fetch-base.sh` fetches the published small image and checks its signature. `shared/large/layer.sh` puts the stages in
-`shared/large/stages/` on top, in a container and without root (for Fedora with the packages that `fedora-44-large/packages.lock` names;
+`shared/large/stages/` on top, in a container and without root (for Fedora with the packages that `fedora-44-loaded/packages.lock` names;
 `shared/large/lock-rpm.sh` renews it), and `shared/large/pack.sh` packs the result.
 [build-large.yml](.github/workflows/build-large.yml) has the exact commands. Every download has its version and checksum in
 `shared/large/pins/` or beside its stage.
@@ -265,7 +264,7 @@ That doesn't reach the programs that aren't packages of Ubuntu, Debian, Fedora o
   days old.
 - **uv, its Python, pip, invoke and Vault** stay as they are in the image. A newer image brings newer ones.
 
-In the large images also:
+In the loaded images also:
 
 - **Rust:** `sudo rustup update`.
 - **The coding agents and the desktop's viewer** stay as they are in the image, and so do most programs fetched on the first call.
@@ -283,7 +282,7 @@ With [cosign](https://github.com/sigstore/cosign) 3:
 Take the owner and repository from the address of this page, not from an image's description. `<name>` is the image's name
 above, for instance `cove-ubuntu-2604-slim`. Always use the checksum: a label can be moved.
 
-The large images are signed by another file: for them, `publish-large.yml` takes the place of `publish.yml` in the line above.
+The loaded images are signed by another file: for them, `publish-large.yml` takes the place of `publish.yml` in the line above.
 
 ## What isn't there yet
 
@@ -295,7 +294,7 @@ The large images are signed by another file: for them, `publish-large.yml` takes
 
 Apache License 2.0 for the recipe ([LICENSE](LICENSE), [NOTICE](NOTICE)). The software in an image has its own
 licences: [LICENCES.md](LICENCES.md) names those with a condition to know, and
-[shared/large/LICENCES.md](shared/large/LICENCES.md) those that the large images add.
+[shared/large/LICENCES.md](shared/large/LICENCES.md) those that the loaded images add.
 
 **One program in all the images is not open source: HashiCorp Vault** (the command `vault`), under the
 [Business Source License 1.1](https://github.com/hashicorp/vault/blob/v2.2.3/LICENSE). You may use it, in production
