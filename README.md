@@ -103,7 +103,7 @@ checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/
 - **A VM asks Cloudflare's public name servers, `1.1.1.1` and `1.0.0.1`,** when the settings of its cove server name none.
   To use others for all VMs, set `dns_servers = ["<address>"]` under `[network]` in the server's `cove.toml`. For one VM, change
   its `/etc/resolv.conf`.
-- A new image comes out when something in its recipe changes, not on fixed days.
+- They are built again [every night](#every-night).
 
 See also [What isn't there yet](#what-isnt-there-yet).
 
@@ -242,6 +242,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
 | `licences/sources.py` | downloads the source package of every package in an image, checked against the archive's signature; `licences/rpm-sources.py` does it for Fedora and Rocky |
 | `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
+| `shared/night/` | works out a night's versions, says what a night may change, and lets exceptions for weaknesses end on their day |
 | `.github/changed.sh` | says which images a change is for; only those are built |
 | `tests/` | the start test (`boot-test.sh`), and tests of the scripts |
 
@@ -257,6 +258,33 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
   sha256 each, and the build stops on any other bytes. `shared/tools/update-pins.py` moves them to the newest
   releases that are at least three days old.
 - **Every image carries a list** of all of it with checksums, in its configuration under `sources`.
+
+## Every night
+
+All images, small and loaded, are built again every night with that day's versions, checked, and published if something in them is new.
+
+- **Packages of the system** are those the distribution has that night. **Everything else** (mise's tools, uv, Python, Vault, Go,
+  Node, Rust and so on) is the newest release that is at least three days old. The coding agents, the desktop's viewer and cove's
+  guest agent don't move at night: a change to this recipe brings newer ones.
+- **How old an image can be:** normally its newest date is last night's, or the last night on which something in it was new.
+  It is older when its build didn't pass a check: then the image of the night before stays the newest, and the others still come
+  out. GitHub starts the nightly run at about 01:17 UTC, often later, and now and then not at all.
+- **A single tool can stay behind** when a check refuses its new version, for instance because a library in it has no licence
+  text, or because the new version has a serious weakness that the old one doesn't have. The rest of the image goes on without it.
+- **Nobody reads the difference before a nightly image comes out.** The checks decide: checksums and signatures of every
+  download, a start in a VM, and the searches for weaknesses, secrets and licences.
+- **An existing VM doesn't change.** A new image is for new VMs; see [Updates](#updates).
+
+**What went into an image** stands in its configuration under `sources`: every package and download with its version, the commit
+of this repository, and `versions_sha256`, the checksum of that night's file of versions. The file is beside the image, under the
+label `versions-<date>`. It is a tar file of the pins and package lists that differ from the commit, and `night.json` in it names the tools
+that stayed behind, with the reason. To have the recipe of an image again, check out the commit and put the file in:
+
+    oras pull ghcr.io/runcove/<name>:versions-<date>
+    python3 shared/night/bundle.py take versions.tar
+
+**Labels:** a date label never moves. The loaded images also have `latest`, which moves to the newest one once its signature was
+checked. Whoever follows it should still check the signature, and use the checksum.
 
 ## Updates
 
