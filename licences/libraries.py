@@ -286,6 +286,12 @@ def linked(program):
     return {(n.decode(), v.decode()) for n, v in paths}
 
 
+def newer_options(name, manifest):
+    """What a project's release job builds with only since some version."""
+    # Since 2026.12.16 mise's scripts/build-tarball.sh adds "nix" on Linux.
+    return ["--features", "nix"] if name == "mise" and re.search(r"(?m)^nix = \[", manifest) else []
+
+
 def cargo_tree(source, work, target, options):
     (work / "empty").mkdir(exist_ok=True)
     # From an empty folder: cargo reads its settings from where it stands, so not the source's.
@@ -425,6 +431,7 @@ def libraries_of(name, url, sha, get, work):
             tar.extractall(folder, filter="data")
     folder = next(folder.iterdir())
     target, options = RUST[name]
+    options = [*options, *newer_options(name, (folder / "Cargo.toml").read_text())]
     crates = lock_crates((folder / "Cargo.lock").read_text())
     inside = {c for c in cargo_tree(folder, work, target, options) if crates[c][0]}
     rust, files, std = rust_source(get, binaries, *RUST_VERSION.get(name, ()))

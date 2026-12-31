@@ -3,6 +3,7 @@
 
 Usage: build-record.py --recipe <the image's folder here> --image <folder> --lists <folder>
                        --agent <cove-agent> --agent-version <x.y.z> --recipe-commit <commit> --mkosi <version>
+                       --versions-sha256 <the file of a night's versions, or empty> --pins-sha256 <sum>
                        --snapshot-host <host> --kernel-form <regular expression>
 
 The config is part of what the image's signature covers. It names each input with its sha256: every package on the finished disk, what
@@ -38,7 +39,7 @@ FORMS = {
     "recipe": r"[a-z0-9-]+", "archive_snapshot": r"\d{8}T\d{6}Z",
     "recipe_commit": COMMIT, "agent_version": r"\d+\.\d+\.\d+", "sha256": SHA, "version": VERSION,
     "mkosi": r"\d+(\.\d+)*", "name": r"[A-Za-z0-9:/_.+-]+", "architecture": r"amd64|arm64|all|x86_64|aarch64|noarch", "url": r"https://[A-Za-z0-9./_%+=-]+",
-    "agent_sha256": SHA, "rootfs_sha256": SHA, "kernel_sha256": SHA, "initrd_sha256": SHA,
+    "agent_sha256": SHA, "versions_sha256": SHA, "pins_sha256": SHA, "rootfs_sha256": SHA, "kernel_sha256": SHA, "initrd_sha256": SHA,
 }  # "kernel" is the image's own: --kernel-form
 
 
@@ -164,6 +165,8 @@ def main():
         ap.add_argument(f"--{name}", type=pathlib.Path, required=True)
     for name in ("agent-version", "recipe-commit", "mkosi", "snapshot-host", "kernel-form"):
         ap.add_argument(f"--{name}", required=True)
+    ap.add_argument("--pins-sha256", required=True)
+    ap.add_argument("--versions-sha256", default="")
     ap.add_argument("--snapshot", help="for RPM packages: when packages.lock was made; --lists is that file")
     args = ap.parse_args()
     FORMS["kernel"] = args.kernel_form
@@ -188,7 +191,9 @@ def main():
         wrong.append(f"the disk has {len(kernels)} kernels, and one is expected")
 
     record = {"recipe": args.recipe.resolve().name, "recipe_commit": args.recipe_commit, "mkosi": args.mkosi, "archive_snapshot": snapshot,
-              "agent_version": args.agent_version, "agent_sha256": sha256(args.agent)}
+              "agent_version": args.agent_version, "agent_sha256": sha256(args.agent), "pins_sha256": args.pins_sha256}
+    if args.versions_sha256: # the recipe is the commit with that file
+        record["versions_sha256"] = args.versions_sha256
     record |= {"kernel": "".join(kernels[:1]), "kernel_sha256": sha256(args.image / "vmlinuz"),
                "initrd_sha256": sha256(args.image / "initrd.img"), "rootfs_sha256": sha256(args.image / "golden.raw"),
                "downloads": downloads(arch=args.arch, own_pip=(args.recipe / "mkosi.images/slim/pip.conf").exists()), "packages": found}

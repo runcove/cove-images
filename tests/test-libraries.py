@@ -101,6 +101,11 @@ class Libraries(unittest.TestCase):
         self.assertEqual(lib.source_of("https://releases.hashicorp.com/vault/1.2.3/vault_1.2.3_linux_amd64.zip"),
                          ("v1.2.3", "https://codeload.github.com/hashicorp/vault/tar.gz/refs/tags/v1.2.3"))
 
+    def test_a_feature_that_came_later(self):
+        self.assertEqual(lib.newer_options("mise", '[features]\nnix = [\n  "dep:x",\n]\n'), ["--features", "nix"])
+        self.assertEqual(lib.newer_options("mise", '[features]\ndefault = ["nix"]\n'), [])
+        self.assertEqual(lib.newer_options("other", "nix = []\n"), [])
+
     def test_packed_file_and_pins(self):
         name = lib.identity(MIT)
         pins = {"bat": ("url", "5" * 64), "btop": ("url", "6" * 64)}

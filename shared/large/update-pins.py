@@ -25,9 +25,15 @@ PINS = HERE / "pins"
 COOLDOWN_HOURS = 72
 RUST = "https://static.rust-lang.org"
 
+# Only for GitHub's limit of questions an hour, which the machines of its workflows share. It needs no right.
+TOKEN = os.environ.get("VERSIONS_TOKEN", "")
+
 
 def get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cove-pins"}), timeout=300) as r:
+    headers = {"User-Agent": "cove-pins"}
+    if url.startswith("https://api.github.com/") and TOKEN:
+        headers["Authorization"] = f"Bearer {TOKEN}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=300) as r:
         return r.read()
 
 
@@ -49,10 +55,11 @@ def mise_lock(platform="linux-x64", before=None):
         (tmp / "p/mise.toml").write_bytes((HERE / "mise.toml").read_bytes())
         if before:
             (tmp / "p/mise.lock").write_text(before)
-        # Its own home and settings: nothing of this machine's mise, and no token.
+        # Its own home and settings: nothing of this machine's mise.
         subprocess.run([tmp / "mise", "lock", "--platform", platform], cwd=tmp / "p", check=True, env={
             "PATH": os.environ["PATH"], "HOME": t, "MISE_DATA_DIR": f"{t}/data", "MISE_LOCKFILE": "1",
-            "MISE_TRUSTED_CONFIG_PATHS": f"{t}/p", "MISE_SYSTEM_CONFIG_DIR": f"{t}/none", "MISE_YES": "1"})
+            "MISE_TRUSTED_CONFIG_PATHS": f"{t}/p", "MISE_SYSTEM_CONFIG_DIR": f"{t}/none", "MISE_YES": "1",
+            **({"GITHUB_TOKEN": TOKEN} if TOKEN else {})})
         text = (tmp / "p/mise.lock").read_text()
     lock = tomllib.loads(text)["tools"]
     asked = tomllib.loads((HERE / "mise.toml").read_text())["tools"]
