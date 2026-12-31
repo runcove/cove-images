@@ -17,7 +17,7 @@ permissions: {}
 env:
   # Every image, by its folder's name. Its public name is that with "cove-" in front. The jobs that write take
   # no other name.
-  IMAGES: debian-12-large debian-13-large fedora-44-large ubuntu-2404-large ubuntu-2604-large
+  IMAGES: debian-12-loaded debian-13-loaded fedora-44-loaded ubuntu-2404-loaded ubuntu-2604-loaded
 
 # With pipefail, which the default shell line lacks.
 defaults:
@@ -51,48 +51,48 @@ jobs:
           images="$(.github/changed.sh --large --published "$OWNER")"
           echo "images=$images" | tee -a "$GITHUB_OUTPUT"
 
-  build-debian-12-large:
+  build-debian-12-loaded:
     needs: images
-    if: contains(fromJSON(needs.images.outputs.images), 'debian-12-large')
+    if: contains(fromJSON(needs.images.outputs.images), 'debian-12-loaded')
     uses: ./.github/workflows/build-large.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
     with:
-      image: debian-12-large
+      image: debian-12-loaded
     permissions:
       contents: read
 
-  build-debian-13-large:
+  build-debian-13-loaded:
     needs: images
-    if: contains(fromJSON(needs.images.outputs.images), 'debian-13-large')
+    if: contains(fromJSON(needs.images.outputs.images), 'debian-13-loaded')
     uses: ./.github/workflows/build-large.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
     with:
-      image: debian-13-large
+      image: debian-13-loaded
     permissions:
       contents: read
 
-  build-fedora-44-large:
+  build-fedora-44-loaded:
     needs: images
-    if: contains(fromJSON(needs.images.outputs.images), 'fedora-44-large')
+    if: contains(fromJSON(needs.images.outputs.images), 'fedora-44-loaded')
     uses: ./.github/workflows/build-large.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
     with:
-      image: fedora-44-large
+      image: fedora-44-loaded
     permissions:
       contents: read
 
-  build-ubuntu-2404-large:
+  build-ubuntu-2404-loaded:
     needs: images
-    if: contains(fromJSON(needs.images.outputs.images), 'ubuntu-2404-large')
+    if: contains(fromJSON(needs.images.outputs.images), 'ubuntu-2404-loaded')
     uses: ./.github/workflows/build-large.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
     with:
-      image: ubuntu-2404-large
+      image: ubuntu-2404-loaded
     permissions:
       contents: read
 
-  build-ubuntu-2604-large:
+  build-ubuntu-2604-loaded:
     needs: images
-    if: contains(fromJSON(needs.images.outputs.images), 'ubuntu-2604-large')
+    if: contains(fromJSON(needs.images.outputs.images), 'ubuntu-2604-loaded')
     uses: ./.github/workflows/build-large.yml # zizmor: ignore[self-repository] actionlint does not know the new form yet
     with:
-      image: ubuntu-2604-large
+      image: ubuntu-2604-loaded
     permissions:
       contents: read
 
@@ -100,11 +100,11 @@ jobs:
     name: Which images are built
     needs:
       - images
-      - build-debian-12-large
-      - build-debian-13-large
-      - build-fedora-44-large
-      - build-ubuntu-2404-large
-      - build-ubuntu-2604-large
+      - build-debian-12-loaded
+      - build-debian-13-loaded
+      - build-fedora-44-loaded
+      - build-ubuntu-2404-loaded
+      - build-ubuntu-2604-loaded
     # One failed build does not hold up the others: each image goes on alone, and the run still ends red. Not !failure()
     # here and below: it also looks at the builds. So each job names what has to be there, by its result.
     if: ${{ !cancelled() && needs.images.result == 'success' }}
@@ -125,11 +125,11 @@ jobs:
     name: Put ${{ matrix.image }} into the registry
     needs:
       - ready
-      - build-debian-12-large
-      - build-debian-13-large
-      - build-fedora-44-large
-      - build-ubuntu-2404-large
-      - build-ubuntu-2604-large
+      - build-debian-12-loaded
+      - build-debian-13-loaded
+      - build-fedora-44-loaded
+      - build-ubuntu-2404-loaded
+      - build-ubuntu-2604-loaded
     if: >-
       !cancelled() && needs.ready.result == 'success' && needs.ready.outputs.images != '[]' &&
       vars.PUBLISH_LARGE == 'yes' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
@@ -177,11 +177,11 @@ jobs:
     name: Sign ${{ matrix.image }}
     needs:
       - ready
-      - build-debian-12-large
-      - build-debian-13-large
-      - build-fedora-44-large
-      - build-ubuntu-2404-large
-      - build-ubuntu-2604-large
+      - build-debian-12-loaded
+      - build-debian-13-loaded
+      - build-fedora-44-loaded
+      - build-ubuntu-2404-loaded
+      - build-ubuntu-2604-loaded
       - publish
     if: >-
       !cancelled() && needs.ready.result == 'success' && needs.ready.outputs.images != '[]' &&
@@ -235,11 +235,11 @@ jobs:
     name: Put the date label on ${{ matrix.image }}
     needs:
       - ready
-      - build-debian-12-large
-      - build-debian-13-large
-      - build-fedora-44-large
-      - build-ubuntu-2404-large
-      - build-ubuntu-2604-large
+      - build-debian-12-loaded
+      - build-debian-13-loaded
+      - build-fedora-44-loaded
+      - build-ubuntu-2404-loaded
+      - build-ubuntu-2604-loaded
       - publish
       - sign
     if: >-
