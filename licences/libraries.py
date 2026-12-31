@@ -41,6 +41,7 @@ import zipfile
 HERE = pathlib.Path(__file__).resolve().parent
 PINS = HERE.parent / "shared/slim/pins"
 NAME = "libraries.txt.xz"
+KEY = "platforms.linux-x64"
 GNU, MUSL = "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"
 # The target and options each project's own release job builds with.
 RUST = {
@@ -360,12 +361,24 @@ def texts_of(get, name, version, declared, files, place, exceptions, used):
     raise Gap(f"{name} {version} has no text for {declared or 'its licence'}; its repository: {'/'.join(place) if place else 'not known'}")
 
 
+def for_arm64():
+    """From here on everything is about arm64: its pins, its file, and the targets its programs are built for."""
+    global PINS, KEY, RUST
+    PINS, KEY = HERE.parent / "shared/arm64/pins", "platforms.linux-arm64"
+    lock = tomllib.loads((PINS / "mise.lock").read_text())["tools"]
+    env = (PINS / "downloads.env").read_text()
+    urls = {n.rpartition("/")[2].rpartition(":")[2]: e[0][KEY]["url"] for n, e in lock.items()}
+    urls |= {n.lower(): re.search(rf"^{n}_URL=(.*)$", env, re.M)[1] for n in ("MISE", "UV")}
+    # The name of a download says which of the two it is; mise's own says nothing, and is the GNU one.
+    RUST = {n: (f"aarch64-unknown-linux-{'musl' if 'musl' in urls[n] else 'gnu'}", o) for n, (_, o) in RUST.items()}
+
+
 def pinned():
     """{program: (version or tag, url, sha256)} of every program that is not a package."""
     env = dict(line.split("=", 1) for line in (PINS / "downloads.env").read_text().splitlines() if "=" in line)
     found = {n.lower(): (env[f"{n}_URL"], env[f"{n}_SHA256"]) for n in ("MISE", "UV", "VAULT")}
     for name, entries in tomllib.loads((PINS / "mise.lock").read_text())["tools"].items():
-        entry = entries[0]["platforms.linux-x64"]
+        entry = entries[0][KEY]
         found[name.rpartition("/")[2]] = (entry["url"], entry["checksum"].removeprefix("sha256:"))
     return found
 
@@ -416,7 +429,7 @@ def libraries_of(name, url, sha, get, work):
     inside = {c for c in cargo_tree(folder, work, target, options) if crates[c][0]}
     rust, files, std = rust_source(get, binaries, *RUST_VERSION.get(name, ()))
     found.append(("Rust's standard library", rust, lambda _get: ("MIT OR Apache-2.0", files, None)))
-    if target == MUSL:
+    if target.endswith("-musl"):
         found.append(("musl", "in Rust's target", lambda _get: ("MIT", {}, None)))
     checksums = {c: crates[c][0] for c in inside} | {c: std[c][0] for c in closure(std, "std")}
     for program in binaries:
@@ -531,8 +544,11 @@ def main():
     what = ap.add_mutually_exclusive_group(required=True)
     what.add_argument("--work", type=pathlib.Path)
     what.add_argument("--check", action="store_true")
+    ap.add_argument("--arm64", action="store_true", help="the file of the arm64 images, shared/arm64/pins/libraries.txt.xz")
     args = ap.parse_args()
     try:
+        if args.arm64:
+            for_arm64()
         if args.check:
             check((PINS / NAME).read_bytes(), pinned())
         else:

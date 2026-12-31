@@ -29,4 +29,5 @@ else
     install -D -m 0644 {"$HERE/mkosi.extra","$D"}/etc/systemd/timesyncd.conf.d/50-cove-rarely.conf
     ln -s /usr/lib/systemd/system/systemd-timesyncd.service "$D/$S/sysinit.target.wants/systemd-timesyncd.service"
 fi
+[[ "${COVE_MACHINE:-$(uname -m)}" != aarch64 ]] || bash "$HERE/arm64/setup.sh" "$D"
 for unit in chrony chrony-wait; do ln -s /dev/null "$D/$S/$unit.service"; done

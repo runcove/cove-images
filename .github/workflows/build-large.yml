@@ -26,6 +26,9 @@ on:
       version:
         description: The date label
         value: ${{ jobs.build.outputs.version }}
+      types:
+        description: The processor types in it, as the signature names them
+        value: amd64
 
 permissions: {}
 
@@ -123,7 +126,8 @@ jobs:
           podman --version
           /usr/bin/python3 -m venv "$RUNNER_TEMP/ansible"
           "$RUNNER_TEMP/ansible/bin/pip" install -q --require-hashes --only-binary :all: -r .github/large/ansible.txt
-          docker build -q -t builder -f .github/builder/Containerfile .github/builder
+          docker build -t builder -f .github/builder/Containerfile .github/builder > "$RUNNER_TEMP/builder.log" 2>&1 \
+            || { cat "$RUNNER_TEMP/builder.log"; exit 1; }
       - name: The published image it is built on
         timeout-minutes: 20
         run: shared/large/fetch-base.sh "$IMAGE" "$STATE/base"
