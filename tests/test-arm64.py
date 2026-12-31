@@ -143,6 +143,19 @@ class Arm64(unittest.TestCase):
             self.assertIn("set_credential_binary", rpm[rpm.index("-append") + 1])
             self.assertNotIn("set_credential_binary", older[older.index("-append") + 1])
             self.assertEqual((rpm[rpm.index("-initrd") + 1], older[older.index("-initrd") + 1] == str(tmp / "older/initrd.img")), (str(tmp / "rpm/initrd.img"), False))
+            # The kernel's early lines are asked for, but not as a console, which would hide that hvc0 is missing.
+            line = arm[arm.index("-append") + 1].split()
+            self.assertEqual(line[0], "earlycon")
+            self.assertNotIn("console=ttyAMA0", line)
+            self.assertNotIn("earlycon", x86[x86.index("-append") + 1])
+            # They are printed only where the test failed: no result, or a machine that didn't end by itself.
+            for result, code, passed in (("PASS", 0, True), ("PASS", 124, False), ("", 0, False)):
+                (tmp / "bin/qemu-system-aarch64").write_text(
+                    '#!/bin/bash\nfor a; do [[ "$a" != file:* ]] || printf "[    1.5] early line\\r\\n%s\\n" '
+                    f'"{result and "BOOT-TEST: " + result}" > "${{a#file:}}"; done; exit {code}\n')
+                done = subprocess.run([ROOT / "tests/boot-test.sh", tmp / "arm64", "9"], capture_output=True, text=True,
+                                      env={"PATH": f"{t}/bin:/usr/bin:/bin", "COVE_VERSION": "1.2.3"})
+                self.assertEqual((done.returncode == 0, "early line" in done.stdout), (passed, not passed), done.stdout + done.stderr)
             words = dict(w.removeprefix("systemd.set_credential_binary=").split(":", 1) for w in arm[arm.index("-append") + 1].split() if "credential" in w)
             unit = base64.b64decode(words["systemd.extra-unit.boot-check.service"]).decode()
             self.assertIn("StandardOutput=file:/dev/ttyAMA0", unit)

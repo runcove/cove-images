@@ -141,14 +141,28 @@ if [[ "$arm64" == 1 ]]; then
     [[ -z "$options" || ! -e "$work/slow" ]] || options+=" systemd.set_credential_binary=systemd.unit-dropin.dev-zram0.device~99-slow:$(base64 -w0 "$work/slow")"
     truncate -s %512 "$work/check.sh"
 fi
-append="$(cat "$G/boot_cmdline") systemd.wants=boot-check.service systemd.default_device_timeout_sec=600$options"
+# An arm64 kernel's lines from before it has its console go to the first serial port: earlycon only prints. A
+# "console=ttyAMA0" would be a working console, and hide that the image's own is missing.
+early=""; [[ "$arm64" == 0 ]] || early="earlycon "
+append="$early$(cat "$G/boot_cmdline") systemd.wants=boot-check.service systemd.default_device_timeout_sec=600$options"
 [[ "$arm64" == 0 || ${#append} -lt 2048 ]] || { echo "the command line is too long: ${#append}" >&2; exit 1; }
 drives=(-drive "$disk,if=virtio")
 [[ "$arm64" == 0 ]] || drives+=(-drive "file=$work/check.sh,format=raw,if=virtio,readonly=on")
+ended=0
 timeout "$limit" "${machine[@]}" "${accel[@]}" -smp 4 -m 3072 -nodefaults -no-reboot \
     -display none -snapshot "${drives[@]}" \
     -kernel "$G/vmlinuz" -initrd "$initrd" \
     -append "$append" \
-    "${units[@]}" </dev/null | stdbuf -o0 tr -d '\r'
-tr -d '\r' < "$work/check" | tee "$work/result"
-grep -q '^BOOT-TEST: PASS$' "$work/result"
+    "${units[@]}" </dev/null | stdbuf -o0 tr -d '\r' || ended=$?
+[[ -e "$work/check" ]] || : > "$work/check"
+tr -d '\r' < "$work/check" > "$work/serial"
+# The kernel's lines begin with their time.
+grep -av '^\[ *[0-9]*\.[0-9]*\]' "$work/serial" | tee "$work/result" || true
+if [[ "$ended" != 0 ]] || ! grep -q '^BOOT-TEST: PASS$' "$work/result"; then
+    echo "boot-test: failed; the machine ended with $ended (124: it was stopped after $limit seconds)"
+    if [[ "$arm64" == 1 ]]; then
+        echo "The kernel's last lines on the first serial port:"
+        grep -a '^\[ *[0-9]*\.[0-9]*\]' "$work/serial" | tail -n 80 || true
+    fi
+    exit 1
+fi
