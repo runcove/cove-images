@@ -7,21 +7,25 @@ Without --list it uses the two lists here, ../disk-check.tsv and ../large/disk-c
 in any case. So `disk-check.py --image debian-13-slim golden.raw` also does for an image that is out already.
 
 It reads the disk itself (debugfs, no mount, no root). The image is refused for:
-  - a private key with its body, or x: in a file, in a block that no file
-    uses (what was deleted stays on a disk), or in the initrd. A key inside a compressed file is not found;
+  - a private key with its body, or a token of a known form: in a file, in a block that no file
+    uses (what was deleted stays on a disk), or in the initrd. The disk is searched as it lies, once, and the places where a
+    file goes on in another part of the disk are searched again with the two parts together. Not found: a key inside a
+    compressed file, and one of a deleted file that lay across two such parts;
   - a --trace word in one of those places: the name of the machine it was built on, and the build's folders;
   - a password or a disk key in the initrd;
   - a program with a setuid or setgid bit, or with file capabilities;
-  - a file that is not as its package brought it, a packaged file that is missing, and a file in /etc, /usr, /opt, /boot,
-    /root that belongs to no package. A link holds nothing itself, so one of no package is not reported;
+  - a file that is not as its package brought it, and a packaged file that is missing. A file of no package is searched like
+    any other, and not reported for itself;
   - what every VM must have of its own: a password, a server key of SSH, a key that lets somebody in, a machine ID;
-  - a file in /var/lib/systemd that the lists don't name, a log with something in it, a history, and anything in /home, /tmp or
-    /var/tmp;
+  - an account besides root that can log in, and a file or folder that everybody may write to (a folder with the sticky bit
+    may be);
+  - a file in /var/lib/systemd that the lists don't name, a log with something in it, what a shell or a program noted about its
+    use, and anything in /home, /tmp or /var/tmp;
   - a package of Fedora or Rocky that has no signature, or one of a key that the lists don't name.
 What an image may have of these stands in the lists, one line each, with tabs between:
     what    images    path    reason
-"what" is key, setuid, setgid, the capabilities (cap_net_raw=ep), changed, missing, extra, log or signer (its
-path is the package, a space and the key's ID). "images" are names, `*` stands
+"what" is key, trace, setuid, setgid, the capabilities (cap_net_raw=ep), changed, missing, state (a file in /var/lib/systemd), log,
+history (never one in /root or /home) or signer (its path is the package, a space and the key's ID). "images" are names, `*` stands
 for any part of one. In a path, `*` stands for anything but a slash, `**` for anything. Each line must match something in each
 of its images: one that matches nothing gives a warning. The log is public, so what was found is never printed, only its
 kind and its place.
@@ -55,7 +59,7 @@ sys.modules["image_check"] = image_check  # so that its classes reach the proces
 spec.loader.exec_module(image_check)
 rpmdb, tool, Unreadable = image_check.rpmdb, image_check.tool, image_check.Unreadable
 
-SEARCHED = ("/etc/", "/usr/", "/opt/", "/boot/", "/root/")  # where a file of no package is reported
+WHATS = ("key", "trace", "setuid", "setgid", "changed", "missing", "state", "log", "history", "signer")
 PIECE = 64 << 20
 REACH = 4096  # how far a key's first line may be from its header; pieces of the disk overlap by it
 # After a header: line ends, also written as \n, the quotes and signs of source code, and lines such as "Proc-Type: ...".
@@ -85,11 +89,12 @@ GHOST = 1 << 6  # RPMFILE_GHOST: a file the package only names
 
 
 def found_in(data, words):
-    """[(kind, offset)] of the keys and the words in these bytes. grep finds the fixed parts, all of them in one go."""
+    """[(kind, offset)] of the keys and the words in these bytes. grep finds the fixed parts, all of them in one go
+    (as one expression: twice as fast as a list of words)."""
     kinds = {part: kind for kind, (parts, _, _) in KEYS.items() for part in parts}
-    asked = [option for part in (*kinds, *words) for option in ("-e", part)]
+    asked = b"|".join(re.sub(rb"[][\\.^$*+?(){}|]", rb"\\\g<0>", part) for part in (*kinds, *words))
     try:
-        done = subprocess.run(["grep", "-aobF", *asked], input=data, capture_output=True, check=False, env={**os.environ, "LC_ALL": "C"})
+        done = subprocess.run(["grep", "-aobE", "-e", asked], input=data, capture_output=True, check=False, env={**os.environ, "LC_ALL": "C"})
     except OSError as e:
         raise Unreadable(f"grep: {e}") from e
     if done.returncode > 1 or done.stderr:
@@ -108,6 +113,20 @@ def found_in(data, words):
         if match and len(set(match[0][-16:])) > 4:
             hits.append((kinds[part], start))
     return hits
+
+
+def found_in_each(pieces, words):
+    """{(kind, name)} for pieces = [(name, bytes)]: one search for all of them, as starting grep takes longer than a small piece."""
+    kinds, waiting, starts, size = set(), [], [], 0
+    for number, (name, data) in enumerate(pieces, 1):
+        waiting.append((name, data))
+        starts.append(size)
+        size += len(data) + 8
+        if size > PIECE or number == len(pieces):
+            for kind, at in found_in(b"".join(data + b"\0" * 8 for _, data in waiting), words):
+                kinds.add((kind, waiting[bisect.bisect_right(starts, at) - 1][0]))
+            waiting, starts, size = [], [], 0
+    return kinds
 
 
 @contextmanager
@@ -138,26 +157,63 @@ def contents(disk, inodes):
             yield i, data
 
 
+def extents(disk, inodes):
+    """{inode: [(place in the file, place in the disk's file, length)]}, in bytes, in order; what lies side by side is one."""
+    found, current, understood, end = {}, None, 0, os.path.getsize(disk.path)
+    size = block_size(disk)
+    with answers(disk, (f"ex <{i}>" for i in inodes)) as out:
+        for line in out.read().splitlines():
+            if command := re.fullmatch(rb"debugfs: ex <(\d+)>", line):
+                current = found.setdefault(int(command[1]), [])
+            # A line says its level and the lowest one; those above the lowest only lead to it.
+            elif part := re.fullmatch(rb"\s*(\d+)/\s*(\d+)\s+\d+/\s*\d+\s+(\d+) -\s+(\d+)\s+(\d+)(?: -\s+(\d+))?\s+(\d+)\s*(Uninit)?\s*", line):
+                if part[1] != part[2] or part[8]:  # an "Uninit" part reads as zeros, like a hole
+                    continue
+                at, on_disk, length = int(part[3]) * size, disk.start + int(part[5]) * size, int(part[7]) * size
+                if on_disk + length > end:
+                    raise Unreadable("a file lies outside of the disk")
+                if current and (current[-1][0] + current[-1][2], current[-1][1] + current[-1][2]) == (at, on_disk):
+                    at, on_disk, length = *current[-1][:2], current.pop()[2] + length
+                current.append((at, on_disk, length))
+            elif line.startswith(b"Level "):  # the heading; debugfs leaves it out, and says nothing else, when it can't read them
+                understood += 1
+            elif line.strip():
+                raise Unreadable("where a file lies was not read as expected")
+    if not len(found) == understood == len(inodes):
+        raise Unreadable("where some files lie was not read")
+    return found
+
+
+def portion(file, parts, start, end):
+    """The bytes from start to end of a file that lies in these parts of the disk; a hole is zeros."""
+    made = bytearray(end - start)
+    for at, on_disk, length in parts:
+        first, last = max(start, at), min(end, at + length)
+        if first < last:
+            file.seek(on_disk + first - at)
+            data = file.read(last - first)
+            if len(data) != last - first:
+                raise Unreadable("a file is cut short")
+            made[first - start:last - start] = data
+    return bytes(made)
+
+
 def read_files(disk, inodes, sums, words):
-    """{inode: (its sum or None, [kinds])}. sums: {inode: "md5" or "sha256"}."""
-    made, kinds, waiting, size = {}, {i: set() for i in inodes}, [], 0
-
-    def search_waiting():
-        data = b"".join(piece + b"\0" * 8 for _, piece in waiting)
-        starts = list(itertools.accumulate((len(piece) + 8 for _, piece in waiting), initial=0))
-        for kind, at in found_in(data, words):
-            kinds[waiting[bisect.bisect_right(starts, at) - 1][0]].add(kind)
-        waiting.clear()
-
-    for i, data in contents(disk, inodes):
-        made[i] = hashlib.new(sums[i], data, usedforsecurity=False).hexdigest() if i in sums else None
-        waiting.append((i, data))
-        size += len(data)
-        if size > PIECE:
-            search_waiting()
-            size = 0
-    search_waiting()
-    return {i: (made[i], kinds[i]) for i in inodes}
+    """({inode: its sum}, {(kind, inode)}). sums: {inode: "md5" or "sha256"}. The kinds are those found where a file goes on
+    in another part of the disk; read_piece() finds the others."""
+    made, seams = {}, []
+    lie = extents(disk, inodes)
+    with open(disk.path, "rb") as file:
+        for i in inodes:
+            if i in sums:
+                made[i] = hashlib.new(sums[i], usedforsecurity=False)
+                for start in range(0, disk.sizes[i], 1 << 20):
+                    made[i].update(portion(file, lie[i], start, min(start + (1 << 20), disk.sizes[i])))
+                made[i] = made[i].hexdigest()
+            for (at, _, length), (then, _, _) in itertools.pairwise(lie[i]):
+                if at + length == then:
+                    seams.append((i, portion(file, lie[i], max(0, then - REACH), then + REACH)))
+    return made, found_in_each(seams, words)
 
 
 def capabilities(disk, inodes):
@@ -191,18 +247,21 @@ def capability_text(value):
 
 
 def pieces(path):
-    """(start, end) of the parts of a file that hold data; the rest of a disk file is holes."""
-    size = os.path.getsize(path)
+    """[(start, end)] of the parts of a file that hold data; the rest of a disk file is holes. A part takes small holes along:
+    searching some zeros is quicker than starting one more search."""
+    size, found = os.path.getsize(path), []
     with open(path, "rb") as f:
         at = 0
         while at < size:
             try:
                 start = os.lseek(f.fileno(), at, os.SEEK_DATA)
             except OSError:  # nothing but a hole up to the end
-                return
+                break
             at = os.lseek(f.fileno(), start, os.SEEK_HOLE)
-            for begin in range(start, at, PIECE):
-                yield begin, min(begin + PIECE, at)
+            if found and start - found[-1][1] < 1 << 20:
+                start = found.pop()[0]
+            found.append((start, at))
+    return [(begin, min(begin + PIECE, end)) for start, end in found for begin in range(start, end, PIECE)]
 
 
 def read_piece(path, start, end, words):
@@ -213,9 +272,13 @@ def read_piece(path, start, end, words):
     return [(kind, at - ahead + start) for kind, at in found_in(data, words) if 0 <= at - ahead < end - start]
 
 
+def block_size(disk):
+    return int(re.search(rb"^Block size: +(\d+)$", tool("debugfs", "-R", "stats -h", disk.fs), re.M)[1])
+
+
 def owners(disk, offsets):
     """{offset in the disk's file: inode or None}."""
-    size = int(re.search(rb"^Block size: +(\d+)$", tool("debugfs", "-R", "stats -h", disk.fs), re.M)[1])
+    size = block_size(disk)
     blocks = {at: (at - disk.start) // size for at in offsets if at >= disk.start}
     asked, used = sorted(set(blocks.values())), {}
     for i in range(0, len(asked), 200):
@@ -334,7 +397,7 @@ def read_lists(paths, image):
             if not line or line.startswith("#"):
                 continue
             field = line.split("\t")
-            if len(field) != 4 or not all(field) or not (field[0] in ("key", "setuid", "setgid", "changed", "missing", "extra", "log", "signer") or field[0].startswith("cap_")):
+            if len(field) != 4 or not all(field) or not (field[0] in WHATS or field[0].startswith("cap_")):
                 raise Unreadable(f"line {number} of {path} does not have its four fields")
             if any(pattern(name).fullmatch(image) for name in field[1].split()):
                 lines.append((field[0], pattern(field[2]), f"{field[0]} {field[2]}"))
@@ -352,11 +415,13 @@ def search(disk, initrd, words):
     kinds = {there[p][0]: how for p, (_, how) in sums.items() if p in there and there[p][1] & 0o170000 == FILE}
 
     # A part for each process, of about the same size.
-    processes = os.cpu_count() or 1
+    processes = len(os.sched_getaffinity(0))
     parts = [[0, []] for _ in range(processes * 4)]
     for inode in sorted(regular, key=lambda i: -disk.sizes[i]):
+        if not disk.sizes[inode] and inode not in kinds:
+            continue
         part = min(parts, key=lambda p: p[0])
-        part[0] += disk.sizes[inode] + 20000
+        part[0] += (disk.sizes[inode] if inode in kinds else 0) + 20000
         part[1].append(inode)
     read, places = {}, set()
     with multiprocessing.get_context("fork").Pool(processes) as pool:
@@ -364,11 +429,12 @@ def search(disk, initrd, words):
         whole = [pool.apply_async(read_piece, (disk.path, start, end, words)) for start, end in pieces(disk.path)]
         able = pool.apply_async(capabilities, (disk, regular))
         for part in files:
-            read |= part.get()
+            made, seams = part.get()
+            read |= made
+            places |= seams
         hits = [hit for part in whole for hit in part.get()]
         able = able.get()
-    for inode, (_, found) in read.items():
-        places |= {(kind, path) for kind in found for path in paths[inode]}
+    places = {(kind, path) for kind, inode in places for path in paths[inode]}
     owner = owners(disk, {at for _, at in hits})
     for kind, at in hits:
         places |= {(kind, path) for path in paths.get(owner[at], [NO_FILE])}
@@ -381,12 +447,12 @@ def search(disk, initrd, words):
         held = list(archive(data))
         if not held:
             raise Unreadable(f"{origin} is empty")
+        places |= {(kind, f"{origin}: {name}") for kind, name in found_in_each([(n, n.encode() + b"\0" + i + b"\0" + nested(i)) for n, i in held], words)}
         for name, inside in held:
-            places |= {(kind, f"{origin}: {name}") for kind, _ in found_in(name.encode() + b"\0" + inside + b"\0" + nested(inside), words)}
             short, lines = name.lstrip("./"), [line for line in inside.splitlines() if line.strip() and not line.startswith(b"#")]
             if short == "etc/crypttab" and lines or short == "etc/shadow" and opens(inside, LOCKED):
                 places.add(("a password or a disk key", f"{origin}: {name}"))
-    found = [("" if kind == TRACE or place == NO_FILE else "key", place, f"{{}} holds {kind}") for kind, place in places]
+    found = [("" if place == NO_FILE else "trace" if kind == TRACE else "key", place, f"{{}} holds {kind}") for kind, place in places]
 
     for path, (inode, mode) in there.items():
         if mode & 0o170000 == FILE:
@@ -395,14 +461,12 @@ def search(disk, initrd, words):
                     found.append((what, path, f"{{}} has the {what} bit"))
             if inode in able:
                 found.append((able[inode], path, f"{{}} has the capabilities {able[inode]}"))
-            if path in sums and read[inode][0] not in sums[path][0]:
+            if path in sums and read[inode] not in sums[path][0]:
                 found.append(("changed", path, "{} is not as its package brought it"))
         elif path in sums:
             found.append(("changed", path, "{} is a file in its package, and something else here"))
-        if mode & 0o170000 not in (0o040000, LINK) and path not in names and path not in sums and path.startswith(SEARCHED):
-            found.append(("extra", path, "{} belongs to no package"))
     for path in {*names, *sums} - {*there}:
-        if not names.get(path):
+        if not names.get(path) and path != "/":
             found.append(("missing", path, "{} is missing, a package brought it"))
     for package, key in signers:
         found.append(("signer", f"{package} {key}", "the package and the key that signed it are {}") if key else ("", package, "the package {} has no signature"))
@@ -428,6 +492,8 @@ def own(disk, there):
     for path in wanted:
         if opens(held[there[path][0]], may[path.rstrip("-")]):
             found.append(("", path, "{} holds a password, or an account without one"))
+    for reason in image_check.logins(*(held[there[p][0]].decode(errors="replace").splitlines() for p in ("/etc/passwd", "/etc/shadow"))):
+        found.append(("", "/etc/passwd", "{}: " + reason.replace("{", "{{").replace("}", "}}")))
     if kinds.get("/etc/machine-id") != FILE or disk.sizes[there["/etc/machine-id"][0]]:
         found.append(("", "/etc/machine-id", "{} is not there, or not empty"))
     if kinds.get("/var/lib/dbus/machine-id", LINK) != LINK:
@@ -441,11 +507,13 @@ def own(disk, there):
         if path.startswith(("/home/", "/tmp/", "/var/tmp/")):
             found.append(("", path, "{} is in a folder that must be empty"))
         if re.fullmatch(r"\.\w*(history|hsts|lesshst|viminfo)|fish_history", name):
-            found.append(("", path, "{} is what a shell or a program noted about its use"))
+            found.append(("" if path.startswith(("/root/", "/home/")) else "history", path, "{} is what a shell or a program noted about its use"))
+        if image_check.open_to_all(there[path][1]):
+            found.append(("", path, "{} can be written by everybody"))
         if path.startswith("/var/log/") and kind == FILE and disk.sizes[there[path][0]]:
             found.append(("log", path, "{} is a log with something in it"))
         if path.startswith("/var/lib/systemd/") and kind != 0o040000:
-            found.append(("extra", path, "{} is an unexpected file in /var/lib/systemd"))
+            found.append(("state", path, "{} is an unexpected file in /var/lib/systemd"))
     return found
 
 

@@ -162,19 +162,45 @@ class DiskCheck(unittest.TestCase):
         self.write("/srv/cut", "a" * 4076 + text)
         self.refused("'/srv/cut' holds a private key", never=[value])
 
+    def test_a_key_in_a_file_that_lies_in_two_places(self):
+        text, value = SECRETS["a private key"][0]
+        # Every second one of these small files is deleted, and the file goes into the gaps, a block of 1 KB in each.
+        for number in range(12):
+            self.write(f"/srv/{number}", "a file of its own")
+        (self.tmp / "key").write_bytes(b"a" * 1000 + text.encode() + b"b" * 2000)
+        change = [*(f"rm /srv/{number}" for number in range(0, 12, 2)), f"write {self.tmp / 'key'} /srv/a"]
+        self.refused("'/srv/a' holds a private key", change=change, never=[value])
+        disk = disk_check.image_check.Disk(str(self.tmp / "disk"))
+        inode = next(inode for path, inode, _ in disk.walk() if path == "/srv/a")
+        self.assertGreater(len(disk_check.extents(disk, [inode])[inode]), 1)
+        # Searched as it lies, the disk does not show it: the header and the key are apart.
+        self.assertFalse(text.encode() in (self.tmp / "disk").read_bytes())
+
     def test_a_key_in_the_file_name(self):
         name = SECRETS["a token of GitHub"][0][0]
         self.write(f"/etc/{name}", "x")
-        self.refused("'/etc/[...]' belongs to no package", "'/etc' holds a token of GitHub", never=[name])
+        self.refused("'/etc' holds a token of GitHub", never=[name])
 
     def test_a_known_key(self):
         self.write("/srv/test.pem", SECRETS["a private key"][0][0])
         self.allowed(("key", "*-slim", "/srv/*.pem", "an example"))
-        # A deleted one, and a trace, are never allowed.
+        # A deleted one is never allowed, and a trace needs a line of its own.
         self.lines = [("key", "*", "**", "all of it")]
         self.write("/srv/name", WORD)
         code, out = self.check("rm /srv/test.pem")
         self.assertEqual((code, out.count("REFUSED")), (1, 2), out)
+        (self.tree / "srv/test.pem").unlink()
+        self.allowed(("trace", "*", "/srv/name", "a program that was built on such a machine"))
+
+    def test_what_a_careless_build_leaves(self):
+        """The three together, as they would open every VM made of the image: none of them can be allowed."""
+        text, value = SECRETS["a private key"][1]
+        self.write("/root/build-key", text)
+        self.write("/etc/ssh/ssh_host_ed25519_key", text)
+        self.write("/root/.ssh/authorized_keys", "ssh-ed25519 " + some(68))
+        self.lines = [(what, "*", "**", "all of it") for what in disk_check.WHATS]
+        self.refused("'a block that no file uses' holds a private key", "'/etc/ssh/ssh_host_ed25519_key' is an SSH host key",
+                     "'/root/.ssh/authorized_keys' may let somebody in", change=["rm /root/build-key"], never=[value])
 
     def test_traces(self):
         self.write("/usr/bin/tool", f"a program\nbuilt on {WORD}")
@@ -196,7 +222,6 @@ class DiskCheck(unittest.TestCase):
 
     def test_the_initrd_on_the_disk(self):
         self.write("/boot/initrd.img-1", initrd(self.tmp / "other", {"x": WORD}))
-        self.lines = [("extra", "*", "/boot/initrd.img-*", "made for the kernel")]
         self.refused("'/boot/initrd.img-1: x' holds a trace of the build machine", never=[WORD])
 
     def test_an_initrd_that_can_not_be_read(self):
@@ -227,12 +252,11 @@ class DiskCheck(unittest.TestCase):
         self.write("/usr/bin/tool", "another program\n")
         self.write("/etc/tool.conf", "another setting\n")
         (self.tree / "usr/lib/tool/part").unlink()
-        self.write("/usr/share/new", "x")
-        (self.tree / "etc/link").symlink_to("/usr/share/new")
+        self.write("/usr/share/new", "of no package, which is not reported")
         self.refused("'/usr/bin/tool' is not as its package brought it", "'/etc/tool.conf' is not as its package brought it",
-                     "'/usr/lib/tool/part' is missing, a package brought it", "'/usr/share/new' belongs to no package")
+                     "'/usr/lib/tool/part' is missing, a package brought it")
         self.allowed(("changed", "test-*", "/usr/bin/tool", "x"), ("changed", "x-1 test-1-slim", "/etc/*.conf", "x"),
-                     ("missing", "*", "/usr/lib/tool/**", "x"), ("extra", "*", "/**/share/new", "x"))
+                     ("missing", "*", "/usr/lib/tool/**", "x"))
 
     def test_a_link_in_place_of_a_file(self):
         (self.tree / "usr/bin/tool").unlink()
@@ -248,11 +272,11 @@ class DiskCheck(unittest.TestCase):
         self.allowed()
 
     def test_lines(self):
-        self.lines = [("extra", "*", "/usr/none/**", "x"), ("extra", "other-*", "/usr/not-for-this-one", "x")]
+        self.lines = [("changed", "*", "/usr/none/**", "x"), ("changed", "other-*", "/usr/not-for-this-one", "x")]
         code, out = self.check()
         self.assertEqual((code, out.count("WARNING")), (0, 1), out)
-        self.assertIn("WARNING: nothing in test-1-slim fits the line: extra /usr/none/**", out)
-        for line in (("extra", "*", "/x"), ("extra", "*", "/x", ""), ("extras", "*", "/x", "y")):
+        self.assertIn("WARNING: nothing in test-1-slim fits the line: changed /usr/none/**", out)
+        for line in (("state", "*", "/x"), ("state", "*", "/x", ""), ("extra", "*", "/x", "y")):
             self.lines = [line]
             self.assertEqual(self.check()[0], 2, line)
 
@@ -273,20 +297,33 @@ class DiskCheck(unittest.TestCase):
                          "/etc/gshadow": "adm:*::x\nc:!::\nd:::\n", "/etc/passwd": "root::0:0:root:/root:/bin/bash\n", "/etc/machine-id": number,
                          "/etc/ssh/ssh_host_x": "k"}
         for path, text in {**self.machine, "/srv/.ssh/id": "x", "/srv/Authorized_Keys": "", "/var/log/a/b.log": "x", "/var/log/empty": "", "/home/a/b": "x",
-                           "/tmp/x": "", "/var/tmp/y": "", "/srv/.bash_history": "", "/root/notes": "x", "/var/lib/systemd/some/state": "x",
+                           "/tmp/x": "", "/var/tmp/y": "", "/srv/.bash_history": "", "/root/.zsh_history": "", "/var/lib/systemd/some/state": "x",
                            "/var/lib/dbus/machine-id": number}.items():
             self.write(path, text)
-        self.refused(*(f"{path!r} {why}" for path, why in {
+        self.refused(*(f"{path.removesuffix(': ')!r}{':' * path.endswith(': ')} {why}" for path, why in {
             "/etc/shadow-": "holds a password, or an account without one", "/etc/passwd": "holds a password, or an account without one",
+            "/etc/passwd: ": "the account 'root' is not locked",
             "/etc/machine-id": "is not there, or not empty", "/var/lib/dbus/machine-id": "is not a link to /etc/machine-id",
             "/etc/ssh/ssh_host_x": "is an SSH host key", "/srv/.ssh/id": "may let somebody in", "/srv/Authorized_Keys": "may let somebody in",
             "/var/log/a/b.log": "is a log with something in it", "/srv/.bash_history": "is what a shell or a program noted about its use",
-            "/root/notes": "belongs to no package", "/var/lib/systemd/some/state": "is an unexpected file in /var/lib/systemd",
+            "/root/.zsh_history": "is what a shell or a program noted about its use", "/var/lib/systemd/some/state": "is an unexpected file in /var/lib/systemd",
             **dict.fromkeys(("/home/a", "/home/a/b", "/tmp/x", "/var/tmp/y"), "is in a folder that must be empty")}.items()), never=[value, number])
 
     def test_an_account_without_a_password(self):
         self.write("/etc/shadow", "root::1::::::\n")
-        self.refused("'/etc/shadow' holds a password, or an account without one")
+        self.refused("'/etc/shadow' holds a password, or an account without one", "'/etc/passwd': the account 'root' is not locked")
+
+    def test_an_account_that_can_log_in(self):
+        self.write("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\nsync:x:4:65534::/bin:/bin/sync\na:x:7:7::/:/usr/sbin/nologin\nb{}:x:8:8::/:/bin/sh\n")
+        self.write("/etc/shadow", "root:*:1::::::\nsync:*:1::::::\na:*:1::::::\nb{}:!:1::::::\n")
+        self.refused("'/etc/passwd': the account 'b{}' can log in (shell /bin/sh)")
+
+    def test_what_everybody_may_write_to(self):
+        self.write("/srv/a/file", "x").chmod(0o666)
+        self.write("/srv/sticky/file", "x")
+        (self.tree / "srv/a").chmod(0o777)
+        (self.tree / "srv/sticky").chmod(0o1777)
+        self.refused("'/srv/a' can be written by everybody", "'/srv/a/file' can be written by everybody")
 
     def test_no_machine_id(self):
         del self.machine["/etc/machine-id"]
@@ -298,7 +335,13 @@ class DiskCheck(unittest.TestCase):
     def test_what_a_list_may_allow(self):
         self.write("/var/log/some.log", "x")
         self.write("/var/lib/systemd/some/state", "x")
-        self.allowed(("log", "*", "/var/log/some.log", "x"), ("extra", "*", "/var/lib/systemd/some/*", "x"))
+        self.write("/usr/lib/a/.history", "x")
+        lines = [("log", "*", "/var/log/some.log", "x"), ("state", "*", "/var/lib/systemd/some/*", "x"), ("history", "*", "/usr/lib/*/.history", "x")]
+        self.allowed(*lines)
+        # Not one of a person.
+        self.write("/root/.history", "x")
+        self.lines = [*lines, ("history", "*", "**", "x")]
+        self.refused("'/root/.history' is what a shell or a program noted about its use")
 
     def test_a_missing_tool(self):
         self.assertEqual(self.check(tools=False)[0], 2)
@@ -328,10 +371,7 @@ class DiskCheck(unittest.TestCase):
         self.refused(f"the package {unsigned}")
         self.write("/usr/bin/tool", "another\n")
         (self.tree / "usr/lib/tool/part").unlink()
-        self.write("/etc/new", "x")
-        self.lines = []
-        self.refused("'/usr/bin/tool' is not as its package brought it", "'/usr/lib/tool/part' is missing, a package brought it", "'/etc/new' belongs to no package",
-                     f"the package {unsigned}")
+        self.refused("'/usr/bin/tool' is not as its package brought it", "'/usr/lib/tool/part' is missing, a package brought it", f"the package {unsigned}")
 
 
 if __name__ == "__main__":

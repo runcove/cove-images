@@ -1,2 +1,95 @@
-# What disk-check.py lets pass, a line each, with tabs between; its first lines explain the fields. Not written yet.
+# What disk-check.py lets pass, in every image: a line each, with tabs between; its first lines explain the fields.
 # what	images	path	reason
+# Keys. Each was looked at where it lies.
+key	debian-* ubuntu-*	/usr/lib/*/libgnutls.so.*	the keys GnuTLS tests itself with, one of each kind in a row; the file is as its package brought it
+key	fedora-* rocky-*	/usr/lib64/libgnutls.so.*	the keys GnuTLS tests itself with, one of each kind in a row; the file is as its package brought it
+key	*	/usr/local/bin/vault	no key: words in a row in the program's table of texts, hvr. among them; the pinned release
+key	*	/usr/local/share/mise/installs/gh/*/gh_*/bin/gh	no token: gho_ and names of the program in a row, without a digit, in its table of texts; the pinned release
+key	*	/usr/share/doc/cloud-init/examples/cloud-config-ssh-keys.txt	the example of cloud-init's manual; as its package brought it
+key	debian-13-* ubuntu-2404-* fedora-* rocky-*	/usr/share/doc/cloud-init/examples/cloud-config.txt	the same example
+key	debian-12-*	/usr/lib/python3/dist-packages/cloudinit/config/**cc_ssh.*	the same example, in the text that explains the settings, and in Python's compiled form of the file
+key	fedora-* rocky-10-*	/usr/share/doc/cloud-init/module-docs/cc_ssh/example1.yaml	the example of cloud-init's manual, cut short; as its package brought it
+key	fedora-* rocky-10-*	/usr/share/doc/cloud-init/rtd/reference/yaml_examples/ssh.rst	the same
+key	fedora-* rocky-10-*	/usr/share/doc/cloud-init/sources/ovf/ovfdemo.pem	the key of cloud-init's demonstration of OVF; as its package brought it
+key	fedora-* rocky-*	/usr/share/doc/perl-IO-Socket-SSL/example/simulate_proxy.pl	the key of an example program, with its certificate; as its package brought it
+# Programs with more rights than who starts them: those the distribution's packages install so.
+setuid	debian-* ubuntu-* fedora-* rocky-10-*	/usr/bin/chfn	the distribution's
+setuid	debian-* ubuntu-* fedora-* rocky-10-*	/usr/bin/chsh	the distribution's
+setuid	*	/usr/bin/fusermount3	the distribution's
+setuid	*	/usr/bin/gpasswd	the distribution's
+setuid	*	/usr/bin/mount	the distribution's
+setuid	*	/usr/bin/newgrp	the distribution's
+setuid	*	/usr/bin/passwd	the distribution's
+setuid	*	/usr/bin/su	the distribution's
+setuid	*	/usr/bin/umount	the distribution's
+setuid	debian-* ubuntu-2404-* fedora-* rocky-*	/usr/bin/sudo	the distribution's
+setuid	ubuntu-2604-*	/usr/bin/sudo.ws	the distribution's: the sudo written in C
+setuid	ubuntu-2604-*	/usr/lib/cargo/bin/su*	the distribution's: su and sudo written in Rust
+setuid	debian-* ubuntu-*	/usr/lib/dbus-1.0/dbus-daemon-launch-helper	the distribution's
+setuid	ubuntu-2604-*	/usr/bin/ntfs-3g	the distribution's
+setuid	debian-* ubuntu-*	/usr/lib/openssh/ssh-keysign	the distribution's
+setuid	debian-* ubuntu-2404-* fedora-* rocky-*	/usr/lib/polkit-1/polkit-agent-helper-1	the distribution's
+setuid	fedora-* rocky-*	/usr/bin/chage	the distribution's
+setuid	fedora-* rocky-*	/usr/bin/pkexec	the distribution's
+setuid	fedora-* rocky-*	/usr/*bin/pam_timestamp_check	the distribution's; Fedora has one folder for both kinds of program
+setuid	fedora-* rocky-*	/usr/*bin/unix_chkpwd	the distribution's; Fedora has one folder for both kinds of program
+setgid	debian-* ubuntu-*	/usr/bin/chage	the distribution's
+setgid	debian-* ubuntu-*	/usr/bin/crontab	the distribution's
+setgid	debian-* ubuntu-*	/usr/bin/expiry	the distribution's
+setgid	debian-* ubuntu-*	/usr/bin/ssh-agent	the distribution's
+setgid	debian-* ubuntu-*	/usr/sbin/unix_chkpwd	the distribution's
+setgid	ubuntu-*	/usr/sbin/pam_extrausers_chkpwd	the distribution's
+setgid	debian-12-* ubuntu-2404-*	/usr/lib/*/utempter/utempter	the distribution's
+setgid	fedora-* rocky-*	/usr/libexec/utempter/utempter	the distribution's
+setgid	rocky-*	/usr/bin/write	the distribution's
+setgid	rocky-9-*	/usr/libexec/openssh/ssh-keysign	the distribution's
+setgid	fedora-*	/usr/bin/screen	the distribution's
+cap_net_raw=ep	*	/usr/*bin/mtr-packet	the distribution's: mtr sends packets of its own
+cap_net_raw=ep	debian-12-* ubuntu-*	/usr/bin/ping	the distribution's
+cap_net_bind_service,cap_net_admin,cap_sys_nice=ep	ubuntu-*	/usr/lib/*/gstreamer1.0/gstreamer-1.0/gst-ptp-helper	the distribution's: GStreamer's clock over the network
+cap_net_raw=p	fedora-* rocky-*	/usr/bin/arping	the distribution's
+cap_net_raw=p	fedora-* rocky-*	/usr/bin/clockdiff	the distribution's
+cap_setuid=ep	fedora-* rocky-*	/usr/bin/newuidmap	the distribution's: for containers of an ordinary user
+cap_setgid=ep	fedora-* rocky-*	/usr/bin/newgidmap	the distribution's: for containers of an ordinary user
+# Files of packages that the recipe changes.
+changed	debian-* ubuntu-*	/etc/default/ssh	shared/seal/sshd-enforce.sh
+changed	fedora-* rocky-*	/etc/sysconfig/sshd	shared/seal/sshd-enforce.sh
+changed	debian-* ubuntu-*	/etc/pam.d/login	shared/mkosi.postinst.chroot: Ubuntu's message of the day is off
+changed	*	/etc/pam.d/sshd	shared/mkosi.postinst.chroot: Ubuntu's message of the day is off
+changed	debian-* ubuntu-*	/etc/zsh/zprofile	shared/mkosi.extra
+changed	debian-* ubuntu-*	/etc/zsh/zshrc	shared/mkosi.postinst.chroot: the lines at its end
+changed	fedora-* rocky-*	/etc/zshrc	shared/mkosi.postinst.chroot: the lines at its end
+changed	*	/usr/lib/os-release	mkosi adds IMAGE_ID
+changed	debian-13-* ubuntu-2604-*	/usr/share/terminfo/g/ghostty	shared/mkosi.extra
+changed	debian-12-* ubuntu-2404-*	/etc/systemd/zram-generator.conf	shared/mkosi.extra
+changed	fedora-* rocky-*	/etc/environment	shared/mkosi.postinst.chroot: mise's folders
+changed	fedora-* rocky-*	/etc/hosts	shared/mkosi.finalize
+changed	fedora-* rocky-*	/etc/ssh/sshd_config	shared/seal/sshd-enforce.sh
+changed	rocky-*	/etc/chrony.conf	the image's folder
+# Files of packages that change when packages are installed.
+changed	fedora-* rocky-*	/etc/group	the accounts of the packages; that none has a password is looked at apart
+changed	fedora-* rocky-*	/etc/gshadow	the accounts of the packages; that none has a password is looked at apart
+changed	fedora-* rocky-*	/etc/passwd	the accounts of the packages; that none has a password is looked at apart
+changed	fedora-* rocky-*	/etc/shadow	the accounts of the packages; that none has a password is looked at apart
+changed	fedora-* rocky-*	/etc/shells	each shell's package adds its lines
+changed	rocky-9-*	/etc/nsswitch.conf	systemd's package adds itself to it when it is installed
+changed	fedora-* rocky-*	/usr/lib64/gconv/gconv-modules.cache	glibc's list of what is installed
+changed	fedora-* rocky-10-*	/usr/bin/ld	a link that binutils' package sets when it is installed
+changed	fedora-* rocky-*	/etc/selinux/targeted/policy/policy.*	SELinux's rules, made anew with that of shared/rpm/cove-agent.cil
+changed	fedora-* rocky-10-*	/etc/selinux/targeted/contexts/files/file_contexts*	the same
+changed	fedora-* rocky-*	/var/lib/selinux/targeted/active/*	the same
+# Files of packages that are missing.
+missing	ubuntu-*	/usr/lib/modules/**/zfs	the kernel's modules for ZFS, which the recipe deletes
+missing	ubuntu-*	/usr/lib/modules/**/zfs/*.ko.zst	the same
+missing	debian-*-slim ubuntu-*-slim	/var/lib/apt/lists/partial	an empty folder, which apt makes again
+missing	debian-*-slim ubuntu-*-slim	/var/log/apt	an empty folder, which apt makes again
+missing	fedora-* rocky-*	/run/**	a folder in memory, empty until the VM starts
+missing	fedora-* rocky-*	/var/run/**	the same; /var/run is a link to it
+# What systemd keeps in its folder.
+state	*	/var/lib/systemd/catalog/database	the texts that explain messages of the journal, made from the packages' files
+state	debian-* ubuntu-*	/var/lib/systemd/deb-systemd-helper-enabled/**	which units the packages turned on, noted by their scripts
+state	debian-* ubuntu-*	/var/lib/systemd/deb-systemd-user-helper-enabled/**	the same, for the units of a user
+# The keys that sign the packages: compared with the key in the image's /etc/pki/rpm-gpg and with what its maker publishes.
+signer	fedora-44-*	* dbfcf71c6d9f90a6	Fedora 44: https://fedoraproject.org/fedora.gpg
+signer	rocky-9-*	* 702d426d350d275d	Rocky Linux 9: https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-Rocky-9
+signer	rocky-10-*	* 5b106c736fedfc85	Rocky Linux 10: https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-Rocky-10

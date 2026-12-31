@@ -172,6 +172,12 @@ jobs:
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" -e COVE_VERSION="$COVE_VERSION" \
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/boot-test.sh /image 1500 12
+      - name: What nobody meant to be on the disk
+        run: |
+          # Before anything leaves this machine. shared/tools/disk-check.py says what it looks for, and names only the places.
+          docker run --rm --network none -e GITHUB_ACTIONS -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            python3 /repo/shared/tools/disk-check.py --image "$IMAGE" --initrd /image/initrd.img --trace "$BUILD_CONTAINER" \
+            --trace "$(hostname)" --trace "$RUNNER_TEMP" --trace "$STATE" /image/golden.raw
       - name: Pinned scanners
         run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
       - name: Unpack the disk for the scans

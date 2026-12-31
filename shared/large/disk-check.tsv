@@ -1,2 +1,20 @@
-# What disk-check.py lets pass, a line each, with tabs between; its first lines explain the fields. Not written yet.
+# What disk-check.py lets pass, in the large images, besides ../disk-check.tsv: a line each, with tabs between; its first lines explain the fields.
 # what	images	path	reason
+# Keys. Each was looked at where it lies.
+key	*-loaded	/opt/cove/agents/npm/node_modules/@openai/codex-linux-*/vendor/*/bin/codex	no token: github_pat_ and names of the program in a row, without a digit, in its table of texts; the pinned release
+key	*-loaded	/usr/local/share/mise/installs/go/*/src/crypto/tls/example_test.go	a key of Go's own tests; the same as in Go's source at its tag
+key	*-loaded	/usr/local/share/mise/installs/go/*/src/crypto/tls/testdata/example-key.pem	a key of Go's own tests; the same as in Go's source at its tag
+key	*-loaded	/usr/local/share/mise/installs/go/*/src/crypto/x509/platform_root_key.pem	a key of Go's own tests; the same as in Go's source at its tag
+# Names of the build machine. GitHub's machines all have the same folders.
+trace	*-loaded	/opt/cove/agents/npm/node_modules/@openai/codex-linux-*/vendor/*/bin/codex*	where its maker built the OpenSSL in it, also on a machine of GitHub
+# Programs with more rights than who starts them: those the distribution's packages install so.
+setuid	debian-*-loaded ubuntu-*-loaded	/usr/bin/newuidmap	the distribution's: for containers of an ordinary user
+setuid	debian-*-loaded ubuntu-*-loaded	/usr/bin/newgidmap	the distribution's: for containers of an ordinary user
+setgid	debian-13-loaded ubuntu-2604-loaded	/usr/lib/*/utempter/utempter	the distribution's
+setuid	fedora-44-loaded	/usr/libexec/dbus-1/dbus-daemon-launch-helper	the distribution's
+# Files of packages that change when packages are installed.
+changed	fedora-44-loaded	/etc/xml/catalog	the packages with XML schemas and DocBook add their own to it
+# What looks like the history of a shell.
+history	*-loaded	/opt/cove/agents/npm/node_modules/node-domexception/.history	a folder that the npm package node-domexception ships
+# The keys that sign the packages.
+signer	fedora-44-loaded	x264-libs e06f8ecdd651ff2e	RPM Fusion: https://rpmfusion.org/keys, X264_KEY_FINGERPRINT in fedora-44-loaded/image.env
