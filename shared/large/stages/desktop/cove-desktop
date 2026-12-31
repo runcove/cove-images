@@ -119,6 +119,10 @@ umask 077
 exec 9>>/run/cove-desktop.lock || refuse "cannot open /run/cove-desktop.lock"
 umask 022
 flock -w 60 9 || refuse "another cove-desktop is still running"
+# These two get no copy of the open lock: on Fedora they run in SELinux domains of their own, and SELinux would
+# refuse them the file and write that down each time.
+nft() { command nft "$@" 9>&-; }
+ip() { command ip "$@" 9>&-; }
 
 # A command as the desktop user, on its own systemd manager and bus, with no PAM session (it
 # needs none, and one that closes makes logind stop a manager whose user does not linger). It
@@ -440,7 +444,7 @@ gateway_route() {
 # interface) only, dropped from everyone else, IPv4 and IPv6. It is made new each time. Fails
 # with no nft or no gateway_route.
 install_wall() {
-    command -v nft >/dev/null 2>&1 || { echo "cove-desktop: nft is missing, so the viewer cannot be walled off" >&2; return 1; }
+    type -P nft >/dev/null 2>&1 || { echo "cove-desktop: nft is missing, so the viewer cannot be walled off" >&2; return 1; }
     [ -n "$GW" ] && [ -n "$DEV" ] || { echo "cove-desktop: no default route to wall the viewer to" >&2; return 1; }
     # One transaction: the add makes the delete safe when no table is there yet, and the old
     # table is never gone while the new one is not yet in.
