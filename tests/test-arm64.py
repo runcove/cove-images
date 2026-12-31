@@ -67,6 +67,34 @@ class Arm64(unittest.TestCase):
             subprocess.run([SHARED / "arm64/setup.sh", root], check=True)
             self.assertEqual(set(re.findall("^URIs: (.*)$", sources.read_text(), re.M)), {"http://ports.ubuntu.com/ubuntu-ports"})
 
+    def test_every_slim_image(self):
+        """Each has an arm64 build: from the same archive, with the kernel and, for RPM, the list of packages of that type."""
+        show = 'set -eu; . "$1/image.env"; printf "%s\n" "${ARM64:-}" "$KERNEL_PACKAGE" "$KERNEL_FORM" "$APT_HOSTS" "${RPM_LOCK:-}" "${RELEASE_REPO:-} ${UPDATES_REPO:-} ${UPDATES_ARCHIVE:-} ${REPOS:-} ${REPOS_LATER:-}"'
+        slim = sorted(ROOT.glob("*-slim"))
+        self.assertEqual(len(slim), 7)
+        for image in slim:
+            x86, arm = (subprocess.run(["bash", "-c", show, "-", image], check=True, capture_output=True, text=True,
+                                       env={"PATH": "/usr/bin:/bin", "COVE_MACHINE": m}).stdout.splitlines() for m in ("x86_64", "aarch64"))
+            with self.subTest(image.name):
+                self.assertEqual((x86[0], arm[0]), ("yes", "yes"))
+                if arm[4]:
+                    self.assertEqual((x86[4], arm[4]), ("packages.lock", "packages.arm64.lock"))
+                    self.assertEqual([t.replace("x86_64", "aarch64") for t in x86[:4] + x86[5:]], arm[:4] + arm[5:])
+                    self.assertNotIn("x86_64", "".join(arm))
+                    lock = (image / arm[4]).read_text().splitlines()
+                    self.assertRegex(lock[0], r"^# Written by shared/rpm/lock\.sh\. .* \d{8}T\d{6}Z$")
+                    self.assertEqual({line.split()[1].rsplit(".", 2)[1] for line in lock[1:]}, {"aarch64", "noarch"})
+                    # The same packages in the same versions, but for what only one type has.
+                    here, there = ({f.rsplit(".", 2)[0] for f in (line.split()[1] for line in (image / n).read_text().splitlines()[1:])} for n in (arm[4], x86[4]))
+                    self.assertGreater(len(here & there) / len(there), 0.9)
+                elif image.name.startswith("debian"):
+                    self.assertEqual((x86[1], arm[1]), ("linux-image-amd64", "linux-image-arm64"))
+                    parts = {p.name: p.read_text() for p in (image / "mkosi.images/slim/mkosi.conf.d").iterdir()}
+                    self.assertEqual(parts, {f"kernel-{a}.conf": f"[Match]\nArchitecture={m}\n\n[Content]\nPackages=linux-image-{a}\n" for a, m in (("amd64", "x86-64"), ("arm64", "arm64"))})
+                    self.assertNotIn("linux-image-amd64\n", (image / "mkosi.images/slim/mkosi.conf").read_text())
+                else:
+                    self.assertEqual((x86[3], arm[3]), ("archive.ubuntu.com security.ubuntu.com", "ports.ubuntu.com"))
+
     def test_the_plain_kernel(self):
         packed = zboot(b"zstd", zstd.compress(IMAGE) + struct.pack("<I", len(IMAGE)))
         for good in (IMAGE, gzip.compress(IMAGE), packed, zboot(b"gzip", gzip.compress(IMAGE)), pe(b".linux", packed), pe(b".linux", IMAGE)):
@@ -86,23 +114,31 @@ class Arm64(unittest.TestCase):
                 (tmp / f"bin/qemu-system-{name}").write_text(stand_in)
                 (tmp / f"bin/qemu-system-{name}").chmod(0o755)
             seen = {}
-            for arch, cmdline in (("amd64", SHARED / "boot_cmdline"), ("arm64", SHARED / "arm64/boot_cmdline")):
-                image = tmp / arch
+            both = SHARED / "boot_cmdline", SHARED / "arm64/boot_cmdline"
+            for name, arch, systemd, cmdline in (("amd64", "amd64", 259, both[0]), ("arm64", "arm64", 259, both[1]),
+                                                 ("rpm", "aarch64", 257, both[1]), ("older", "aarch64", 252, both[1])):
+                image = tmp / name
                 image.mkdir()
                 for f in ("golden.raw", "vmlinuz", "initrd.img"):
                     (image / f).write_text(f)
                 (image / "boot_cmdline").write_bytes(cmdline.read_bytes())
-                (image / "sources.json").write_text(f'{{"packages": [{{"name": "systemd", "version": "259", "architecture": "{arch}"}}]}}')
+                (image / "sources.json").write_text(f'{{"packages": [{{"name": "systemd", "version": "{systemd}", "architecture": "{arch}"}}]}}')
                 done = subprocess.run([ROOT / "tests/boot-test.sh", image, "9"], check=True, capture_output=True, text=True,
                                       env={"PATH": f"{t}/bin:/usr/bin:/bin", "COVE_VERSION": "1.2.3", "SEEN": f"{t}/seen"})
                 self.assertRegex(done.stdout, r"^boot-test: the processor is (real, by KVM|emulated); at most 9 seconds\n")
-                seen[arch] = (tmp / "seen").read_text().splitlines()
+                seen[name] = (tmp / "seen").read_text().splitlines()
             x86, arm = seen["amd64"], seen["arm64"]
             self.assertEqual((x86[:3], arm[:3]), (["qemu-system-x86_64", "-M", "q35"], ["qemu-system-aarch64", "-M", "virt,gic-version=max"]))
             self.assertIn("-smbios", x86)
             self.assertNotIn("-smbios", arm)
             self.assertEqual((x86.count("-drive"), arm.count("-drive")), (1, 2))
             self.assertLess(len(arm[arm.index("-append") + 1]), 2048)
+            # RPM's name for the type is another one. An older systemd gets its unit behind the initrd, not on the command line.
+            rpm, older = seen["rpm"], seen["older"]
+            self.assertEqual((rpm[0], older[0]), ("qemu-system-aarch64",) * 2)
+            self.assertIn("set_credential_binary", rpm[rpm.index("-append") + 1])
+            self.assertNotIn("set_credential_binary", older[older.index("-append") + 1])
+            self.assertEqual((rpm[rpm.index("-initrd") + 1], older[older.index("-initrd") + 1] == str(tmp / "older/initrd.img")), (str(tmp / "rpm/initrd.img"), False))
             words = dict(w.removeprefix("systemd.set_credential_binary=").split(":", 1) for w in arm[arm.index("-append") + 1].split() if "credential" in w)
             unit = base64.b64decode(words["systemd.extra-unit.boot-check.service"]).decode()
             self.assertIn("StandardOutput=file:/dev/ttyAMA0", unit)

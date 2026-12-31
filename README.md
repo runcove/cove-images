@@ -10,12 +10,13 @@ besides root, which is locked: cove adds your key when it makes a VM.
 
 ## The images
 
+All are for x86-64. A build of the slim ones for ARM (arm64) is written and not published yet; [what it is for](#arm64).
+
 ### `cove-ubuntu-2604-slim`
 
 Ubuntu 26.04, small. It is cove's own image based on Ubuntu, not one of Canonical's.
 
-**State:** out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2604-slim`. Anybody can fetch it without a login. A build for ARM
-(arm64) is written and not published yet; [what it is for](#arm64). All dates and
+**State:** out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2604-slim`. Anybody can fetch it without a login. All dates and
 checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2604-slim).
 
 ### `cove-ubuntu-2404-slim`
@@ -280,10 +281,11 @@ In the loaded images also:
 
 ## arm64
 
-`cove-ubuntu-2604-slim` can also be built for arm64, with the same recipe, versions and packages. That build is for cove on a
-Mac with Apple's processors, and only for that: cove has no version for ARM servers yet. What differs is in `shared/arm64/`:
-the kernel's command line, the console (hvc0) and the pins of what comes from outside Ubuntu's archive. The kernel is the same
-one, unpacked, as a Mac starts nothing else.
+Every slim image can also be built for arm64, with the same recipe. That build is for cove on a Mac with Apple's processors, and
+only for that: cove can't start VMs on ARM servers yet. What differs is in `shared/arm64/`: the kernel's command line, the console
+(hvc0) and the pins of what comes from outside the distribution's archive. Fedora's and Rocky's packages for arm64 are in a list of
+their own, `packages.arm64.lock` (`shared/rpm/lock.sh <image> --arm64` renews it). The kernel is the distribution's, unpacked, as a
+Mac starts nothing else.
 
 **Its start test is emulated.** GitHub's ARM machines may offer no virtualization, so the image is started on a processor that
 qemu imitates, on Linux. The log says so, and says it too if the machine had the real one. No build starts the image on a Mac.

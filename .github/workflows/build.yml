@@ -139,6 +139,12 @@ jobs:
       digest: ${{ steps.result.outputs.digest }}
       version: ${{ steps.result.outputs.version }}
       # For "join". One for each image that is built for both, as the jobs of a matrix write into the same outputs.
+      debian-12-slim: ${{ steps.result.outputs.debian-12-slim }}
+      debian-13-slim: ${{ steps.result.outputs.debian-13-slim }}
+      fedora-44-slim: ${{ steps.result.outputs.fedora-44-slim }}
+      rocky-10-slim: ${{ steps.result.outputs.rocky-10-slim }}
+      rocky-9-slim: ${{ steps.result.outputs.rocky-9-slim }}
+      ubuntu-2404-slim: ${{ steps.result.outputs.ubuntu-2404-slim }}
       ubuntu-2604-slim: ${{ steps.result.outputs.ubuntu-2604-slim }}
     env:
       IMAGE: ${{ matrix.image }}
@@ -272,6 +278,12 @@ jobs:
     permissions:
       contents: read
     outputs:
+      debian-12-slim: ${{ steps.result.outputs.debian-12-slim }}
+      debian-13-slim: ${{ steps.result.outputs.debian-13-slim }}
+      fedora-44-slim: ${{ steps.result.outputs.fedora-44-slim }}
+      rocky-10-slim: ${{ steps.result.outputs.rocky-10-slim }}
+      rocky-9-slim: ${{ steps.result.outputs.rocky-9-slim }}
+      ubuntu-2404-slim: ${{ steps.result.outputs.ubuntu-2404-slim }}
       ubuntu-2604-slim: ${{ steps.result.outputs.ubuntu-2604-slim }}
     env:
       IMAGE: ${{ matrix.image }}
@@ -336,6 +348,8 @@ jobs:
         run: |
           # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
           "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on high -o table
+      - name: Look up Debian's kernel, and whether grype knows Fedora and Rocky
+        run: .github/scan-kernel.sh "$RUNNER_TEMP/bin/grype" "$STATE/tree"
       - name: Scan for secrets
         run: |
           # Everything but the files of packages: they are public, and their documentation has

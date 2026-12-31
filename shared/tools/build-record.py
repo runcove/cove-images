@@ -37,7 +37,7 @@ SHA, COMMIT, VERSION = r"[0-9a-f]{64}", r"[0-9a-f]{40}(\+changes)?", r"[0-9A-Za-
 FORMS = {
     "recipe": r"[a-z0-9-]+", "archive_snapshot": r"\d{8}T\d{6}Z",
     "recipe_commit": COMMIT, "agent_version": r"\d+\.\d+\.\d+", "sha256": SHA, "version": VERSION,
-    "mkosi": r"\d+(\.\d+)*", "name": r"[A-Za-z0-9:/_.+-]+", "architecture": r"amd64|arm64|all|x86_64|noarch", "url": r"https://[A-Za-z0-9./_%+=-]+",
+    "mkosi": r"\d+(\.\d+)*", "name": r"[A-Za-z0-9:/_.+-]+", "architecture": r"amd64|arm64|all|x86_64|aarch64|noarch", "url": r"https://[A-Za-z0-9./_%+=-]+",
     "agent_sha256": SHA, "rootfs_sha256": SHA, "kernel_sha256": SHA, "initrd_sha256": SHA,
 }  # "kernel" is the image's own: --kernel-form
 

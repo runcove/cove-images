@@ -7,6 +7,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)" IMAGE="$1" CACHE="$2" REPO="$3"
 # shellcheck source=/dev/null
 . "$IMAGE/image.env"
+LOCK="$IMAGE/${RPM_LOCK:-packages.lock}" # arm64 has a list of its own
 mkdir -p "$CACHE"
 # Or the image names its places in REPOS and REPOS_LATER.
 REPOS="${REPOS:-} ${REPOS_LATER:-}" RELEASE_REPO="${RELEASE_REPO:-}" UPDATES_REPO="${UPDATES_REPO:-}" UPDATES_ARCHIVE="${UPDATES_ARCHIVE:-}" BUILD_SYSTEM="${BUILD_SYSTEM:-}"
@@ -31,9 +32,9 @@ one() { # <sha256> <file> <source package>
     return 1
 }
 export -f one
-grep -v '^#' "$IMAGE/packages.lock" | xargs -P 8 -L 1 bash -c 'one "$@"' one
+grep -v '^#' "$LOCK" | xargs -P 8 -L 1 bash -c 'one "$@"' one
 rm -rf "$REPO"; mkdir -p "$REPO"
-mapfile -t files < <(grep -v '^#' "$IMAGE/packages.lock" | awk -v c="$CACHE" '{ print c "/" $2 }')
+mapfile -t files < <(grep -v '^#' "$LOCK" | awk -v c="$CACHE" '{ print c "/" $2 }')
 "$HERE/check-signatures.sh" "$IMAGE" "${files[@]}"
 cp -l "${files[@]}" "$REPO/" 2>/dev/null || cp "${files[@]}" "$REPO/"
 createrepo_c -q "$REPO"

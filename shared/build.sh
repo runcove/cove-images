@@ -63,8 +63,8 @@ OUT="$STATE/out" IMG=cove-slim
 FAMILY="${FAMILY:-debian}"
 [[ "$ARCH" == amd64 || "${ARM64:-}" == yes ]] || die "$NAME has no $ARCH build"
 if [[ "$FAMILY" == redhat ]]; then # the moment its list of packages was made
-    snapshot="$(sed -nE '1s/^#.* ([0-9]{8}T[0-9]{6}Z)$/\1/p' "$IMAGE/packages.lock")"
-    [[ -n "$snapshot" ]] || die "packages.lock in $NAME does not begin with its date"
+    snapshot="$(sed -nE '1s/^#.* ([0-9]{8}T[0-9]{6}Z)$/\1/p' "$IMAGE/$RPM_LOCK")"
+    [[ -n "$snapshot" ]] || die "$RPM_LOCK in $NAME does not begin with its date"
 else snapshot="$(sed -n 's/^Snapshot=//p' "$IMAGE/mkosi.conf")"; fi
 # Sources of the image's own for the build (mkosi.sandbox) must be of the same moment.
 if [[ -d "$IMAGE/mkosi.sandbox" ]] && other="$(grep -rh '^URIs:' "$IMAGE/mkosi.sandbox" | grep -v "/$snapshot\$")"; then
@@ -85,7 +85,7 @@ label="$day"; [[ "$number" -le 1 ]] || label+=".$number"
 layer=(shared/{slim,mkosi.sandbox} "$NAME/mkosi.images")
 # mkosi.extra's rules for apt hold in the build too where mkosi.conf says so (SandboxTrees).
 for d in mkosi.sandbox mkosi.extra/etc/apt/preferences.d; do [[ ! -d "$IMAGE/$d" ]] || layer+=("$NAME/$d"); done
-[[ "$FAMILY" == debian ]] || layer+=(shared/rpm "$NAME/packages.lock")
+[[ "$FAMILY" == debian ]] || layer+=(shared/rpm "$NAME/$RPM_LOCK")
 layer+=("${LAYER[@]}")
 inputs="$(cd "$HERE/.." && { echo "$snapshot"; find "${layer[@]}" -type f -print0 | sort -z | xargs -0 sha256sum; } | sha256sum)"
 force=(-f)
@@ -95,7 +95,7 @@ if [[ "$FRESH" -eq 1 || "$(cat "$STATE/inputs" 2>/dev/null)" != "$inputs" ]]; th
 fi
 
 if [[ "$FAMILY" == redhat ]]; then
-    "$HERE/rpm/fetch.sh" "$IMAGE" "$STATE/pkgcache/rpms" "$STATE/repo" || die "the packages of packages.lock are not complete"
+    "$HERE/rpm/fetch.sh" "$IMAGE" "$STATE/pkgcache/rpms" "$STATE/repo" || die "the packages of $RPM_LOCK are not complete"
     EXTRA+=(--local-mirror="file://$STATE/repo")
     # mkosi doesn't use a local mirror for Rocky by itself, so it gets the list of repositories ready made.
     if grep -qx 'Distribution=rocky' "$IMAGE/mkosi.conf"; then
@@ -114,7 +114,7 @@ install -m 0644 "$NOTICES"/{NOTICE,LICENSE,THIRD-PARTY-NOTICES} "$STATE/in/notic
 echo "$inputs" > "$STATE/inputs"
 
 # The disk as it will ship, whatever put it together: no key, no password, no other login.
-[[ "$FAMILY" == redhat ]] && lists="$IMAGE/packages.lock" || lists="$(echo "$STATE"/cache/*.metadata.cache/lib/apt/lists)"
+[[ "$FAMILY" == redhat ]] && lists="$IMAGE/$RPM_LOCK" || lists="$(echo "$STATE"/cache/*.metadata.cache/lib/apt/lists)"
 rm -rf "$STATE/expect"; "$HERE/tools/expect.sh" "$STATE/expect" "$COVE_VERSION" "$FAMILY" "$IMAGE"
 python3 "$HERE/tools/image-check.py" --recipe "$IMAGE" --expect "$STATE/expect" --lists "$lists" --snapshot "$snapshot" \
     --snapshot-host "${SNAPSHOT_HOST:-}" --kernel-package "$KERNEL_PACKAGE" \

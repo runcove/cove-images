@@ -64,7 +64,7 @@ systemd-analyze time
 CHECK
 # From the build record, as is the version of systemd below.
 arm64=0
-[[ ! -e "$G/sources.json" ]] || arm64="$(python3 -c 'import json, sys; print(int(any(p["architecture"] == "arm64" for p in json.load(open(sys.argv[1]))["packages"])))' "$G/sources.json")"
+[[ ! -e "$G/sources.json" ]] || arm64="$(python3 -c 'import json, sys; print(int(any(p["architecture"] in ("arm64", "aarch64") for p in json.load(open(sys.argv[1]))["packages"])))' "$G/sources.json")"
 line=/dev/ttyS1 start="echo $(base64 -w0 "$work/check.sh") | base64 -d > /run/boot-check.sh"
 if [[ "$arm64" == 1 ]]; then
     # Without firmware an arm64 machine has no SMBIOS, and its command line holds 2048 characters: too few for
@@ -135,9 +135,10 @@ if [[ "$arm64" == 1 ]]; then
     machine=(qemu-system-aarch64 -M virt,gic-version=max -serial "file:$work/check"
         -device virtio-serial-pci -chardev stdio,id=console -device virtconsole,chardev=console)
     # What x86 gets by SMBIOS: the same credentials on the command line. The slower limit has a name with "~".
+    # An older systemd has them behind the initrd already.
+    [[ "$initrd" != "$G/initrd.img" ]] || options=" systemd.set_credential_binary=systemd.extra-unit.boot-check.service:$(grep -v '^#' "$work/unit" | base64 -w0)"
     units=()
-    options=" systemd.set_credential_binary=systemd.extra-unit.boot-check.service:$(grep -v '^#' "$work/unit" | base64 -w0)"
-    [[ ! -e "$work/slow" ]] || options+=" systemd.set_credential_binary=systemd.unit-dropin.dev-zram0.device~99-slow:$(base64 -w0 "$work/slow")"
+    [[ -z "$options" || ! -e "$work/slow" ]] || options+=" systemd.set_credential_binary=systemd.unit-dropin.dev-zram0.device~99-slow:$(base64 -w0 "$work/slow")"
     truncate -s %512 "$work/check.sh"
 fi
 append="$(cat "$G/boot_cmdline") systemd.wants=boot-check.service systemd.default_device_timeout_sec=600$options"
