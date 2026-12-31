@@ -93,3 +93,17 @@ ignore:
       name: oauthlib
       version: 3.3.1
       location: "**/usr/lib/python3.14/site-packages/oauthlib-3.3.1.dist-info/METADATA"
+  # Rocky's libcap has the repair: its list of changes names this hole, and its signed source package the patch. Red Hat
+  # repaired it twice, in Rocky Linux 10's version as 2.69-7.el10_1.1 and 2.69-7.el10_2.1, in 9's as 2.48-10.el9_7.1 and
+  # 2.48-10.el9_8.1, and grype knows only the second. Rocky kept the first.
+  # Since 2026-12-30, for Rocky Linux 9 since 2026-12-31; look again when Rocky has a newer libcap.
+  - vulnerability: CVE-2026-4878
+    package:
+      name: libcap
+      version: 2.69-7.el10_1.1
+      type: rpm
+  - vulnerability: CVE-2026-4878
+    package:
+      name: libcap
+      version: 2.48-10.el9_7.1
+      type: rpm

@@ -133,15 +133,15 @@ def rpm_packages(rpmdb, database, lock):
     return found, wrong
 
 
-def downloads(pins=PINS):
-    """What the pins name, which the build insists on (mkosi.prepare.chroot)."""
+def downloads(pins=PINS, own_pip=False):
+    """What the pins name, which the build insists on (mkosi.prepare.chroot). own_pip: pip is the system's package."""
     env = dict(line.split("=", 1) for line in (pins / "downloads.env").read_text().splitlines() if not line.startswith("#"))
     made = []
     for name in ("MISE", "UV", "PYTHON", "VAULT"):
         url = env[f"{name}_URL"]
         version = env.get(f"{name}_VERSION") or re.search(r"/v?(\d+(?:\.\d+)+)/", url)[1]
         made.append({"name": name.lower(), "version": version, "url": url, "sha256": env[f"{name}_SHA256"]})
-    for f in ("pip.txt", "uv-tools.txt"):
+    for f in ("uv-tools.txt",) if own_pip else ("pip.txt", "uv-tools.txt"):
         for name, version, sha in re.findall(r"^(\S+)==(\S+) --hash=sha256:(\S+)$", (pins / f).read_text(), re.M):
             made.append({"name": name, "version": version, "url": f"https://pypi.org/project/{name}/{version}/", "sha256": sha})
     for name, entries in tomllib.loads((pins / "mise.lock").read_text())["tools"].items():
@@ -173,7 +173,8 @@ def main():
     disk = image_check.Disk(args.image / "golden.raw").fs
     if args.lists.is_file():
         rpmdb, snapshot = image_check.rpmdb, args.snapshot
-        found, wrong = rpm_packages(rpmdb, image_check.tool("debugfs", "-R", f"cat {rpmdb.PATH}", disk), args.lists)
+        database = b"".join(image_check.tool("debugfs", "-R", f"cat {path}", disk) for path in rpmdb.PATHS)  # nothing for one that isn't there
+        found, wrong = rpm_packages(rpmdb, database, args.lists)
         kernels = [f"{p['version']}.{p['architecture']}" for p in found if p["name"] == "kernel-core"]
     else:
         status = image_check.tool("debugfs", "-R", "cat /var/lib/dpkg/status", disk).decode()
@@ -188,7 +189,7 @@ def main():
               "agent_version": args.agent_version, "agent_sha256": sha256(args.agent)}
     record |= {"kernel": "".join(kernels[:1]), "kernel_sha256": sha256(args.image / "vmlinuz"),
                "initrd_sha256": sha256(args.image / "initrd.img"), "rootfs_sha256": sha256(args.image / "golden.raw"),
-               "downloads": downloads(), "packages": found}
+               "downloads": downloads(own_pip=(args.recipe / "mkosi.images/slim/pip.conf").exists()), "packages": found}
     wrong += refusals(record, own_names())
     for reason in wrong:
         print(f"build-record: REFUSED: {reason}", file=sys.stderr)

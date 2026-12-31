@@ -194,7 +194,7 @@ jobs:
         run: |
           # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
           "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on high -o table
-      - name: Look up Debian's kernel, and whether grype knows Fedora
+      - name: Look up Debian's kernel, and whether grype knows Fedora and Rocky
         run: .github/scan-kernel.sh "$RUNNER_TEMP/bin/grype" "$STATE/tree"
       - name: Scan for secrets
         run: |

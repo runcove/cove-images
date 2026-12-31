@@ -2,8 +2,8 @@
 # scan-kernel.sh <grype> <tree>: look up the kernel of an unpacked Debian image in Debian's own data.
 # Debian signs its kernel in a package of its own (source linux-signed-amd64), which grype doesn't match with what Debian
 # publishes for `linux`. Both have the same version. Ubuntu's kernel is found by its package linux-modules-<version>.
-# Fedora's packages, the kernel among them, are in the image's own scan. Nothing found there is normal for new packages, so here
-# only one question: does grype know Fedora's repairs at all? It must, for a kernel that is far too old.
+# Fedora's and Rocky's packages, the kernel among them, are in the image's own scan. Nothing found there is normal for new packages, so here
+# only one question: does grype know their repairs at all? It must, for a kernel that is far too old.
 # Stops at a high or critical finding that has a fix, and when no kernel is found.
 set -euo pipefail
 grype="${1:?usage: scan-kernel.sh <grype> <tree>}" tree="${2:?usage: scan-kernel.sh <grype> <tree>}"
@@ -12,11 +12,11 @@ os="$(field ID) $(field VERSION_ID)"
 case "${os% *}" in
     debian) ;;
     ubuntu) echo "scan-kernel: ubuntu: the kernel is in the image's own scan"; exit 0 ;;
-    fedora)
-        old="$("$grype" "pkg:rpm/fedora/kernel-core@1.0-1?arch=x86_64&distro=fedora-${os#* }&upstream=kernel-1.0-1.src.rpm" -q -o json < /dev/null)"
+    fedora | rocky)
+        old="$("$grype" "pkg:rpm/${os% *}/kernel-core@1.0-1?arch=x86_64&distro=${os/ /-}&upstream=kernel-1.0-1.src.rpm" -q -o json < /dev/null)"
         known="$(jq '.matches | length' <<< "$old")"
-        [ "$known" -gt 0 ] || { echo "scan-kernel: nothing known of Fedora ${os#* }, so the image's own scan is blind" >&2; exit 1; }
-        echo "scan-kernel: fedora: $known repairs of the kernel known; it is in the image's own scan"; exit 0 ;;
+        [ "$known" -gt 0 ] || { echo "scan-kernel: nothing known of $os, so the image's own scan is blind" >&2; exit 1; }
+        echo "scan-kernel: ${os% *}: $known repairs of the kernel known; it is in the image's own scan"; exit 0 ;;
     *) echo "scan-kernel: '${os% *}': nobody has checked yet how its kernel can be looked up" >&2; exit 1 ;;
 esac
 versions="$(awk -v RS= -F'\n' '/^Package: linux-image-[0-9]/ && /\nStatus: install ok installed\n/ {

@@ -7,7 +7,8 @@ Usage: rpm-sources.py --image <name> [--record <sources.json>] <packages.tsv> --
 <packages.tsv> is an image's /usr/share/doc/cove-box/packages.tsv, or licences/<image>/packages.tsv. With --record,
 the list must name exactly the packages of that build record.
 
-Each source package comes from the release, its updates, or the build system, which also has older ones, and must be
+Each source package comes from the release, its updates, or the build system, which also has older ones (or from the
+places image.env names in REPOS and REPOS_LATER), and must be
 signed with the image's key (shared/rpm/check-signatures.sh, which needs rpm and gpg) and be the package its name says. Also
 fetched: the sources of the programs in program-sources.tsv. --size only adds up what the servers say. --out
 downloads: each source package into a folder of its own, and then sources.tsv, a line per file. A file that is there and
@@ -45,6 +46,9 @@ def addresses(env, name, version):
     version, release = version.rsplit("-", 1)
     file = f"{name}-{version}-{release}.src.rpm"
     tree = f"source/tree/Packages/{name[0].lower()}/{file}"
+    if "REPOS" in env:
+        return file, [urllib.parse.quote(repo.removesuffix("x86_64/os") + tree, safe=":/")
+                      for repo in f"{env['REPOS']} {env['REPOS_LATER']}".split()]
     return file, [urllib.parse.quote(url, safe=":/") for url in (
         f"{env['RELEASE_REPO'].removesuffix('x86_64/os')}{tree}", f"{env['UPDATES_REPO'].removesuffix('x86_64')}{tree}",
         f"{env['BUILD_SYSTEM']}/{name}/{version}/{release}/data/signed/{env['RPM_KEY_FINGERPRINT'][-8:].lower()}/src/{file}")]

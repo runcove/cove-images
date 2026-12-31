@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 PATH = "/usr/lib/sysimage/rpm/rpmdb.sqlite"
+PATHS = (PATH, "/var/lib/rpm/rpmdb.sqlite")  # the second is that of Rocky Linux 9
 TAGS = {1000: "name", 1001: "version", 1002: "release", 1003: "epoch", 1014: "licence", 1022: "arch", 1044: "source",
         1028: "sizes", 1030: "modes", 1035: "digests", 1037: "flags", 1116: "folder_of", 1117: "names", 1118: "folders", 5011: "digest_kind"}
 LICENCE_FILE = 1 << 7  # RPMFILE_LICENSE: what a package's %license names
@@ -70,7 +71,7 @@ def file_name(package):
 
 
 def unchanged(tree):
-    for package in packages(tree / PATH[1:]):
+    for package in packages(next(p for p in (tree / name[1:] for name in PATHS) if p.exists())):
         for name, mode, digest, _ in package["files"] if package["sha256"] else ():
             path = tree / name[1:]
             if mode & 0o170000 == 0o100000 and digest and path.is_file() and not path.is_symlink():

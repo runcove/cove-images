@@ -93,6 +93,11 @@ fi
 if [[ "$FAMILY" == redhat ]]; then
     "$HERE/rpm/fetch.sh" "$IMAGE" "$STATE/pkgcache/rpms" "$STATE/repo" || die "the packages of packages.lock are not complete"
     EXTRA+=(--local-mirror="file://$STATE/repo")
+    # mkosi doesn't use a local mirror for Rocky by itself, so it gets the list of repositories ready made.
+    if grep -qx 'Distribution=rocky' "$IMAGE/mkosi.conf"; then
+        printf '[lock]\nname=lock\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/%s\n' "$STATE/repo" "$RPM_KEY" > "$STATE/mkosi.repo"
+        EXTRA+=(--sandbox-tree="$STATE/mkosi.repo:/etc/yum.repos.d/mkosi.repo")
+    fi
 fi
 rm -rf "$STATE/in"; mkdir -p "$STATE/in/notices"
 install -m 0755 "$AGENT" "$STATE/in/cove-agent"
@@ -106,7 +111,7 @@ echo "$inputs" > "$STATE/inputs"
 
 # The disk as it will ship, whatever put it together: no key, no password, no other login.
 [[ "$FAMILY" == redhat ]] && lists="$IMAGE/packages.lock" || lists="$(echo "$STATE"/cache/*.metadata.cache/lib/apt/lists)"
-rm -rf "$STATE/expect"; "$HERE/tools/expect.sh" "$STATE/expect" "$COVE_VERSION" "$FAMILY"
+rm -rf "$STATE/expect"; "$HERE/tools/expect.sh" "$STATE/expect" "$COVE_VERSION" "$FAMILY" "$IMAGE"
 python3 "$HERE/tools/image-check.py" --recipe "$IMAGE" --expect "$STATE/expect" --lists "$lists" --snapshot "$snapshot" \
     --snapshot-host "${SNAPSHOT_HOST:-}" --kernel-package "$KERNEL_PACKAGE" \
     --notices "$STATE/in/notices" "$OUT/$IMG.raw" || die "the image was refused"

@@ -22,7 +22,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 PINS = HERE.parent / "shared/slim/pins"
-RPMDB = "usr/lib/sysimage/rpm/rpmdb.sqlite"
+RPMDBS = ("usr/lib/sysimage/rpm/rpmdb.sqlite", "var/lib/rpm/rpmdb.sqlite")  # as in shared/rpm/rpmdb.py
 BUILT_IN = HERE / "ubuntu-2604-slim/built-in-sources.tsv"
 
 
@@ -84,12 +84,12 @@ def rows(tree):
         sys.exit(f"list: built into a package, but not in built-in-sources.tsv: {', '.join(unknown)}")
 
 
-def rpm_rows(tree):
+def rpm_rows(database):
     """An RPM package names its licences itself, and all that its source package holds is in that one file."""
     sys.path.insert(0, str(HERE.parent / "shared/rpm"))
     sys.dont_write_bytecode = True
     import rpmdb
-    for p in rpmdb.packages(tree / RPMDB):
+    for p in rpmdb.packages(database):
         source, version, release = p["source"].removesuffix(".src.rpm").rsplit("-", 2)
         yield p["name"], p["version"], f"{source} {version}-{release}", p["licence"] or sys.exit(f"list: {p['name']} names no licence")
 
@@ -111,15 +111,15 @@ def main():
         tree = args.path
         if args.disk:
             tree = pathlib.Path(t)
-            for folder in ("usr/share", "var/lib/dpkg", "usr/lib/sysimage/rpm"):
+            for folder in ("usr/share", "var/lib/dpkg", "usr/lib/sysimage/rpm", "var/lib/rpm"):
                 (tree / folder).mkdir(parents=True)
             start = subprocess.run(["sfdisk", "-J", args.path], check=True, capture_output=True, text=True).stdout
             offset = int(re.search(r'"start": *(\d+)', start)[1]) * 512
-            for request in (f"rdump /usr/share/doc {tree}/usr/share", f"dump /var/lib/dpkg/status {tree}/var/lib/dpkg/status", f"dump /{RPMDB} {tree}/{RPMDB}"):
+            for request in (f"rdump /usr/share/doc {tree}/usr/share", f"dump /var/lib/dpkg/status {tree}/var/lib/dpkg/status", *(f"dump /{db} {tree}/{db}" for db in RPMDBS)):
                 subprocess.run(["debugfs", "-R", request, f"{args.path}?offset={offset}"], check=True, capture_output=True)
-        rpm = (tree / RPMDB).exists() and (tree / RPMDB).stat().st_size > 0
+        rpm = next((tree / db for db in RPMDBS if (tree / db).exists() and (tree / db).stat().st_size > 0), None)
         print("package\tversion\tsource package\tlicences named in its " + ("License field" if rpm else "copyright file"))
-        for row in sorted(rpm_rows(tree) if rpm else rows(tree)):
+        for row in sorted(rpm_rows(rpm) if rpm else rows(tree)):
             print("\t".join(row))
 
 

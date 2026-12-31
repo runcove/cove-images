@@ -5,10 +5,10 @@
 set -euo pipefail
 rpmdb="$(cd "$(dirname "$0")/.." && pwd)/shared/rpm/rpmdb.py"
 cd "${1:?usage: drop-package-files.sh <tree>}"
-[ -s var/lib/dpkg/status ] || [ -s usr/lib/sysimage/rpm/rpmdb.sqlite ] || { echo "drop-package-files: no disk with packages in $1" >&2; exit 1; }
+[ -s var/lib/dpkg/status ] || [ -s usr/lib/sysimage/rpm/rpmdb.sqlite ] || [ -s var/lib/rpm/rpmdb.sqlite ] || { echo "drop-package-files: no disk with packages in $1" >&2; exit 1; }
 shopt -s nullglob
 list="$(mktemp)"; trap 'rm -f "$list"' EXIT
-if [ -s usr/lib/sysimage/rpm/rpmdb.sqlite ]; then
+if [ ! -s var/lib/dpkg/status ]; then
     python3 "$rpmdb" --unchanged . > "$list"
 else
 # md5sum fails when any file differs or is missing, and both are normal here.

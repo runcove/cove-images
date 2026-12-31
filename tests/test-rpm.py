@@ -127,6 +127,17 @@ class Rpm(unittest.TestCase):
         self.assertEqual(out.splitlines()[0].split("\t")[3], "licences named in its License field")
         self.assertEqual(out.splitlines()[1], "a\t1-1\ta 1-1\tMIT AND BSD-3-Clause")
 
+    def test_the_older_place_of_the_database(self):
+        """Rocky Linux 9 has it in /var/lib/rpm."""
+        database(self.tree / rpmdb.PATHS[1][1:], blob("a", "1", "1", [("/usr/same", b"same", 0)]))
+        (self.tree / "usr").mkdir()
+        (self.tree / "usr/same").write_text("same")
+        (self.tree / "usr/own").write_text("own")
+        out = subprocess.run([ROOT / "licences/list.py", "--image", "rocky-9-slim", self.tree], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(out.splitlines()[1], "a\t1-1\ta 1-1\tMIT")
+        subprocess.run([ROOT / ".github/drop-package-files.sh", self.tree], check=True, capture_output=True)
+        self.assertEqual([p.name for p in (self.tree / "usr").iterdir() if p.is_file()], ["own"])
+
     def test_source_addresses(self):
         env = rpm_sources.settings("fedora-44-slim")
         file, urls = rpm_sources.addresses(env, "gcc", "16.2.1-3.fc44")
@@ -134,6 +145,12 @@ class Rpm(unittest.TestCase):
         self.assertTrue(urls[0].endswith("/releases/44/Everything/source/tree/Packages/g/" + file), urls)
         self.assertTrue(urls[1].endswith("/updates/44/Everything/source/tree/Packages/g/" + file), urls)
         self.assertTrue(urls[2].endswith("/packages/gcc/16.2.1/3.fc44/data/signed/6d9f90a6/src/" + file), urls)
+
+    def test_source_addresses_of_named_places(self):
+        file, urls = rpm_sources.addresses(rpm_sources.settings("rocky-10-slim"), "Judy", "1.0.5-38.el10")
+        self.assertEqual(file, "Judy-1.0.5-38.el10.src.rpm")
+        self.assertEqual([u.split("/rocky/10.3/")[1] for u in urls], [f"{r}/source/tree/Packages/j/{file}" for r in ("BaseOS", "AppStream")] * 2)
+        self.assertEqual([u.split("/")[3] for u in urls], ["pub", "pub", "vault", "vault"])
 
 
 if __name__ == "__main__":
