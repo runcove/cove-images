@@ -69,6 +69,7 @@ expect writable-folder 1 "'/home' can be written by everybody" 'chmod 777 home'
 M=usr/lib/modules/7.0.0-1-generic
 expect zfs-module 1 'zfs.ko.zst'"' is a kernel module of ZFS" "mkdir -p $M/ubuntu/dkms/zfs; echo m > $M/ubuntu/dkms/zfs/zfs.ko.zst"
 expect spl-module 1 'spl.ko'"' is a kernel module of ZFS" "mkdir -p $M/updates; echo m > $M/updates/spl.ko"
+expect mkosi-ssh 1 "SSH units of mkosi's own" 'mkdir -p usr/lib/systemd/system-preset; echo x > usr/lib/systemd/system-preset/80-mkosi-ssh.preset'
 expect other-modules 0 'image-check: ok' "mkdir -p $M/kernel; echo m | tee $M/kernel/hfsplus.ko.zst > $M/kernel/line-display.ko.zst"
 expect console-gone 1 'cove-console.service is not the file' 'rm etc/systemd/system/cove-console.service'
 expect console-off 1 'cove-console.service is not a link' 'rm etc/systemd/system/sysinit.target.wants/cove-console.service'

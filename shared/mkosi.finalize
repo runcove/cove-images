@@ -37,13 +37,18 @@ for f in etc/resolv.conf etc/ssh/sshd_config.d/00-cove-hardening.conf; do
     install -D -m 0644 "$SRCDIR/shared/last/$f" "$BUILDROOT/$f"
 done
 # systemd-sysusers rewrites these root:root; PAM's helper reads them as group shadow.
+if [[ "${FAMILY:-debian}" == debian ]]; then
 gid="$(awk -F: '$1 == "shadow" {print $3}' "$E/group")"
 chown "0:${gid:?no shadow group}" "$E"/{shadow,gshadow}{,-}
+fi
 
 # The initrd dracut wrote for the image's one kernel, beside the disk: the same pair as in /boot.
 kernels=("$BUILDROOT"/usr/lib/modules/*/)
 [[ ${#kernels[@]} -eq 1 ]] || { echo "expected one kernel, found: ${kernels[*]}" >&2; exit 1; }
 k="$(basename "${kernels[0]}")"
-[[ -s "$BUILDROOT/boot/initrd.img-$k" && -s "$BUILDROOT/boot/vmlinuz-$k" ]] \
+initrd="initrd.img-$k"; [[ "${FAMILY:-debian}" == debian ]] || initrd="initramfs-$k.img"
+[[ -s "$BUILDROOT/boot/$initrd" && -s "$BUILDROOT/boot/vmlinuz-$k" ]] \
     || { echo "no kernel and initrd pair for $k in /boot" >&2; exit 1; }
-install -m 0644 "$BUILDROOT/boot/initrd.img-$k" "$OUTPUTDIR/$IMAGE_ID.initrd"
+install -m 0644 "$BUILDROOT/boot/$initrd" "$OUTPUTDIR/$IMAGE_ID.initrd"
+# Last, when every file is there.
+[[ "${FAMILY:-debian}" == debian ]] || . "$SRCDIR/shared/rpm/finish.sh"

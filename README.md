@@ -1,7 +1,7 @@
 # Cove images
 
-The recipes of the Ubuntu 26.04 and Debian 13 images for [cove](https://runcove.dev) VMs: a small one ("slim") and
-a large one of each. The small ones are out, [the large ones not yet](#the-large-images).
+The recipes of the Ubuntu 26.04, Ubuntu 24.04, Debian 13, Debian 12 and Fedora 44 images for [cove](https://runcove.dev) VMs: a
+small one ("slim") of each, and [a large one](#the-large-images) of Ubuntu 26.04 and Debian 13.
 
 An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
 the system's base, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
@@ -17,6 +17,15 @@ Ubuntu 26.04, small. It is cove's own image based on Ubuntu, not one of Canonica
 **State:** out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2604-slim`. Anybody can fetch it without a login. All dates and
 checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2604-slim).
 
+### `cove-ubuntu-2404-slim`
+
+Ubuntu 24.04, small, for those who need this older release: its own kernel (6.8), Python 3.12 and OpenSSH 9.6. It is cove's
+own image based on Ubuntu, not one of Canonical's. Ubuntu repairs the release until spring 2029. That promise is for its
+packages from *main*. Those from *universe*, such as neovim, are repaired less reliably.
+
+**State:** out, for x86-64: `ghcr.io/runcove/cove-ubuntu-2404-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2404-slim).
+
 ### `cove-debian-13-slim`
 
 **Debian** 13, small, with Debian's normal kernel. It is cove's own image based on Debian. It is not part of Debian,
@@ -29,10 +38,35 @@ repaired by then, and [a VM needs regular updates](#updates).
 **State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-slim`. Anybody can fetch it without a login. All dates and
 checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-slim).
 
-### Both small images
+### `cove-debian-12-slim`
+
+**Debian** 12, small, for those who need this older release: its own kernel (6.1), Python 3.11 and OpenSSH 9.2. It is cove's
+own image based on Debian. It is not part of Debian, and not made or endorsed by the Debian project.
+
+**Debian's security team no longer looks after this release.** Since June 2026 another group does,
+[Debian LTS](https://wiki.debian.org/LTS), until 30 June 2028. Its repairs come through the same address as before, which the
+image has. It leaves minor weaknesses open, and it has given up on some packages, none of which is in this image. Debian
+brings out no more collected updates (12.15 of July 2026 was the last). So more known weaknesses stay in than in Debian 13.
+Take Debian 13 unless something of yours needs Debian 12.
+
+**State:** out, for x86-64: `ghcr.io/runcove/cove-debian-12-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-debian-12-slim).
+
+### `cove-fedora-44-slim`
+
+**Fedora Linux** 44, small, with Fedora's normal kernel and SELinux switched on ("enforcing"). It is based on Fedora, not made or
+endorsed by the Fedora Project.
+
+It contains the newest packages of the day its list, `fedora-44-slim/packages.lock`, was made. Each new image has a newer list,
+and [a VM needs regular updates](#updates).
+
+**State:** out, for x86-64: `ghcr.io/runcove/cove-fedora-44-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-fedora-44-slim).
+
+### All small images
 
 - The public address has `cove-` in front. Inside, and in cove, the name goes without it: `ubuntu-2604-slim`.
-- They have the same tools and settings. Their packages differ where Ubuntu and Debian do.
+- They have the same tools and settings. Their packages differ where the systems do.
 - One program in them is [not open source](LICENCES.md#hashicorp-vault-is-not-open-source).
 - **A VM asks Cloudflare's public name servers, `1.1.1.1` and `1.0.0.1`,** when the settings of its cove server name none.
   To use others for all VMs, set `dns_servers = ["<address>"]` under `[network]` in the server's `cove.toml`. For one VM, change
@@ -46,7 +80,7 @@ See also [What isn't there yet](#what-isnt-there-yet).
 `cove-debian-13-large` and `cove-ubuntu-2604-large` are the small images with more on top. Like those, they are cove's own,
 based on Debian and Ubuntu, and not made, approved or endorsed by either.
 
-**State:** not out yet: they wait for the next version of the desktop's viewer, `cove.3`. They will be for x86-64 only.
+**State:** not out yet. Their recipes are here, and the images follow.
 
 | | Debian 13, large | Ubuntu 26.04, large |
 |---|---|---|
@@ -106,13 +140,14 @@ On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/sub
         --agent agent/cove-agent --agent-version <x.y.z> --agent-notices agent \
         --cove-version <x.y.z> --state <folder>
 
-- **`<image>`** is the name of a folder here: `ubuntu-2604-slim` or `debian-13-slim`.
+- **`<image>`** is the name of a folder here: `ubuntu-2604-slim`, `ubuntu-2404-slim`, `debian-13-slim`, `debian-12-slim` or `fedora-44-slim`.
 - **`--agent` is cove's guest agent, only from a published cove release.** `shared/tools/agent.sh` gets it, with that
   release's `NOTICE`, `LICENSE` and `THIRD-PARTY-NOTICES`, from the addresses or the folder in `agent.env`, and
   compares every checksum. The agent runs as root in every VM.
 - [mkosi](https://github.com/systemd/mkosi) 27.1 (commit `ecf7f5702bb2052b7a69cab3fe7d37bc3b9ad77b`) must be on `PATH`.
 - Other tools: apt, dpkg, the archive's keyring (`ubuntu-keyring` or `debian-archive-keyring`; Ubuntu and Debian have both), systemd-repart, e2fsprogs, cpio, fdisk, python3-pefile,
-  and Python 3.14 with numpy to pack the image (`--no-layout` leaves that out).
+  and Python 3.14 with numpy to pack the image (`--no-layout` leaves that out). For Fedora, instead of the first three: curl, dnf5,
+  rpm, gpg and createrepo-c.
 - **The machine's host name must have at least 8 letters.** The finished disk is searched for it, and refused if it is there.
 
 The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
@@ -120,6 +155,8 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | Path | What it is |
 |---|---|
 | `<image>/` | what is the image's own: its archive and date (`mkosi.conf`), its packages (`mkosi.images/slim/`), its name |
+| `fedora-44-slim/packages.lock` | every package of Fedora's image, with its version and checksum. `shared/rpm/lock.sh fedora-44-slim` writes it anew, with the newest versions |
+| `shared/rpm/` | what is different for a system with RPM packages |
 | `shared/slim/` | the downloads, on top of the packages; both are kept between builds |
 | `shared/mkosi.conf`, `mkosi.extra/`, `mkosi.postinst.chroot`, `mkosi.finalize` | configuration, on top of the packages |
 | `shared/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
@@ -128,7 +165,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `<image>/image.env` | what the shared scripts need to know about the image: its name, which is also the folder's, its system, its kernel package, and the description, licences and source that a registry shows |
 | `shared/agent.env` | the guest agent to build with: version, and folder or address and checksum of each file |
 | `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
-| `licences/sources.py` | downloads the source package of every package in an image, checked against the archive's signature |
+| `licences/sources.py` | downloads the source package of every package in an image, checked against the archive's signature; `licences/rpm-sources.py` does it for Fedora |
 | `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
 | `.github/changed.sh` | says which images a change is for; only those are built |
 | `tests/` | the start test (`boot-test.sh`), and tests of the scripts |
@@ -137,6 +174,8 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 
 - **Ubuntu's or Debian's packages:** `Snapshot=` in the image's `mkosi.conf` fixes the archive at one moment, and apt checks every package
   against the archive's key.
+- **Fedora's packages:** Fedora has no archive with dates, so `packages.lock` names every package with its sha256. The build takes
+  exactly those, from Fedora's servers, and checks each against Fedora's key.
 - **Everything else** (mise and its tools, uv, Python, pip, Vault): `shared/slim/pins/` has one version and one
   sha256 each, and the build stops on any other bytes. `shared/tools/update-pins.py` moves them to the newest
   releases that are at least three days old.
@@ -145,9 +184,14 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 ## Updates
 
 **A VM made from one of these images does not update itself.** The system's automatic updates are switched off, and nothing
-takes their place. Run `sudo apt update && sudo apt full-upgrade` in it regularly.
+takes their place. Run `sudo apt update && sudo apt full-upgrade` in it regularly, or in Fedora `sudo dnf upgrade`.
 
-That doesn't reach the programs that aren't packages of Ubuntu or Debian:
+**In Ubuntu 24.04, one more command after each new kernel,** before the VM is stopped. Its normal kernel keeps the module for
+compressed swap in a package of its own, which no update brings. Without it the VM has no swap after its next start:
+
+    sudo apt install "linux-modules-extra-$(ls -v /usr/lib/modules | tail -n 1)"
+
+That doesn't reach the programs that aren't packages of Ubuntu, Debian or Fedora:
 
 - **mise and its tools:** `sudo mise self-update && sudo mise upgrade`. It takes only releases that are at least three
   days old.
@@ -168,15 +212,14 @@ With [cosign](https://github.com/sigstore/cosign) 3:
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
         --certificate-identity https://github.com/<owner>/<repository>/.github/workflows/publish.yml@refs/heads/main
 
-Take the owner and repository from the address of this page, not from an image's description. `<name>` is
-`cove-ubuntu-2604-slim` or `cove-debian-13-slim`. Always use the checksum: a label can be moved.
+Take the owner and repository from the address of this page, not from an image's description. `<name>` is the image's name
+above, for instance `cove-ubuntu-2604-slim`. Always use the checksum: a label can be moved.
 
-The large images will be signed by another file: for them, `publish-large.yml` takes the place of `publish.yml` in the line above.
+The large images are signed by another file: for them, `publish-large.yml` takes the place of `publish.yml` in the line above.
 
 ## What isn't there yet
 
 - A cove release that fetches these images from the registry.
-- The [large images](#the-large-images) in the registry. Their recipe is here.
 - Images for ARM, and other distributions.
 - A build that gives the same bytes on every machine.
 
@@ -195,3 +238,5 @@ vendor's paid versions. [LICENCES.md](LICENCES.md#hashicorp-vault-is-not-open-so
 
 **Debian** is a registered trademark owned by Software in the Public Interest, Inc. This project is not affiliated with
 Debian, and not made or endorsed by the Debian project.
+
+**Fedora** is a trademark of Red Hat, Inc. The Fedora image is based on Fedora, not made or endorsed by the Fedora Project.
