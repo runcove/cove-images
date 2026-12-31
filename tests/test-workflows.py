@@ -31,13 +31,67 @@ def wrong(folders, publish):
         out.append(f"build jobs: {sorted(there)}")
     for f in folders:
         if (job := jobs.get(f"build-{f}")) and job != {
-                "needs": "images", "if": f"contains(fromJSON(needs.images.outputs.images), '{f}')",
-                "uses": "./.github/workflows/build.yml", "with": {"image": f}, "permissions": {"contents": "read"}}:
+                "needs": ["images", "versions"], "if": "!cancelled() && needs.images.result == 'success' && "
+                "contains(fromJSON('[\"success\", \"skipped\"]'), needs.versions.result) && " f"contains(fromJSON(needs.images.outputs.images), '{f}')",
+                "uses": "./.github/workflows/build.yml", "permissions": {"contents": "read"}, "with": {
+                    "image": f, "versions": "${{ needs.versions.outputs.sha256 }}",
+                    "compare": f"${{{{ !contains(fromJSON(needs.images.outputs.changed), '{f}') }}}}"}}:
             out.append(f"build-{f} is not like the others")
-    for name, before in (("ready", ["images"]), *((name, ["ready", *LAST[:n]]) for n, name in enumerate(LAST))):
+    for name, before in (("ready", ["images"]), *((name, ["ready", "versions", *LAST[:n]]) for n, name in enumerate(LAST))):
         if set(jobs[name]["needs"]) != {*before, *builds}:
             out.append(f"{name} waits for {jobs[name]['needs']}")
     return out
+
+
+
+def text_of(name):
+    lines = (ROOT / f".github/workflows/{name}.yml").read_text()
+    return lines[lines.index("\non:\n"):]
+
+
+AFTER = """  # The end of a run of publish.yml: a loaded image is built on the newest small one.
+  workflow_run: # zizmor: ignore[dangerous-triggers] the job "images" says which runs count, and nothing is taken from one
+    workflows: [publish]
+    types: [completed]
+    branches: [main]
+"""
+COUNTS = """    # By the file's path, as any workflow can take the name; and of this repository, started by a push or the schedule.
+    if: >-
+      vars.PUBLISH_LARGE == 'yes' && github.event.workflow_run.path == '.github/workflows/publish.yml' &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["push", "schedule"]'), github.event.workflow_run.event)
+"""
+LATEST = """      - name: Move "latest"
+        # Last of all, so whoever looks at it finds a signed image. Never back to an older one.
+        env:
+          DIGEST: ${{ needs[format('build-{0}', matrix.image)].outputs.digest }}
+          VERSION: ${{ needs[format('build-{0}', matrix.image)].outputs.version }}
+          FOLDER: ${{ matrix.image }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          image="ghcr.io/${OWNER,,}/cove-$FOLDER"
+          newest="$("$RUNNER_TEMP/oras" repo tags "$image" | grep -xE '[0-9]{4}-[0-9]{2}-[0-9]{2}(\\.[0-9]+)?' | sort -V | tail -n 1)"
+          [ "$newest" = "$VERSION" ] || { echo "$newest is newer"; exit 0; }
+          "$RUNNER_TEMP/oras" tag "$image@$DIGEST" latest
+"""
+
+
+def as_large(same):
+    """publish.yml's text as publish-large.yml has it."""
+    # An image without a large version is left out: its job, its places in `needs` and in IMAGES.
+    for image in sorted(set(FOLDERS) - {name.replace("-loaded", "-slim") for name in LARGE}):
+        for gone in (rf"  build-{image}:\n(?:    .*\n)+\n", rf"      - build-{image}\n", rf"(?<=[ ]){image} "):
+            same, count = re.subn(gone, "", same)
+            assert count, (image, gone)
+    start, end = same.index("  push:\n"), same.index("\npermissions: {}\n")
+    same = same[:start] + AFTER + same[end:]
+    for old, new in (("-slim", "-loaded"), ("PUBLISH_AND_SIGN", "PUBLISH_LARGE"), ("/build.yml", "/build-large.yml"), ("/publish.yml@", "/publish-large.yml@"),
+                     ("group: publish\n", "group: publish-large\n"), ("changed.sh --published", "changed.sh --large --published"),
+                     ("Which images changed\n", "Which large images changed\n" + COUNTS), ("SIDE: slim\n", "SIDE: large\n"),
+                     ("github.event_name ==", "github.event.workflow_run.event =="), ("timeout-minutes: 30\n", "timeout-minutes: 60\n")):
+        assert old in same, old
+        same = same.replace(old, new)
+    return same + LATEST
 
 
 class Workflows(unittest.TestCase):
@@ -86,7 +140,7 @@ class Workflows(unittest.TestCase):
         self.assertEqual(set(flow[True]), {"pull_request", "workflow_dispatch", "workflow_call"})
         for step in flow["jobs"]["build"]["steps"]:
             if "upload-artifact" in step.get("uses", "") or step.get("id") == "result":
-                self.assertEqual(step["if"], "github.event_name == 'push'")
+                self.assertEqual(step["if"], "github.event_name == 'workflow_run'")
         self.assertEqual(flow[True]["workflow_dispatch"]["inputs"]["image"]["options"], LARGE)
         text = (ROOT / ".github/workflows/build-large.yml").read_text()
         for word in ("secrets.", "github.token", "docker push", "podman push", "actions/cache"):
@@ -97,7 +151,7 @@ class Workflows(unittest.TestCase):
         steps = flow["jobs"]["build"]["steps"]
         self.assertTrue(all("timeout-minutes" in s for s in steps if "run" in s))
         # The room is looked at after the clean-up and before the first download, and too little of it ends the job.
-        first = next(s["run"] for s in steps if "run" in s)
+        first = next(s["run"] for s in steps if s.get("name") == "Build machine")
         self.assertLess(first.index("sudo rm -rf"), first.index("df --output"))
         self.assertLess(first.index("df --output"), first.index("pip"))
         check = "\n".join(l for l in first.splitlines() if l.startswith(("free=", '[ "$free"')))
@@ -119,14 +173,75 @@ class Workflows(unittest.TestCase):
             self.assertTrue(leaves and at < min(leaves), name)
         self.assertIn(f"--hostname {FLOWS['build-large']['jobs']['build']['env']['BUILD_CONTAINER']} ", (ROOT / "shared/large/layer.sh").read_text())
 
-    def test_only_a_push_to_main_publishes(self):
-        self.assertEqual(FLOWS["publish"][True], {"push": {"branches": ["main"]}})  # YAML 1.1 reads "on" as true
+    def test_who_can_start_what(self):
+        """Never workflow_call: any repository could then sign with these files' names."""
+        on = FLOWS["publish"][True]  # YAML 1.1 reads "on" as true
+        self.assertEqual((set(on), on["push"], len(on["schedule"])), ({"push", "schedule"}, {"branches": ["main"]}, 1))
+        self.assertEqual(FLOWS["publish-large"][True], {"workflow_run": {"workflows": ["publish"], "types": ["completed"], "branches": ["main"]}})
+        first = FLOWS["publish-large"]["jobs"]["images"]["if"]
+        for part in ("workflow_run.path == '.github/workflows/publish.yml'", "head_branch == 'main'", "head_repository.full_name == github.repository",
+                     """contains(fromJSON('["push", "schedule"]'), github.event.workflow_run.event)"""):
+            self.assertIn(part, first)
+        self.assertNotIn("||", first)
+
+    def test_the_versions_on_their_way(self):
+        """Whoever takes the file compares it with the output of the job that made it, before anything else."""
+        for name in ("build", "build-large"):
+            for job in ("build", "build-arm64"):
+                if job in FLOWS[name]["jobs"]:
+                    steps = FLOWS[name]["jobs"][job]["steps"]
+                    at = next(i for i, s in enumerate(steps) if s.get("name") == "Take them")
+                    self.assertEqual(steps[at]["env"], {"VERSIONS": "${{ inputs.versions }}"})
+                    self.assertLess(steps[at]["run"].index("sha256sum -c"), steps[at]["run"].index("bundle.py take"))
+                    self.assertEqual([s.get("uses", "").split("@")[0] for s in steps[:at]], ["actions/checkout", "actions/download-artifact"])
+        for name in ("publish", "publish-large"):
+            jobs = FLOWS[name]["jobs"]
+            self.assertEqual(jobs["versions"]["permissions"], {"contents": "read"})
+            for job in ("publish", "sign"):
+                step = next(s for s in jobs[job]["steps"] if "run" in s)
+                self.assertEqual(step["env"]["VERSIONS"], "${{ needs.versions.outputs.sha256 }}")
+            self.assertLess(step["run"].index("recipe_commit == $commit"), step["run"].index('cosign" sign'))
+            copy = next(s["run"] for s in jobs["publish"]["steps"] if "run" in s)
+            self.assertLess(copy.index("versions.tar\" | sha256sum -c"), copy.index('oras" push'))
+
+    def test_what_is_not_from_these_versions_is_not_signed(self):
+        run = next(s["run"] for s in FLOWS["publish"]["jobs"]["sign"]["steps"] if "run" in s)
+        part = run[run.index("basic="):run.index("# What is signed says")]
+        sha = lambda text: "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+        def signs(*records, broken=False, versions="v" * 64):
+            """Does the check let an image through whose halves have these records?"""
+            with tempfile.TemporaryDirectory() as t:
+                store, halves = pathlib.Path(t) / "store", []
+                store.mkdir()
+                def put(value):
+                    text = json.dumps(value)
+                    (store / sha(text)).write_text(text + ("x" if broken else ""))
+                    return sha(text)
+                for record in records:
+                    halves.append({"digest": put({"config": {"digest": put({"sources": record})}})})
+                digest = put({"manifests": halves})
+                fake = f"""curl() {{ local out=/dev/stdout url="${{*: -1}}"; while [ $# -gt 0 ]; do [ "$1" != -o ] || out="$2"; shift; done
+                    case "$url" in *token*) echo '{{"token":"t"}}' > "$out" ;; *) cat "{store}/${{url##*/}}" > "$out" ;; esac; }}"""
+                return subprocess.run(["bash", "-eo", "pipefail", "-c", f"{fake}\nname=cove-x-1\n{part}\n: signs"], check=False, capture_output=True, env={
+                    "PATH": os.environ["PATH"], "RUNNER_TEMP": t, "OWNER": "o", "TOKEN": "t", "DIGEST": digest, "GITHUB_SHA": "c" * 40, "VERSIONS": versions}).returncode == 0
+        good = {"recipe_commit": "c" * 40, "versions_sha256": "v" * 64}
+        self.assertTrue(signs(good))
+        self.assertTrue(signs(good, good))
+        self.assertTrue(signs({"recipe_commit": "c" * 40}, versions=""))
+        for halves in ([good, good | {"versions_sha256": "w" * 64}], [good | {"recipe_commit": "d" * 40}], [good | {"recipe_commit": "c" * 40 + "+changes"}],
+                       [{"recipe_commit": "c" * 40}], []):
+            self.assertFalse(signs(*halves), halves)
+        self.assertFalse(signs(good, versions=""))
+        self.assertFalse(signs(good, broken=True))
+
+    def test_only_main_publishes_and_at_night_only_with_its_switch(self):
         for name in LAST:
             job = FLOWS["publish"]["jobs"][name]
             self.assertEqual(job["if"].split(" && "), [
                 "!cancelled()", "needs.ready.result == 'success'", "needs.ready.outputs.images != '[]'",
-                *(f"needs.{before}.result == 'success'" for before in LAST[:LAST.index(name)]), "vars.PUBLISH_AND_SIGN == 'yes'",
-                "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "!github.event.repository.private"], name)
+                *(f"needs.{before}.result != 'skipped'" for before in LAST[:LAST.index(name)]), "vars.PUBLISH_AND_SIGN == 'yes'",
+                "(github.event_name == 'push' || vars.PUBLISH_NIGHTLY == 'yes')", "github.ref == 'refs/heads/main'",
+                "github.event.repository.visibility == 'public'"], name)
             # Nothing of the repository runs in a job that may write, and each looks at the name first.
             self.assertFalse([s for s in job["steps"] if "actions/checkout" in s.get("uses", "")], name)
             run = next(s["run"] for s in job["steps"] if "run" in s)
@@ -144,11 +259,12 @@ class Workflows(unittest.TestCase):
             a, b, c = all_images[:3]
             for wanted, results, good in (
                     ([a, b, c], {a: "success", b: "failure", c: "success"}, [a, c]), ([a, b], {a: "cancelled", b: "success"}, [b]),
-                    ([a], {a: "skipped"}, []), ([a, b], {a: "success"}, [a]), ([], {}, []),
+                    # One in which nothing is new.
+                    ([a, b], {a: "success same", b: "success"}, [b]), ([a], {a: "skipped"}, []), ([a, b], {a: "success"}, [a]), ([], {}, []),
                     # A build that nobody asked for does not go on either.
                     ([a], {a: "success", b: "success"}, [a])):
                 needs = {"images": {"result": "success", "outputs": {"images": json.dumps(wanted)}},
-                         **{f"build-{i}": {"result": r, "outputs": {}} for i, r in results.items()}}
+                         **{f"build-{i}": {"result": r.split()[0], "outputs": {"same": "true"} if " " in r else {"same": ""}} for i, r in results.items()}}
                 with tempfile.NamedTemporaryFile("r") as out:
                     run = ["bash", "-eo", "pipefail", "-c", jobs["ready"]["steps"][0]["run"]]
                     subprocess.run(run, check=True, capture_output=True,
@@ -156,23 +272,8 @@ class Workflows(unittest.TestCase):
                     self.assertEqual(json.loads(out.read().removeprefix("images=")), good, results)
 
     def test_the_large_ones_are_published_the_same_way(self):
-        """publish-large.yml is publish.yml with the large images, their switch and their signer, and nothing else."""
-        def text(name):
-            lines = (ROOT / f".github/workflows/{name}.yml").read_text()
-            return lines[lines.index("\non:\n"):]
-        same = text("publish")
-        # An image without a large version is left out: its job, its places in `needs` and in IMAGES.
-        for image in sorted(set(FOLDERS) - {name.replace("-loaded", "-slim") for name in LARGE}):
-            for gone in (rf"  build-{image}:\n(?:    .*\n)+\n", rf"      - build-{image}\n", rf"(?<=[ ]){image} "):
-                same, count = re.subn(gone, "", same)
-                self.assertTrue(count, (image, gone))
-        for old, new in (("-slim", "-loaded"), ("PUBLISH_AND_SIGN", "PUBLISH_LARGE"), ("/build.yml", "/build-large.yml"), ("/publish.yml@", "/publish-large.yml@"),
-                         ("group: publish\n", "group: publish-large\n"), ("changed.sh --published", "changed.sh --large --published"),
-                         ("Which images changed\n", "Which large images changed\n    if: vars.PUBLISH_LARGE == 'yes'\n"),
-                         ("timeout-minutes: 30\n", "timeout-minutes: 60\n")):
-            self.assertIn(old, same)
-            same = same.replace(old, new)
-        self.assertEqual(text("publish-large"), same)
+        """publish-large.yml is publish.yml with the large images, their switch, their signer, their trigger and `latest`, and nothing else."""
+        self.assertEqual(text_of("publish-large"), as_large(text_of("publish")))
         self.assertEqual(sorted(FLOWS["publish-large"]["env"]["IMAGES"].split()), LARGE)
 
     def test_the_two_required_checks(self):
@@ -208,7 +309,7 @@ class Workflows(unittest.TestCase):
         self.assertTrue(both)
         for job in ("build", "build-arm64"):
             text = yaml.safe_dump(jobs[job])
-            self.assertEqual([k for k in jobs[job]["outputs"] if k not in ("digest", "version")], both, job)
+            self.assertEqual([k for k in jobs[job]["outputs"] if k not in ("digest", "version", "same")], both, job)
             for word in ("secrets.", "github.token", "docker push", "id-token"):
                 self.assertNotIn(word, text, job)
         # Nothing of the repository runs where the halves are joined: no checkout, and only these two actions.

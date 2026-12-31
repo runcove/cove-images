@@ -5,11 +5,13 @@
 # It runs as an ordinary user, who needs a range in /etc/subuid and /etc/subgid.
 #
 #   build.sh <image> --agent <cove-agent> --agent-version <x.y.z> --agent-notices <folder>
-#            --cove-version <x.y.z> --state <folder> [--fresh] [--no-layout] [-- <mkosi arguments>]
+#            --cove-version <x.y.z> --state <folder> [--versions <file>] [--fresh] [--no-layout] [-- <mkosi arguments>]
 #
 # <image>: the name of its folder beside this one, such as ubuntu-2604-slim.
 # --agent: cove's guest agent, only from a published release of cove. --agent-notices: the
 # NOTICE, LICENSE and THIRD-PARTY-NOTICES of that release.
+# --versions: the file of a night's versions (night/bundle.py), which must be in this checkout already. The image names it,
+# and its date and label come from it instead of from the commit.
 # <state> holds mkosi's caches and the output, so a second run is quick. --fresh builds the
 # package layer again, and so does a change to it. There is no option for an SSH key: cove keeps
 # the keys an image came with, so an image has none.
@@ -22,7 +24,7 @@ log() { echo "build: $(date +%H:%M:%S) $*"; }
 NAME="${1:-}"; [[ $# -eq 0 ]] || shift
 [[ "$NAME" =~ ^[a-z0-9-]+$ && -s "$HERE/../$NAME/image.env" ]] || die "the first argument must be the name of an image's folder"
 IMAGE="$(cd "$HERE/../$NAME" && pwd)"
-AGENT="" AGENT_VERSION="" NOTICES="" COVE_VERSION="" STATE="" FRESH=0 LAYOUT=1 EXTRA=()
+AGENT="" AGENT_VERSION="" NOTICES="" COVE_VERSION="" STATE="" VERSIONS="" FRESH=0 LAYOUT=1 EXTRA=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --agent) AGENT="${2:?}"; shift 2 ;;
@@ -30,6 +32,7 @@ while [[ $# -gt 0 ]]; do
         --agent-notices) NOTICES="${2:?}"; shift 2 ;;
         --cove-version) COVE_VERSION="${2:?}"; shift 2 ;;
         --state) STATE="${2:?}"; shift 2 ;;
+        --versions) VERSIONS="${2:?}"; shift 2 ;;
         --fresh) FRESH=1; shift ;;
         --no-layout) LAYOUT=0; shift ;;
         --) shift; EXTRA=("$@"); break ;;
@@ -71,15 +74,22 @@ if [[ -d "$IMAGE/mkosi.sandbox" ]] && other="$(grep -rh '^URIs:' "$IMAGE/mkosi.s
     die "mkosi.sandbox in $NAME has a source that is not the archive of $snapshot: $other"
 fi
 
-# File times come from the commit, unless given.
+# File times come from the night's versions or else the commit, unless given.
+versions="" epoch="" night=""
+if [[ -n "$VERSIONS" ]]; then
+    said="$(python3 "$HERE/night/bundle.py" check "$VERSIONS")" || die "this checkout is not the commit with $VERSIONS"
+    read -r versions epoch night <<< "$said"
+fi
 g=(git -c safe.directory="*" -C "$HERE")
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$("${g[@]}" log -1 --format=%ct)}"
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-${epoch:-$("${g[@]}" log -1 --format=%ct)}}"
 day="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%d)"
 commit="$("${g[@]}" rev-parse HEAD)"
 # The label: the day, and from the second commit of main on that day also a number: 2027-01-31.2
 number="$("${g[@]}" log --first-parent --format=%ct | awk -v d="$((SOURCE_DATE_EPOCH / 86400))" 'int($1 / 86400) == d { n++ } END { print n + 0 }')"
 label="$day"; [[ "$number" -le 1 ]] || label+=".$number"
-[[ -z "$("${g[@]}" status --porcelain -- "$HERE" "$IMAGE")" ]] || commit+="+changes"
+if [[ -n "$VERSIONS" ]]; then label="$night"
+elif [[ -n "$("${g[@]}" status --porcelain -- "$HERE" "$IMAGE")" ]]; then commit+="+changes"; fi
+pins="$(python3 "$HERE/night/bundle.py" pins "$([[ "$ARCH" == amd64 ]] && echo slim || echo "$ARCH")")"
 
 # mkosi's cache knows the package list and the prepare script; this knows the rest of the layer.
 layer=(shared/{slim,mkosi.sandbox} "$NAME/mkosi.images")
@@ -131,7 +141,7 @@ else install -m 0644 "$OUT/$IMG.vmlinuz" "$G/vmlinuz"; fi
 install -m 0644 "$OUT/$IMG.initrd" "$G/initrd.img"
 install -m 0644 "$CMDLINE" "$G/boot_cmdline"
 python3 "$HERE/tools/build-record.py" --arch "$ARCH" --recipe "$IMAGE" --image "$G" --lists "$lists" --agent "$AGENT" --agent-version "$AGENT_VERSION" \
-    --recipe-commit "$commit" --mkosi "$MKOSI_VERSION" \
+    --recipe-commit "$commit" --versions-sha256 "$versions" --pins-sha256 "$pins" --mkosi "$MKOSI_VERSION" \
     --snapshot-host "${SNAPSHOT_HOST:-}" --snapshot "$snapshot" --kernel-form "$KERNEL_FORM" > "$G/sources.json" || die "no build record, so no image"
 log "image: $G"; ls -ls "$G"
 [[ "$LAYOUT" -eq 1 ]] || exit 0

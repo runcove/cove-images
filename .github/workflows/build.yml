@@ -18,10 +18,21 @@ on:
         description: The image to build, by its folder's name
         type: string
         required: true
+      versions:
+        description: The sha256 of the night's versions, the file in the artifact "versions"; empty for the pins of the commit
+        type: string
+        default: ""
+      compare:
+        description: Say whether the image is the same as the published one
+        type: boolean
+        default: false
     outputs:
       digest:
         description: The checksum of the finished image (its index)
         value: ${{ jobs.join.outputs.digest || jobs.build.outputs.digest }}
+      same:
+        description: It is true when nothing in the image is new, compared with the published one
+        value: ${{ jobs.build.outputs.same == 'true' && (jobs.images.outputs.arm64 == '[]' || jobs.build-arm64.outputs.same == 'true') }}
       version:
         description: The image's date label
         value: ${{ jobs.build.outputs.version }}
@@ -85,6 +96,7 @@ jobs:
           python3 tests/test-libraries.py
           python3 tests/test-workflows.py
           python3 tests/test-rpm.py
+          python3 tests/test-night.py
           tests/test-changed.sh
           tests/test-scan-kernel.sh
           tests/test-check-public.sh
@@ -139,6 +151,7 @@ jobs:
     outputs:
       digest: ${{ steps.result.outputs.digest }}
       version: ${{ steps.result.outputs.version }}
+      same: ${{ steps.same.outputs.same }}
       # For "join". One for each image that is built for both, as the jobs of a matrix write into the same outputs.
       debian-12-slim: ${{ steps.result.outputs.debian-12-slim }}
       debian-13-slim: ${{ steps.result.outputs.debian-13-slim }}
@@ -158,6 +171,21 @@ jobs:
           persist-credentials: false
           # Every commit: the date label counts those of one day.
           fetch-depth: 0
+      - name: The night's versions
+        if: inputs.versions != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: versions
+          path: ${{ runner.temp }}/versions
+      - name: Take them
+        if: inputs.versions != ''
+        env:
+          VERSIONS: ${{ inputs.versions }}
+        run: |
+          # Another job could have replaced the file on its way. The checksum came as an output of the job that made it.
+          echo "$VERSIONS  $RUNNER_TEMP/versions/versions.tar" | sha256sum -c -
+          # bundle.py lets nothing in but dates, pins and package lists.
+          python3 shared/night/bundle.py take "$RUNNER_TEMP/versions/versions.tar"
       - name: The guest agent, from a published cove release
         run: shared/tools/agent.sh "$RUNNER_TEMP/agent"
       - name: Build machine
@@ -181,13 +209,17 @@ jobs:
           path: /mnt/state/pkgcache
           key: packages-${{ matrix.image }}-${{ hashFiles(format('{0}/**/mkosi.conf', matrix.image), format('{0}/*.lock', matrix.image)) }}
       - name: Build
+        env:
+          VERSIONS: ${{ inputs.versions }}
         run: |
           . shared/agent.env
+          mount=() versions=()
+          if [ -n "$VERSIONS" ]; then mount=(-v "$RUNNER_TEMP/versions:/versions:ro") versions=(--versions /versions/versions.tar); fi
           # --privileged: mkosi makes namespaces and loop-free mounts of its own. The container is
           # thrown away with the machine, and this job holds no secret and no right to write.
           docker run --rm --privileged --hostname "$BUILD_CONTAINER" -v "$PWD:/repo:ro" -v "$STATE:/state" \
-            -v "$RUNNER_TEMP/agent:/agent:ro" builder \
-            /repo/shared/build.sh "$IMAGE" --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
+            -v "$RUNNER_TEMP/agent:/agent:ro" "${mount[@]}" builder \
+            /repo/shared/build.sh "$IMAGE" "${versions[@]}" --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
             --agent-notices /agent --cove-version "$COVE_VERSION" --state /state
           sudo chown -R "$(id -u):$(id -g)" "$STATE/image" "$STATE/layout" "$STATE/digest" "$STATE/pkgcache"
           df -h "$STATE"
@@ -225,7 +257,9 @@ jobs:
       - name: Scan for vulnerabilities
         run: |
           # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
-          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on high -o table
+          # One whose day has come doesn't count any more.
+          python3 shared/night/exceptions.py .grype.yaml "$RUNNER_TEMP/exceptions.yaml"
+          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high -o table
       - name: Look up Debian's kernel, and whether grype knows Fedora and Rocky
         run: .github/scan-kernel.sh "$RUNNER_TEMP/bin/grype" "$STATE/tree"
       - name: Scan for secrets
@@ -242,6 +276,18 @@ jobs:
           if grep -rlF -e "$RUNNER_TEMP" -e "$(hostname)" -e "$BUILD_CONTAINER" "$STATE/tree" "$STATE/image/sources.json"; then
             echo "::error::the image names the machine it was built on"; exit 1
           fi
+      - name: Is anything in it new
+        id: same
+        if: inputs.compare
+        env:
+          ARCH: amd64
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          .github/cosign.sh "$RUNNER_TEMP/cosign"
+          COSIGN="$RUNNER_TEMP/cosign" python3 shared/night/published.py record "$OWNER" "$IMAGE" "$RUNNER_TEMP/published.json"
+          same=false
+          if python3 shared/night/bundle.py same "$RUNNER_TEMP/published.json" "$STATE/image/sources.json"; then same=true; fi
+          echo "same=$same" | tee -a "$GITHUB_OUTPUT"
       - name: Result
         id: result
         env:
@@ -265,7 +311,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: Keep the packages for pull requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.versions == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /mnt/state/pkgcache
@@ -285,6 +331,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      same: ${{ steps.same.outputs.same }}
       debian-12-slim: ${{ steps.result.outputs.debian-12-slim }}
       debian-13-slim: ${{ steps.result.outputs.debian-13-slim }}
       fedora-44-slim: ${{ steps.result.outputs.fedora-44-slim }}
@@ -303,6 +350,21 @@ jobs:
           persist-credentials: false
           # Every commit: the date label counts those of one day.
           fetch-depth: 0
+      - name: The night's versions
+        if: inputs.versions != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: versions
+          path: ${{ runner.temp }}/versions
+      - name: Take them
+        if: inputs.versions != ''
+        env:
+          VERSIONS: ${{ inputs.versions }}
+        run: |
+          # Another job could have replaced the file on its way. The checksum came as an output of the job that made it.
+          echo "$VERSIONS  $RUNNER_TEMP/versions/versions.tar" | sha256sum -c -
+          # bundle.py lets nothing in but dates, pins and package lists.
+          python3 shared/night/bundle.py take "$RUNNER_TEMP/versions/versions.tar"
       - name: The guest agent, from a published cove release
         run: shared/tools/agent.sh "$RUNNER_TEMP/agent"
       - name: Build machine
@@ -317,14 +379,18 @@ jobs:
           [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
           docker build -q -t builder -f .github/builder/Containerfile .github/builder
       - name: Build
+        env:
+          VERSIONS: ${{ inputs.versions }}
         run: |
           . shared/agent.env
+          mount=() versions=()
+          if [ -n "$VERSIONS" ]; then mount=(-v "$RUNNER_TEMP/versions:/versions:ro") versions=(--versions /versions/versions.tar); fi
           while sleep 5; do df --output=avail -BM "$STATE" | tr -dc '0-9\n' | tail -n 1; done > "$RUNNER_TEMP/free" &
           # --privileged: mkosi makes namespaces and loop-free mounts of its own. The container is
           # thrown away with the machine, and this job holds no secret and no right to write.
           docker run --rm --privileged --hostname "$BUILD_CONTAINER" -v "$PWD:/repo:ro" -v "$STATE:/state" \
-            -v "$RUNNER_TEMP/agent:/agent:ro" builder \
-            /repo/shared/build.sh "$IMAGE" --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
+            -v "$RUNNER_TEMP/agent:/agent:ro" "${mount[@]}" builder \
+            /repo/shared/build.sh "$IMAGE" "${versions[@]}" --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
             --agent-notices /agent --cove-version "$COVE_VERSION" --state /state
           sudo chown -R "$(id -u):$(id -g)" "$STATE/image" "$STATE/layout" "$STATE/digest"
           kill %1
@@ -354,7 +420,9 @@ jobs:
       - name: Scan for vulnerabilities
         run: |
           # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
-          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on high -o table
+          # One whose day has come doesn't count any more.
+          python3 shared/night/exceptions.py .grype.yaml "$RUNNER_TEMP/exceptions.yaml"
+          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high -o table
       - name: Look up Debian's kernel, and whether grype knows Fedora and Rocky
         run: .github/scan-kernel.sh "$RUNNER_TEMP/bin/grype" "$STATE/tree"
       - name: Scan for secrets
@@ -371,6 +439,18 @@ jobs:
           if grep -rlF -e "$RUNNER_TEMP" -e "$(hostname)" -e "$BUILD_CONTAINER" "$STATE/tree" "$STATE/image/sources.json"; then
             echo "::error::the image names the machine it was built on"; exit 1
           fi
+      - name: Is anything in it new
+        id: same
+        if: inputs.compare
+        env:
+          ARCH: arm64
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          .github/cosign.sh "$RUNNER_TEMP/cosign"
+          COSIGN="$RUNNER_TEMP/cosign" python3 shared/night/published.py record "$OWNER" "$IMAGE" "$RUNNER_TEMP/published.json"
+          same=false
+          if python3 shared/night/bundle.py same "$RUNNER_TEMP/published.json" "$STATE/image/sources.json"; then same=true; fi
+          echo "same=$same" | tee -a "$GITHUB_OUTPUT"
       - name: Result
         id: result
         run: |
