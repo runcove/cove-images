@@ -98,6 +98,8 @@ for home in /root /etc/skel /home/*; do
         "$home/.local/share/atuin/history.db" "$home/.local/share/atuin/history.db-shm" \
         "$home/.local/share/atuin/history.db-wal"
 done
+# Packages for vim have it note their manuals when they are installed, without a home folder.
+rm -f /.viminfo
 # Every ~/.ssh: root's, new users', and that of each account and each folder under /home.
 awk -F: '{ print ($6 == "" ? "/" : $6) }' /etc/passwd | while IFS= read -r home; do
     if [ -d "$home/.ssh" ]; then rm -rf "$home/.ssh"; fi

@@ -120,7 +120,7 @@ STUB
     # Every right is root's inside this user's own namespace, none is the machine's. The tasks
     # expect what root has in a VM: their browser checks read other processes' namespaces.
     podman run -d --name "$NAME" --security-opt label=disable --security-opt seccomp=unconfined \
-        --systemd=always --cap-add ALL --security-opt unmask=ALL --shm-size 2g --hostname image-build \
+        --systemd=always --cap-add ALL --security-opt unmask=ALL --shm-size 2g --hostname cove-image-build-container \
         -p 127.0.0.1::22 \
         -v "$RUN/key.pub:/root/.ssh/authorized_keys" -v "$RUN/host:/etc/ssh/ssh_host_ed25519_key" \
         -v "$RUN/agent:/usr/local/bin/cove-agent" -v "$RUN/sysctl:/usr/local/sbin/sysctl:ro" \
