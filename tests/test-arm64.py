@@ -3,6 +3,7 @@
 import base64
 import gzip
 import importlib.util
+import json
 import pathlib
 import re
 import struct
@@ -116,13 +117,15 @@ class Arm64(unittest.TestCase):
             seen = {}
             both = SHARED / "boot_cmdline", SHARED / "arm64/boot_cmdline"
             for name, arch, systemd, cmdline in (("amd64", "amd64", 259, both[0]), ("arm64", "arm64", 259, both[1]),
-                                                 ("rpm", "aarch64", 257, both[1]), ("older", "aarch64", 252, both[1])):
+                                                 ("rpm", "aarch64", 257, both[1]), ("older", "aarch64", 252, both[1]),
+                                                 ("loaded", None, 259, both[0])):  # whose record names no package's type
                 image = tmp / name
                 image.mkdir()
                 for f in ("golden.raw", "vmlinuz", "initrd.img"):
                     (image / f).write_text(f)
                 (image / "boot_cmdline").write_bytes(cmdline.read_bytes())
-                (image / "sources.json").write_text(f'{{"packages": [{{"name": "systemd", "version": "{systemd}", "architecture": "{arch}"}}]}}')
+                package = {"name": "systemd", "version": str(systemd)} | ({"architecture": arch} if arch else {})
+                (image / "sources.json").write_text(json.dumps({"packages": [package]}))
                 done = subprocess.run([ROOT / "tests/boot-test.sh", image, "9"], check=True, capture_output=True, text=True,
                                       env={"PATH": f"{t}/bin:/usr/bin:/bin", "COVE_VERSION": "1.2.3", "SEEN": f"{t}/seen"})
                 self.assertRegex(done.stdout, r"^boot-test: the processor is (real, by KVM|emulated); at most 9 seconds\n")
@@ -130,6 +133,7 @@ class Arm64(unittest.TestCase):
             x86, arm = seen["amd64"], seen["arm64"]
             self.assertEqual((x86[:3], arm[:3]), (["qemu-system-x86_64", "-M", "q35"], ["qemu-system-aarch64", "-M", "virt,gic-version=max"]))
             self.assertIn("-smbios", x86)
+            self.assertEqual(seen["loaded"][:3], x86[:3])
             self.assertNotIn("-smbios", arm)
             self.assertEqual((x86.count("-drive"), arm.count("-drive")), (1, 2))
             self.assertLess(len(arm[arm.index("-append") + 1]), 2048)

@@ -64,7 +64,7 @@ systemd-analyze time
 CHECK
 # From the build record, as is the version of systemd below.
 arm64=0
-[[ ! -e "$G/sources.json" ]] || arm64="$(python3 -c 'import json, sys; print(int(any(p["architecture"] in ("arm64", "aarch64") for p in json.load(open(sys.argv[1]))["packages"])))' "$G/sources.json")"
+[[ ! -e "$G/sources.json" ]] || arm64="$(python3 -c 'import json, sys; print(int(any(p.get("architecture") in ("arm64", "aarch64") for p in json.load(open(sys.argv[1]))["packages"])))' "$G/sources.json")"
 line=/dev/ttyS1 start="echo $(base64 -w0 "$work/check.sh") | base64 -d > /run/boot-check.sh"
 if [[ "$arm64" == 1 ]]; then
     # Without firmware an arm64 machine has no SMBIOS, and its command line holds 2048 characters: too few for

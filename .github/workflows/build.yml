@@ -170,7 +170,8 @@ jobs:
           [ "$free" -ge 20 ] || { echo "::error::only $free GB free, 20 needed"; exit 1; }
           # The start test uses KVM where the machine has it.
           [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
-          docker build -q -t builder -f .github/builder/Containerfile .github/builder
+          docker build -t builder -f .github/builder/Containerfile .github/builder > "$RUNNER_TEMP/builder.log" 2>&1 \
+            || { cat "$RUNNER_TEMP/builder.log"; exit 1; }
       # Downloaded packages only, and only for a pull request: what a published image is made of
       # never comes from a cache. Only main writes it (below), and apt checks it again.
       - name: Packages from main's cache
@@ -308,7 +309,8 @@ jobs:
           echo "arm64, \`$IMAGE\`: free at the start: $(df --output=avail -BM "$STATE" | tail -n 1)" >> "$GITHUB_STEP_SUMMARY"
           # The start test uses KVM where the machine has it.
           [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
-          docker build -q -t builder -f .github/builder/Containerfile .github/builder
+          docker build -t builder -f .github/builder/Containerfile .github/builder > "$RUNNER_TEMP/builder.log" 2>&1 \
+            || { cat "$RUNNER_TEMP/builder.log"; exit 1; }
       - name: Build
         run: |
           . shared/agent.env
