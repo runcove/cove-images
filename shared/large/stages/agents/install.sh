@@ -59,6 +59,7 @@ for f in "$F"/pins/*.env; do n="$(basename "$f" .env)"; [[ ! -e "/usr/local/bin/
 ln -s "$F/first-call" /usr/local/bin/first-call
 # Claude Code is in the image, as its maker publishes it: first-call fetches it here as it fetches the others later,
 # with the same checksum and signature, to the place for every user. The command stays the same link.
+# Later root brings it up to date with first-call --renew claude.
 "$F/first-call" --get claude; rm /opt/cove/first-call/claude/lock
 install -m 0644 "$RUN/first-call/cove-first-call.service" /etc/systemd/system/ # not switched on
 # The desktop's menu entry "Web Browser" asks for x-www-browser. Any browser's package has a higher number and wins.

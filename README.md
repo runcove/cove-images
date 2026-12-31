@@ -177,6 +177,9 @@ has each one's maker, address, check and terms.
 does so under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance), with an account or key of their own. These
 images are cove's; Anthropic did not make them and does not endorse them.
 
+It doesn't update itself. In a VM that you keep, `sudo first-call --renew claude` fetches Anthropic's current stable version for every
+user. [More about that](shared/large/AGENTS-AND-BROWSERS.md#in-the-image).
+
 ### Not there at all
 
 - **Aider:** its newest release (0.86.2, February 2026) pins Python libraries with known weaknesses. It comes back once a
@@ -195,7 +198,8 @@ Everything else is scanned, and a serious weakness that has a repair stops the b
 
 ### How they are built
 
-`shared/large/fetch-base.sh` fetches the published small image and checks its signature. `shared/large/layer.sh` puts the stages in
+`shared/large/fetch-base.sh` fetches the published small image and checks its signature. For an image of your own on
+top of a loaded one, `BASE_WORKFLOW=publish-large.yml` in its `image.env` names the workflow that signs those. `shared/large/layer.sh` puts the stages in
 `shared/large/stages/` on top, in a container and without root (for Fedora with the packages that `fedora-44-loaded/packages.lock` names;
 `shared/large/lock-rpm.sh` renews it), and `shared/large/pack.sh` packs the result.
 [build-large.yml](.github/workflows/build-large.yml) has the exact commands. Every download has its version and checksum in

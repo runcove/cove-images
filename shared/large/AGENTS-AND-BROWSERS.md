@@ -14,7 +14,17 @@ pi 1.12.0 (MIT). In `/usr/share/doc/cove-agents/` are:
 **Claude Code 2.1.352** is in the image too, and it isn't open source: whoever uses it accepts
 [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance). It is the unchanged file from `downloads.claude.ai`, checked by its
 SHA-256 and Anthropic's signature when the image is built, in `/opt/cove/first-call/claude` for every user. Everybody signs in with an account or key of
-their own. It does not update itself, because a new image brings the new version. Anthropic did not make these images and does not endorse them.
+their own. Anthropic did not make these images and does not endorse them.
+
+**A newer Claude Code:** it does not update itself. A new image brings a newer one, and in a VM that you keep, root fetches it for every user:
+
+    sudo first-call --renew claude
+
+- It takes the version that Anthropic calls "stable", as soon as Anthropic does. The version and the checksum come from Anthropic's
+  manifest of that release, whose signature must be by the key with the fingerprint in [claude.env](stages/agents/first-call/claude.env).
+- A version older than the one in the VM is refused, also when it is rightly signed.
+- The new version has to start and say its version before it takes the old one's place. If anything goes wrong, the old one stays.
+- Sessions that are open go on with the old version, which stays until the next `--renew`. New ones start the new version.
 
 Codex also brings its own copies of Bubblewrap (LGPL-2.0-or-later) and, for its voice mode, of GLib, GStreamer and libintl (LGPL-2.1-or-later) as
 separate files. Their texts and the addresses of their sources are in its folder under `/opt/cove/agents/npm`, in `codex-resources/voice`;
@@ -39,7 +49,7 @@ The command is there. Its first call says what it fetches, from where and under 
   them to whatever that user puts there, and so end the limit for everybody. So a user's first call has root fetch the
   browser, for every user, through a sudo rule for exactly these three commands. Where sudo is refused, it says what root has to run.
 - **Newer versions:** Firefox updates itself in a user's own copy; root's shared copy doesn't, and root renews it with `first-call --renew firefox`.
-  All others stay at the version in the table, Chromium without any security updates, until a new image brings newer ones or
+  The others in the table stay at the version there, Chromium without any security updates, until a new image brings newer ones or
   somebody installs one in its maker's own way. For a browser that is, as root, `apt install ./google-chrome-stable_current_amd64.deb` with
   [Google's package](https://www.google.com/chrome/), or [Mozilla's archive](https://www.mozilla.org/firefox/all/) unpacked to `/opt/firefox`.
   Ubuntu's own profiles know both places.
