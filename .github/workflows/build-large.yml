@@ -26,6 +26,9 @@ on:
       version:
         description: The date label
         value: ${{ jobs.build.outputs.version }}
+      types:
+        description: The processor types in it, as the signature names them
+        value: amd64
 
 permissions: {}
 

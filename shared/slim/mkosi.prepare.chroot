@@ -12,8 +12,10 @@ retry() { local i; for i in 1 2 3; do "$@" && return 0; sleep $((i * 5)); done; 
 PINS="$SRCDIR/shared/slim/pins"
 # shellcheck source=/dev/null
 . "$PINS/choices.env"
+# The files made for one processor type; every version is the same on both.
+OWN="$PINS"; [[ "$(uname -m)" != aarch64 ]] || OWN="$SRCDIR/shared/arm64/pins"
 # shellcheck source=/dev/null
-. "$PINS/downloads.env"
+. "$OWN/downloads.env"
 tmp="$(mktemp -d)" && [ -e "$tmp" ] || { echo "mkosi.prepare: mktemp failed" >&2; exit 1; }
 fetch() { # <url> <sha256> <file>
     retry curl -fsSL --proto =https --proto-redir =https -o "$3" "$1"
@@ -33,7 +35,7 @@ fetch "$MISE_URL" "$MISE_SHA256" "$tmp/mise"
 install -m 0755 "$tmp/mise" /usr/local/bin/mise
 # The lock is there for these installs only: with it, mise takes the locked URL and checksum or
 # fails. A VM's own `mise upgrade` works as usual.
-install -m 0644 "$PINS/mise.lock" /etc/mise/mise.lock
+install -m 0644 "$OWN/mise.lock" /etc/mise/mise.lock
 export MISE_LOCKFILE=1 MISE_LOCKED=1
 mkdir -p "$MISE_DATA_DIR"
 failed=""
@@ -60,7 +62,7 @@ export UV_TOOL_DIR=/opt/cove/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_I
 mkdir -p "$UV_TOOL_DIR" "$UV_PYTHON_INSTALL_DIR"
 # uv carries the checksum of each Python it installs; the pins say which one that is.
 retry uv python install -q 3.12
-[[ -d "$UV_PYTHON_INSTALL_DIR/cpython-$PYTHON_VERSION-linux-x86_64-gnu" ]] || { echo "uv did not install the pinned Python $PYTHON_VERSION" >&2; exit 1; }
+[[ -d "$UV_PYTHON_INSTALL_DIR/cpython-$PYTHON_VERSION-linux-$(uname -m)-gnu" ]] || { echo "uv did not install the pinned Python $PYTHON_VERSION" >&2; exit 1; }
 PIP_CONFIG_FILE=/dev/null retry pip3 download -q --require-hashes --no-deps --only-binary :all: -d "$tmp/wheels" -r "$PINS/uv-tools.txt"
 for tool in $UV_TOOLS; do
     # From the checked wheel, offline, so a dependency without a pin fails here. The receipt
@@ -87,5 +89,5 @@ while IFS=$'\t' read -r name file sha url; do
 done < "$PINS/licences.tsv"
 install -m 0644 "$PINS/licences.tsv" "$D/licences.tsv"
 # The texts of the libraries inside the Go and Rust programs (licences/libraries.py).
-install -m 0644 "$PINS/libraries.txt.xz" "$D/libraries.txt.xz"
+install -m 0644 "$OWN/libraries.txt.xz" "$D/libraries.txt.xz"
 rm -rf "$tmp" /root/.cache

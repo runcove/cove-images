@@ -17,7 +17,8 @@
 # `needs` of the last three, and in IMAGES below. tests/test-workflows.py looks for all of them.
 #
 # What is pushed and signed is an OCI index: a list with one entry per processor type. It has
-# amd64 only today; another type becomes a further entry of the same index, with one signature.
+# amd64, and with the switch PUBLISH_ARM64 (see build.yml) also arm64 for the images that are built for both: a
+# further entry of the same index, with one signature that names both types.
 # The address that others rely on is <registry>/<name>@sha256:<checksum of the index>. They also
 # check that this file signed it, so its name must stay.
 #
@@ -189,6 +190,7 @@ jobs:
       - name: Copy
         env:
           DIGEST: ${{ needs[format('build-{0}', matrix.image)].outputs.digest }}
+          TYPES: ${{ needs[format('build-{0}', matrix.image)].outputs.types }}
           VERSION: ${{ needs[format('build-{0}', matrix.image)].outputs.version }}
           FOLDER: ${{ matrix.image }}
           OWNER: ${{ github.repository_owner }}
@@ -199,6 +201,7 @@ jobs:
           [[ "$FOLDER" =~ ^[a-z0-9-]+$ && " $IMAGES " == *" $FOLDER "* ]]
           image="ghcr.io/${OWNER,,}/cove-$FOLDER"
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
+          [[ "$TYPES" == amd64 || "$TYPES" == amd64+arm64 ]]
           curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/oras.tar.gz" "$ORAS"
           echo "$ORAS_SHA256  $RUNNER_TEMP/oras.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
@@ -210,7 +213,8 @@ jobs:
           fi
           "$RUNNER_TEMP/oras" cp --from-oci-layout "layout@$DIGEST" "$image@$DIGEST"
           "$RUNNER_TEMP/oras" manifest fetch "$image@$DIGEST" \
-            | jq -e '.mediaType == "application/vnd.oci.image.index.v1+json" and (.manifests | length) >= 1' > /dev/null
+            | jq -e --arg types "$TYPES" '.mediaType == "application/vnd.oci.image.index.v1+json"
+              and ([.manifests[].platform.architecture] | sort | join("+")) == $types' > /dev/null
 
   sign:
     name: Sign ${{ matrix.image }}
@@ -246,6 +250,7 @@ jobs:
           DIGEST: ${{ needs[format('build-{0}', matrix.image)].outputs.digest }}
           FOLDER: ${{ matrix.image }}
           VERSION: ${{ needs[format('build-{0}', matrix.image)].outputs.version }}
+          TYPES: ${{ needs[format('build-{0}', matrix.image)].outputs.types }}
           COSIGN: https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
           COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish.yml@refs/heads/main
@@ -255,15 +260,16 @@ jobs:
           [[ "$FOLDER" =~ ^[a-z0-9-]+$ && " $IMAGES " == *" $FOLDER "* ]]
           name="cove-$FOLDER" image="ghcr.io/${OWNER,,}/cove-$FOLDER"
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
+          [[ "$TYPES" == amd64 || "$TYPES" == amd64+arm64 ]]
           curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/cosign" "$COSIGN"
           echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum -c -
           chmod 0755 "$RUNNER_TEMP/cosign"
           "$RUNNER_TEMP/cosign" login ghcr.io -u "$OWNER" --password-stdin <<< "$TOKEN"
-          # What is signed says what it is: name, date and processor type.
+          # What is signed says what it is: name, date and processor types.
           "$RUNNER_TEMP/cosign" sign --yes --bundle "$RUNNER_TEMP/signature.json" \
-            -a name="$name" -a version="$VERSION" -a arch=amd64 "$image@$DIGEST"
+            -a name="$name" -a version="$VERSION" -a arch="$TYPES" "$image@$DIGEST"
           "$RUNNER_TEMP/cosign" verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity "$IDENTITY" -a name="$name" -a version="$VERSION" -a arch=amd64 "$image@$DIGEST" > /dev/null
+            --certificate-identity "$IDENTITY" -a name="$name" -a version="$VERSION" -a arch="$TYPES" "$image@$DIGEST" > /dev/null
           echo "$image@$DIGEST"
           echo "Signed: \`$image@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
