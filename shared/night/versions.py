@@ -432,7 +432,7 @@ def rpm_list(image, side, args, note):
                 raise ValueError("the new list is not whole")
         except Exception as e: # pylint: disable=broad-except
             lock.write_text(old)
-            note["held"].append({"tool": f"the packages of {image.name}", "stays": "the list it had", "refused": "", "why": f"{type(e).__name__}: {str(e)[:300]}"})
+            note["held"].append({"tool": f"the packages of {image.name}{' (arm64)' if 'arm64' in lock.name else ''}", "stays": "the list it had", "refused": "", "why": f"{type(e).__name__}: {str(e)[:300]}"})
             continue
         if new.split("\n", 1)[1] == old.split("\n", 1)[1]:
             lock.write_text(old)
