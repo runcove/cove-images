@@ -133,6 +133,35 @@ class Arm64(unittest.TestCase):
                 ki.unpacked(bad)
 
 
+    def test_the_loaded_images_vm_test(self):
+        """test-large-vm.sh starts the machine that the kernel is for; again a stand-in for qemu says that every check passed."""
+        with tempfile.TemporaryDirectory() as t:
+            tmp, seen = pathlib.Path(t), {}
+            (tmp / "bin").mkdir()
+            for name in ("x86_64", "aarch64"):
+                (tmp / f"bin/qemu-system-{name}").write_text(
+                    '#!/bin/bash\nprintf "%s\\n" "${0##*/}" "$@" > "$SEEN"\nfor a; do [[ "$a" != file:* ]] || echo "VM-CHECKS: PASS (1)" > "${a#file:}"; done\n')
+                (tmp / f"bin/qemu-system-{name}").chmod(0o755)
+            for name, kernel, systemd in (("x86", b"MZ" * 40, 259), ("arm", IMAGE, 259), ("older", IMAGE, 252)):
+                image = tmp / name
+                image.mkdir()
+                for f, data in (("golden.raw", b"disk"), ("vmlinuz", kernel), ("initrd.img", b"initrd"), ("vm-checks", b"true # x\n"), ("boot_cmdline", b"root=/dev/vda1\n"),
+                                ("sources.json", b'{"packages": [{"name": "systemd", "version": "%d"}]}' % systemd)):
+                    (image / f).write_bytes(data)
+                subprocess.run([ROOT / "tests/test-large-vm.sh", image, "9"], check=True, capture_output=True, env={"PATH": f"{t}/bin:/usr/bin:/bin", "SEEN": f"{t}/seen"})
+                seen[name] = (tmp / "seen").read_text().splitlines()
+            self.assertEqual([seen[n][0] for n in ("x86", "arm", "older")], ["qemu-system-x86_64"] + ["qemu-system-aarch64"] * 2)
+            unit = lambda text: base64.b64decode(re.search("vm-checks.service[=:]([A-Za-z0-9+/=]+)", text)[1]).decode()
+            line = {n: a[a.index("-append") + 1] for n, a in seen.items()}
+            self.assertIn("file:/dev/ttyS1", unit(next(a for a in seen["x86"] if a.startswith("type=11"))))
+            self.assertIn("file:/dev/ttyAMA0", unit(line["arm"]))
+            self.assertNotIn("-smbios", seen["arm"])
+            for name in ("x86", "older"):
+                self.assertNotIn("set_credential_binary", line[name])
+            self.assertLess(len(line["arm"]), 1900)
+            self.assertEqual(seen["arm"][seen["arm"].index("-initrd") + 1], str(tmp / "arm/initrd.img"))
+            self.assertNotEqual(seen["older"][seen["older"].index("-initrd") + 1], str(tmp / "older/initrd.img"))
+
     def test_the_start_test(self):
         """Which machine it starts, and with what, by a stand-in for qemu that says every check passed."""
         with tempfile.TemporaryDirectory() as t:

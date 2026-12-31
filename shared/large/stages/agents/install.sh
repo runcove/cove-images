@@ -92,7 +92,8 @@ echo '{"$schema":"https://opencode.ai/config.json","autoupdate":false}' > /etc/o
 
 # The licence texts of the parts: each npm package's own, and a file with those of the libraries that are
 # built into the programs or whose package has none (../../agent-libraries.py wrote it).
-install -m 0644 "$PINS/agents/libraries.txt.xz" "$doc/libraries.txt.xz"
+libraries="$PINS/agents/libraries.txt.xz"; [[ "$CPU" != aarch64 ]] || libraries="$PINS/agents/arm64/libraries.txt.xz"
+install -m 0644 "$libraries" "$doc/libraries.txt.xz"
 python3 -I "$RUN/parts.py" "$m" "$doc" > "$doc/parts.tsv"
 chown -R -h root:root "$A" "$doc" /usr/local/lib/agent-browser /usr/local/lib/agent-desktop
 find "$A" ! -type l -perm /022 -exec chmod go-w {} +

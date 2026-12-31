@@ -3,6 +3,7 @@
 
 Usage: libraries.py --work <folder>     write pins/libraries.txt.xz (needs the network, cargo and go)
        libraries.py --check             does that file fit the pins? The build runs this first
+       with --arm64: the same for pins/arm64/libraries.txt.xz, the file of the arm64 images
 
 licences/libraries.py does the work, as for the base's programs, and says how. This adds the runtimes' own list of
 programs. What is neither Go nor Rust has the licence files its makers keep: see OTHERS. The programs' own licences
@@ -50,7 +51,7 @@ _source_of, _go_modules, _libraries_of = base.source_of, base.go_modules, base.l
 def pinned():
     found = {}
     for name, entries in tomllib.loads((base.PINS / "mise.lock").read_text())["tools"].items():
-        entry = entries[0]["platforms.linux-x64"]
+        entry = entries[0][base.KEY]
         found[name.rpartition("/")[2]] = (entry["url"], entry["checksum"].removeprefix("sha256:"))
     env = dict(line.split("=", 1) for line in (base.PINS / "rust.env").read_text().splitlines() if "=" in line)
     return found | {"rust": (env["RUST_MANIFEST_URL"], env["RUST_MANIFEST_SHA256"]), "rustup": (env["RUSTUP_URL"], env["RUSTUP_SHA256"])}
@@ -122,7 +123,7 @@ def python_parts(url, sha, get):
 def rust_parts(url, sha, get):
     """The crates in the release's lock files that its makers' list doesn't name, such as OpenSSL in cargo."""
     manifest = tomllib.loads(get(url, sha).decode())
-    rustc = manifest["pkg"]["rustc"]["target"][base.GNU]
+    rustc = manifest["pkg"]["rustc"]["target"][base.RUST["rustup"][0]]
     said = base.tar_files(get(rustc["xz_url"], rustc["xz_hash"]), lambda p: re.search(r"/share/doc/rust/COPYRIGHT[^/]*\.html$", p))
     listed = set(re.findall(r"<h3>\W*([\w-]+?-\d+\.\d+\.\d[\w.+-]*)</h3>", html.unescape(b"".join(said.values()).decode())))
     source = next(x for x in manifest["artifacts"]["source-code"]["target"]["*"] if x["url"].endswith("-src.tar.xz"))
@@ -150,6 +151,12 @@ def libraries_of(name, url, sha, get, work):
     return version, own + [(f"{name}'s source: {f}", version, lambda _get, files=files: ("see its text", files, None)) for f, files in folders.items()]
 
 
+def for_arm64():
+    base.PINS, base.KEY = HERE / "pins/arm64", "platforms.linux-arm64"
+    base.RUST = {n: (target.replace("x86_64", "aarch64"), options) for n, (target, options) in base.RUST.items()}
+
+
+base.for_arm64 = for_arm64
 base.pinned, base.source_of, base.go_modules, base.libraries_of = pinned, source_of, go_modules, libraries_of
 if __name__ == "__main__":
     base.main()

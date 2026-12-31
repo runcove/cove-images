@@ -76,7 +76,7 @@ class Workflows(unittest.TestCase):
         for name, job in FLOWS["publish"]["jobs"].items():
             self.assertEqual(job["permissions"], write.get(name, {"contents": "read"}), name)
         for name, job in FLOWS["build-large"]["jobs"].items():
-            self.assertEqual(job["permissions"], {"contents": "read"}, name)
+            self.assertEqual(job["permissions"], {} if name == "join" else {"contents": "read"}, name)
         for name, job in FLOWS["build"]["jobs"].items():
             self.assertEqual(job["permissions"], {} if name in ("image", "join") else {"contents": "read"}, name)
 
@@ -214,6 +214,27 @@ class Workflows(unittest.TestCase):
                 subprocess.run(["bash", "-eo", "pipefail", "-c", pick["run"]], cwd=ROOT, check=True, capture_output=True,
                                env={"PATH": os.environ["PATH"], "IMAGE": "ubuntu-2604-slim", "ARM64": on, "GITHUB_OUTPUT": f"{t}/out"})
                 self.assertEqual(pathlib.Path(t, "out").read_text(), f'images=["ubuntu-2604-slim"]\narm64={found}\n')
+
+    def test_arm64_of_the_large_images(self):
+        """One job builds both types, and the halves are joined as in build.yml, by the same steps."""
+        flow = FLOWS["build-large"]
+        jobs, halves = flow["jobs"], {t: f"${{{{ needs.build.outputs.{t} }}}}" for t in ("amd64", "arm64")}
+        steps = copy.deepcopy(FLOWS["build"]["jobs"]["join"]["steps"])
+        next(s for s in steps if "run" in s)["env"] = {t.upper(): v for t, v in halves.items()}
+        steps[-1]["with"]["retention-days"] = 1
+        self.assertEqual(jobs["join"]["steps"], steps)
+        self.assertEqual(jobs["join"]["if"], "needs.images.outputs.arm64 != '[]' && github.event_name == 'push'")
+        pick = jobs["images"]["steps"][-1]
+        self.assertEqual(pick["env"]["ARM64"], "${{ github.event_name != 'push' || vars.PUBLISH_ARM64 == 'yes' }}")
+        for says, on, types in (("yes", "true", ["amd64", "arm64"]), ("yes", "false", ["amd64"]), ("no", "true", ["amd64"])):
+            with tempfile.TemporaryDirectory() as t:
+                pathlib.Path(t, "x-loaded").mkdir()
+                pathlib.Path(t, "x-loaded/image.env").write_text(f"ARM64={says}\n")
+                subprocess.run(["bash", "-eo", "pipefail", "-c", pick["run"]], cwd=t, check=True, capture_output=True,
+                               env={"PATH": os.environ["PATH"], "IMAGE": "x-loaded", "ARM64": on, "GITHUB_OUTPUT": f"{t}/out"})
+                out = dict(line.split("=", 1) for line in pathlib.Path(t, "out").read_text().splitlines())
+                self.assertEqual(json.loads(out["builds"]), [{"image": "x-loaded", "type": a} for a in types])
+                self.assertEqual(json.loads(out["arm64"]), ["x-loaded"] if "arm64" in types else [])
 
     def test_the_join(self):
         run = next(s["run"] for s in FLOWS["build"]["jobs"]["join"]["steps"] if "run" in s)

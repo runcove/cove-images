@@ -62,7 +62,7 @@ condition = "AND"
 regexTarget = "line"
 regexes = ['''^\s*SHA1: [0-9a-f]{40}\s*$''']
 paths = [
-    '''/var/lib/ubuntu-advantage/apt-esm/var/lib/apt/lists/esm\.ubuntu\.com_apps_ubuntu_dists_[a-z]+-apps-security_main_binary-amd64_Packages$''',
+    '''/var/lib/ubuntu-advantage/apt-esm/var/lib/apt/lists/esm\.ubuntu\.com_apps_ubuntu_dists_[a-z]+-apps-security_main_binary-(amd64|arm64)_Packages$''',
 ]
 
 [[allowlists]]
