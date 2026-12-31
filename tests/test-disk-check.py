@@ -165,10 +165,11 @@ class DiskCheck(unittest.TestCase):
     def test_a_key_in_a_file_that_lies_in_two_places(self):
         text, value = SECRETS["a private key"][0]
         # Every second one of these small files is deleted, and the file goes into the gaps, a block of 1 KB in each.
-        for number in range(12):
-            self.write(f"/srv/{number}", "a file of its own")
+        # debugfs puts them there one after another; mkfs.ext4 would take them in whatever order the machine lists a folder.
+        self.write("/srv/first", "a file of its own")
         (self.tmp / "key").write_bytes(b"a" * 1000 + text.encode() + b"b" * 2000)
-        change = [*(f"rm /srv/{number}" for number in range(0, 12, 2)), f"write {self.tmp / 'key'} /srv/a"]
+        change = [*(f"write {self.tree / 'srv/first'} /srv/{number}" for number in range(12)),
+                  *(f"rm /srv/{number}" for number in range(0, 12, 2)), f"write {self.tmp / 'key'} /srv/a"]
         self.refused("'/srv/a' holds a private key", change=change, never=[value])
         disk = disk_check.image_check.Disk(str(self.tmp / "disk"))
         inode = next(inode for path, inode, _ in disk.walk() if path == "/srv/a")
