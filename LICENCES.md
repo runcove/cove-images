@@ -10,9 +10,9 @@ Each text is in the image itself. What follows holds for both images, unless it 
 | `/usr/share/doc/cove-tools/libraries.txt.xz` | the libraries built into the 19 Go and Rust programs: a line for each, and every text once (read it with `xzless`) |
 | `/usr/share/doc/cove-box/` | the guest agent's notices, the source offer (`SOURCES`), and every package with its exact version and source (`packages.tsv`) |
 
-The complete lists are [licences/ubuntu-2604-slim/packages.tsv](licences/ubuntu-2604-slim/packages.tsv) (592 packages),
-[licences/debian-13-slim/packages.tsv](licences/debian-13-slim/packages.tsv) (537 packages), both with the archive of
-26 December 2026, and [licences/downloads.tsv](licences/downloads.tsv) (25 programs from elsewhere, the same in both
+The complete lists are [licences/ubuntu-2604-slim/packages.tsv](licences/ubuntu-2604-slim/packages.tsv) (592 packages, with
+the archive of 26 December 2026), [licences/debian-13-slim/packages.tsv](licences/debian-13-slim/packages.tsv) (532 packages,
+with that of 31 December 2026), and [licences/downloads.tsv](licences/downloads.tsv) (25 programs from elsewhere, the same in both
 images). `licences/list.py` makes the first two from an image.
 
 [licences/program-sources.tsv](licences/program-sources.tsv) has the source of the programs under or with a

@@ -1,4 +1,5 @@
 # The vulnerabilities the build may pass, one each, with the reason and the day to look again. For every image.
+# A fault in a Go library goes by its CVE number and counts under its other names too: the scanner's data renames them.
 ignore:
   # Compares the kernel's bare version with kernel.org's releases and can't see what Ubuntu or Debian repaired in
   # it. The same kernel is also checked against their own data, and that check stays: Ubuntu's by its package
@@ -9,20 +10,23 @@ ignore:
   # golang.org/x/text inside duf 0.9.1 and fzf 0.76.0. duf has no newer release, and the newest fzf still has
   # the old library. Since 2026-12-27; look again by 2027-01-27, and at every new release of the two.
   # In duf the flawed function isn't in the program, only the library's version number is.
-  - vulnerability: GO-2026-5970
+  - vulnerability: CVE-2026-56852  # GO-2026-5970
+    include-aliases: true
     package:
       name: golang.org/x/text
       version: v0.22.0
       location: "**/installs/duf/0.9.1/duf"
   # The same: the flawed function isn't in duf.
-  - vulnerability: GO-2026-6629
+  - vulnerability: CVE-2026-56851  # GO-2026-6629
+    include-aliases: true
     package:
       name: golang.org/x/text
       version: v0.22.0
       location: "**/installs/duf/0.9.1/duf"
   # In fzf the function is there, but it only gets the search words the user types, not file names or lists. At
   # worst, somebody hangs their own search.
-  - vulnerability: GO-2026-5970
+  - vulnerability: CVE-2026-56852  # GO-2026-5970
+    include-aliases: true
     package:
       name: golang.org/x/text
       version: v0.28.0
