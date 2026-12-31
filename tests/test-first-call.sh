@@ -68,7 +68,9 @@ pin list "$W/tool" "$sum" "SIGNED=$W/list SIGNATURE=$W/list.sig KEY=good.gpg $go
 pin off "http://127.0.0.1:1/tool" "$sum"; refused off "internet connection"
 pin off "$W/tool" "$sum"; [[ "$("$T/off" 2> "$T/err")" = "tool runs: " ]] || fail "retry"; ok "no network, and the next call works"
 pin cut "$W/cut" "$sum"; refused cut "could not fetch"; ok "connection cut halfway"
-pin slow "$W/slow" "$sum"; setsid "$T/slow" 2> "$T/err" & sleep 1.5
+pin slow "$W/slow" "$sum"; setsid "$T/slow" 2> "$T/err" &
+# Until the download is under way: a busy machine takes longer to start it. The server holds it for a minute.
+for _ in $(seq 300); do [[ -z "$(find "$mine/slow" -name 'new.*' 2> /dev/null)" ]] || break; sleep 0.1; done
 kill -KILL -- "-$!"; wait "$!" 2>/dev/null || true
 [[ -n "$(find "$mine/slow" -name 'new.*')" ]] || fail "nothing was under way"
 [[ ! -e "$mine/slow/1" ]] || fail "half a program"

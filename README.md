@@ -292,6 +292,10 @@ only for that: cove can't start VMs on ARM servers yet. What differs is in `shar
 their own, `packages.arm64.lock` (`shared/rpm/lock.sh <image> --arm64` renews it). The kernel is the distribution's, unpacked, as a
 Mac starts nothing else. Debian 12's has the console's driver as a module, so its initrd brings that along.
 
+The loaded images are prepared for it, and none is built yet: that needs a published slim image with an arm64 half, and arm64
+files of the desktop's viewer. What their stages fetch for arm64 stands in `shared/large/pins/arm64/`,
+`shared/large/pins/agents/arm64/` and `shared/large/stages/agents/first-call/arm64/`, in the same versions as for x86-64.
+
 **Its start test is emulated.** GitHub's ARM machines may offer no virtualization, so the image is started on a processor that
 qemu imitates, on Linux. The log says so, and says it too if the machine had the real one. No build starts the image on a Mac.
 

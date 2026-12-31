@@ -175,33 +175,33 @@ ignore:
     package:
       name: golang.org/x/net
       version: v0.62.0
-      location: "**/installs/helm/4.3.3/linux-amd64/helm"
+      location: "**/installs/helm/4.3.3/linux-a*64/helm"
   # The same in Go's own library, and 7038: a server's JSON answer full of errors could cost it memory.
   - vulnerability: CVE-2026-97044  # GO-2026-7051
     include-aliases: true
     package:
       name: stdlib
       version: go1.27.4
-      location: "**/installs/helm/4.3.3/linux-amd64/helm"
+      location: "**/installs/helm/4.3.3/linux-a*64/helm"
   - vulnerability: CVE-2026-97050  # GO-2026-7038
     include-aliases: true
     package:
       name: stdlib
       version: go1.27.4
-      location: "**/installs/helm/4.3.3/linux-amd64/helm"
+      location: "**/installs/helm/4.3.3/linux-a*64/helm"
   # In a forwarding proxy, HTTP/2 answers and uploaded forms: work of a server. The only one in Helm's source is for its tests.
   - vulnerability: CVE-2026-97047  # GO-2026-7052
     include-aliases: true
     package:
       name: stdlib
       version: go1.27.4
-      location: "**/installs/helm/4.3.3/linux-amd64/helm"
+      location: "**/installs/helm/4.3.3/linux-a*64/helm"
   - vulnerability: CVE-2026-97048  # GO-2026-7037
     include-aliases: true
     package:
       name: stdlib
       version: go1.27.4
-      location: "**/installs/helm/4.3.3/linux-amd64/helm"
+      location: "**/installs/helm/4.3.3/linux-a*64/helm"
   # k9s 0.60.0, its newest release. A client of the user's own cluster; its source starts no server. 7051: as in Helm.
   - vulnerability: CVE-2026-97044  # GO-2026-7051
     include-aliases: true

@@ -69,7 +69,8 @@ for f in golden.raw vmlinuz initrd.img boot_cmdline; do [[ -f "$BASE/$f" ]] || d
 [[ -n "$WORK" && -n "$OUT" ]] || die "--work and --out are required"
 [[ "${#STAGES[@]}" -gt 0 ]] || die "at least one --stage is required"
 [[ ! -e "$OUT" ]] || die "$OUT exists"
-[[ ! -e "$IMAGE/packages.lock" || -s "$PACKAGES/repodata/repomd.xml" ]] || die "$IMAGE has a packages.lock: --packages wants its repository"
+LOCK="$IMAGE/$(. "$IMAGE/image.env"; echo "${RPM_LOCK:-packages.lock}")"
+[[ ! -e "$LOCK" || -s "$PACKAGES/repodata/repomd.xml" ]] || die "$IMAGE has a ${LOCK##*/}: --packages wants its repository"
 umask 022
 mkdir -p "$WORK/trees"; WORK="$(realpath "$WORK")"
 # -o: podman's helpers outlive the build and must not keep the lock.
@@ -160,7 +161,7 @@ for s in "${STAGES[@]}"; do
     [[ "${#inputs[@]}" -gt 0 ]] || inputs=(.)
     inputs=("${inputs[@]/#/$(dirname "$play")/}")
     for i in "${inputs[@]}"; do [[ -e "$i" ]] || die "$play: no input $i"; done
-    key="$({ echo "$FORMAT $key ${ANSIBLE[*]}"; sha256sum < "$play"; sha256sum < "$IMAGE/image.env"; [[ ! -e "$IMAGE/packages.lock" ]] || sha256sum < "$IMAGE/packages.lock"; hash_files "${inputs[@]}"; } | sha256sum | cut -c1-32)"
+    key="$({ echo "$FORMAT $key ${ANSIBLE[*]}"; sha256sum < "$play"; sha256sum < "$IMAGE/image.env"; [[ ! -e "$LOCK" ]] || sha256sum < "$LOCK"; hash_files "${inputs[@]}"; } | sha256sum | cut -c1-32)"
     next="$WORK/trees/$key" label="$(basename "$play" .yml)"
     if [[ -f "$next.ok" && "$FRESH" -eq 0 ]]; then
         lower="$key:$lower"; cat "$next.vm-checks" >> "$RUN/vm-checks"; step "$label: unchanged, reused"; continue

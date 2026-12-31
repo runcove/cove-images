@@ -76,7 +76,7 @@ class Workflows(unittest.TestCase):
         for name, job in FLOWS["publish"]["jobs"].items():
             self.assertEqual(job["permissions"], write.get(name, {"contents": "read"}), name)
         for name, job in FLOWS["build-large"]["jobs"].items():
-            self.assertEqual(job["permissions"], {"contents": "read"}, name)
+            self.assertEqual(job["permissions"], {} if name == "join" else {"contents": "read"}, name)
         for name, job in FLOWS["build"]["jobs"].items():
             self.assertEqual(job["permissions"], {} if name in ("image", "join") else {"contents": "read"}, name)
 
@@ -113,7 +113,7 @@ class Workflows(unittest.TestCase):
             self.assertEqual(done.returncode, code, room)
 
     def test_the_disk_is_searched_before_the_image_leaves_the_machine(self):
-        for name, job in (("build", "build"), ("build", "build-arm64"), ("build-large", "build")):
+        for name, job in (("build", "build"), ("build", "build-arm64"), ("build-large", "build"), ("build-large", "build-arm64")):
             build = FLOWS[name]["jobs"][job]
             steps, words = build["steps"], {"$BUILD_CONTAINER", "$(hostname)", "$RUNNER_TEMP", "$STATE"}
             [at] = [n for n, s in enumerate(steps) if "disk-check.py" in s.get("run", "")]
@@ -233,6 +233,36 @@ class Workflows(unittest.TestCase):
                 subprocess.run(["bash", "-eo", "pipefail", "-c", pick["run"]], cwd=ROOT, check=True, capture_output=True,
                                env={"PATH": os.environ["PATH"], "IMAGE": "ubuntu-2604-slim", "ARM64": on, "GITHUB_OUTPUT": f"{t}/out"})
                 self.assertEqual(pathlib.Path(t, "out").read_text(), f'images=["ubuntu-2604-slim"]\narm64={found}\n')
+
+    def test_arm64_of_the_large_images(self):
+        """Each type has a job of its own with the same steps, and the halves are joined as in build.yml, by the same steps."""
+        flow = FLOWS["build-large"]
+        jobs, halves = flow["jobs"], {"amd64": "${{ needs.build.outputs.amd64 }}", "arm64": "${{ needs.build-arm64.outputs.arm64 }}"}
+        x86, arm = jobs["build"], jobs["build-arm64"]
+        self.assertEqual(x86["steps"], arm["steps"])
+        # Neither machine can name the other's half, nor the ARM one the whole image: a job hands out only what is listed here.
+        self.assertEqual((set(x86["outputs"]), set(arm["outputs"])), ({"digest", "version", "amd64"}, {"arm64"}))
+        self.assertEqual((x86["runs-on"], arm["runs-on"]), ("ubuntu-24.04", "ubuntu-24.04-arm"))
+        self.assertEqual((x86["env"]["TYPE"], arm["env"]["TYPE"]), ("amd64", "arm64"))
+        self.assertEqual([j["strategy"]["matrix"] for j in (x86, arm)],
+                         [{"image": f"${{{{ fromJSON(needs.images.outputs.{o}) }}}}"} for o in ("images", "arm64")])
+        self.assertEqual(set(jobs["join"]["needs"]), {"images", "build", "build-arm64"})
+        steps = copy.deepcopy(FLOWS["build"]["jobs"]["join"]["steps"])
+        next(s for s in steps if "run" in s)["env"] = {t.upper(): v for t, v in halves.items()}
+        steps[-1]["with"]["retention-days"] = 1
+        self.assertEqual(jobs["join"]["steps"], steps)
+        self.assertEqual(jobs["join"]["if"], "needs.images.outputs.arm64 != '[]' && github.event_name == 'push'")
+        pick = jobs["images"]["steps"][-1]
+        self.assertEqual(pick["env"]["ARM64"], "${{ github.event_name != 'push' || vars.PUBLISH_ARM64 == 'yes' }}")
+        for says, on, types in (("yes", "true", ["amd64", "arm64"]), ("yes", "false", ["amd64"]), ("no", "true", ["amd64"])):
+            with tempfile.TemporaryDirectory() as t:
+                pathlib.Path(t, "x-loaded").mkdir()
+                pathlib.Path(t, "x-loaded/image.env").write_text(f"ARM64={says}\n")
+                subprocess.run(["bash", "-eo", "pipefail", "-c", pick["run"]], cwd=t, check=True, capture_output=True,
+                               env={"PATH": os.environ["PATH"], "IMAGE": "x-loaded", "ARM64": on, "GITHUB_OUTPUT": f"{t}/out"})
+                out = dict(line.split("=", 1) for line in pathlib.Path(t, "out").read_text().splitlines())
+                self.assertEqual(json.loads(out["images"]), ["x-loaded"])
+                self.assertEqual(json.loads(out["arm64"]), ["x-loaded"] if "arm64" in types else [])
 
     def test_the_join(self):
         run = next(s["run"] for s in FLOWS["build"]["jobs"]["join"]["steps"] if "run" in s)

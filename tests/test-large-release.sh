@@ -36,7 +36,18 @@ echo more >> "$T/net/xvfb-debian-13-amd64.tar.gz"
 try "a changed download is refused" "xvfb-debian-13-amd64.tar.gz is not the pinned file" 2:21.1-1
 cp "$T/net/"* "$T/run/release/"; rm -r "$T/net"
 try "a changed file brought along is refused" "xvfb-debian-13-amd64.tar.gz is not the pinned file" 2:21.1-1
-rm "$T/run/release/"*; rm "$T/made/voxl-debian-13-amd64/GPL-3"; pack
+# On arm64 it asks for that type's files, and takes no others.
+rm "$T/run/release/"*; pack
+printf '#!/bin/sh\necho aarch64\n' > "$T/bin/uname"; chmod +x "$T/bin/uname"
+try "arm64: a release without its files is refused" "release.env has no checksum for voxl-debian-13-arm64" 2:21.1-1
+for p in voxl xvfb; do
+    cp -r "$T/made/$p-debian-13-amd64" "$T/made/$p-debian-13-arm64"
+    tar -C "$T/made" -czf "$T/net/$p-debian-13-arm64.tar.gz" "$p-debian-13-arm64"
+    sed -i "/^SHA256SUMS/a $(cd "$T/net" && sha256sum "$p-debian-13-arm64.tar.gz")" "$T/run/release.env"
+done
+try "arm64: its own files go on to the program" "install: cannot" 2:21.1-1
+rm "$T/bin/uname"
+rm "$T/made/voxl-debian-13-amd64/GPL-3"; pack
 try "a missing licence text is refused" "the release has no voxl/GPL-3" 2:21.1-1
 
 # A system with RPM packages: the X server's version comes from rpm.
