@@ -62,6 +62,9 @@ install -m 0644 "$RUN/first-call/cove-first-call.service" /etc/systemd/system/ #
 update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/firefox 5
 if grep -qx 'ID=ubuntu' /etc/os-release; then # which limits user namespaces; first-call says the rest
     install -m 0644 "$RUN/first-call/apparmor" /etc/apparmor.d/cove-first-call
+    if [[ ! -e /etc/apparmor.d/abi/5.0 ]]; then # Ubuntu 24.04: AppArmor 4, whose own profiles for browsers look like this
+        sed -i -e 's|<abi/5\.0>|<abi/4.0>|' -e '/@{exec_path} mr,/d' /etc/apparmor.d/cove-first-call
+    fi
     apparmor_parser --skip-kernel-load --skip-cache --debug /etc/apparmor.d/cove-first-call > /dev/null
     c="$F/first-call --get"
     echo "ALL ALL=(root) NOPASSWD: $c chromium, $c chromium-headless-shell, $c firefox" > "$tmp/sudo"

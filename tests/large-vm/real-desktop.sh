@@ -3,13 +3,15 @@
 set -euo pipefail
 # shellcheck source=tests/large-vm/real.sh
 . /run/vm-checks/real.sh
+# shellcheck source=tests/large-vm/menu.sh
+. /run/vm-checks/menu.sh
 trap 'cove-desktop off > /dev/null || true' EXIT
 window() { DISPLAY=:1 XAUTHORITY=/run/cove-desktop/Xauthority python3 -I /run/vm-checks/windows.py | grep -F "$1"; }
 wait_for() { local _; for _ in {1..90}; do ! window "$1" > /dev/null || return 0; sleep 1; done; window ""; ps -u cove-desktop -o etime,args | cut -c1-150 | tail -15; fail "no window \"$1\""; }
 cove-desktop on > /dev/null
 for _ in {1..60}; do pgrep -u cove-desktop -x xfce4-panel > /dev/null && break; sleep 1; done
 begin=$SECONDS
-systemd-run --quiet --user --machine=cove-desktop@ --collect -p KillMode=process gtk-launch xfce4-web-browser
+menu
 wait_for "Mozilla Firefox"; echo "Firefox's window after $((SECONDS - begin)) s"
 sandboxed cove-desktop "-contentproc.* tab"
 [[ ! -e /var/lib/cove-desktop/$USERS/firefox ]] || fail "a copy of its own, although root's is there"

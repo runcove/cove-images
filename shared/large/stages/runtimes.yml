@@ -54,5 +54,8 @@
         - >-
           systemctl start docker && docker info -f '{%raw%}{{.LiveRestoreEnabled}}{%endraw%}'
           | grep -x true # Docker starts, with live-restore
-        - "bash -lic mutt 2>&1 | grep -q 'apt install mutt' # The shell names the package of a command that isn't there"
+        # Fedora's is left out: files/command-not-found.sh says why.
+        - >-
+          grep -qx ID=fedora /etc/os-release || bash -lic mutt 2>&1 | grep -q 'apt install mutt'
+          # The shell names the package of a command that isn't there
         - "bash /run/vm-checks/rootless.sh # An ordinary user runs a container without root"
