@@ -34,6 +34,8 @@ import zipfile
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 STAMP = r"\d{8}T\d{6}Z"
+# An archive that stands still for so many days is told.
+STALE = 5
 # Which tool a line of a settings file belongs to, by the start of its name. The longer one first.
 OWNERS = {"RUSTUP": "rustup", "RUST": "rust", "MISE": "mise", "UV": "uv", "PYTHON": "python", "VAULT": "vault"}
 SIDES = {
@@ -249,28 +251,35 @@ def run(*command):
                            + " ".join(done.stderr.strip().splitlines()[-3:])[:300])
 
 
+def unchanged(commit, *paths):
+    return not subprocess.run(["git", "-C", ROOT, "diff", "--quiet", commit, "HEAD", "--", *paths], check=False, capture_output=True).returncode
+
+
 def yesterdays(path, side):
-    """{file: content} of the pins in the file of the last published image, if they are newer than main's."""
+    """Start from the versions of the last published image: what can't be renewed tonight must not fall back to main's older
+    ones. Where main has changed since that image, main's count."""
     if not path:
-        return {}
+        return
     with tarfile.open(path, mode="r:") as tar:
-        files = {e.name: tar.extractfile(e).read() for e in tar if e.isreg() and (e.name == bundle.NOTE or bundle.WHOLE.fullmatch(e.name))}
+        files = {e.name: tar.extractfile(e).read() for e in tar if e.isreg()}
+    commit = bundle.note_of(files.pop(bundle.NOTE))["commit"]
     folder = SIDES[side]["pins"]
-    commit = bundle.note_of(files[bundle.NOTE])["commit"]
-    same = subprocess.run(["git", "-C", ROOT, "diff", "--quiet", commit, "HEAD", "--", folder], check=False, capture_output=True).returncode
-    if same != 0:
-        say("main's pins have changed since the last published image, so they count")
-        return {}
     folders = (f"{folder}/", f"{ARM64}/") if side == "slim" else (f"{folder}/",)
-    return {n: d for n, d in files.items() if n.startswith(folders)}
+    if not (pins := unchanged(commit, folder)):
+        say("main's pins have changed since the last published image, so they count")
+    for name, data in files.items():
+        image = (ROOT / name).parent
+        while image != ROOT and not (image / "image.env").exists():
+            image = image.parent
+        if pins if name.startswith(folders) else image != ROOT and unchanged(commit, name):
+            bundle.allowed(name, data)
+            (ROOT / name).write_bytes(data)
 
 
 def tools(side, args, note):
     """Move the pins, and move back every tool whose new version is refused."""
     s = SIDES[side]
     folder = ROOT / s["pins"]
-    for name, data in yesterdays(args.yesterday, side).items():
-        (ROOT / name).write_bytes(data)
     before = {p: p.read_bytes() for f in (folder, *([ROOT / ARM64] if side == "slim" else [])) if f.is_dir() for p in f.iterdir() if p.is_file()}
     old = read_pins(folder)
     try:
@@ -378,10 +387,11 @@ def sources(folder, module):
     path.write_text("".join(lines[:start + 1]) + "".join("\t".join(str(v) for v in r.values()) + "\n" for r in rows))
 
 
-def newest(text, distribution):
-    """The archive's newest moment, from its own answer."""
+def newest(text, distribution, until="99999999T999999Z"):
+    """The archive's newest moment, from its own answer; of Debian's none after `until`, unless there is no other."""
     if distribution == "debian":
-        found = json.loads(text)["result"]["debian"][-1]
+        found = json.loads(text)["result"]["debian"]
+        found = max((m for m in found if m <= until), default=max(found))
     else:
         found = datetime.datetime.strptime(re.search(r"(?m)^Date: (.+)$", text)[1], "%a, %d %b %Y %H:%M:%S %Z").strftime("%Y%m%dT%H%M%SZ")
     if not re.fullmatch(STAMP, found):
@@ -405,9 +415,14 @@ def archive(image, note, now):
     else:
         url = f"https://snapshot.debian.org/mr/timestamp?archive=debian&after={(now - datetime.timedelta(days=7)).strftime('%Y%m%dT%H%M%SZ')}"
     try:
-        moment = newest(get(url).decode(), "ubuntu" if ubuntu else "debian")
-        if not at or moment < max(at):
-            raise ValueError(f"the archive's newest is {moment}, before {max(at, default='nothing')}")
+        ago = lambda hours: (now - datetime.timedelta(hours=hours)).strftime("%Y%m%dT%H%M%SZ")
+        # A copy of Debian's archive can still be on its way for a while after it is listed.
+        moment = newest(get(url).decode(), "ubuntu" if ubuntu else "debian", ago(3))
+        if not at:
+            raise ValueError("no moment in its files")
+        moment = max(moment, *at)
+        if moment < ago(24 * STALE):
+            raise ValueError(f"the archive has nothing newer than {moment}")
     except Exception as e: # pylint: disable=broad-except
         note["held"].append({"tool": f"the packages of {image.name}", "stays": max(at, default="?"), "refused": "", "why": f"{type(e).__name__}: {str(e)[:300]}"})
         return
@@ -415,8 +430,29 @@ def archive(image, note, now):
         f.write_text(pattern.sub(rf"\g<1>{moment}", f.read_text()))
 
 
+def parts_of(text):
+    """A version in the pieces that rpm compares: numbers above letters, and "~" below everything, also below the end."""
+    return [(-1, 0, "") if p == "~" else (0, 1, "") if p == "^" else (2, int(p), "") if p.isdigit() else (1, 0, p) for p in re.findall(r"\d+|[A-Za-z]+|[~^]", text)] + [(0, 0, "")]
+
+
+def older(old, new):
+    """The packages that are older in the new list: from a server that has fallen behind, or withdrawn by the distribution."""
+    def of(text):
+        out = {}
+        for line in text.splitlines():
+            if m := re.fullmatch(r"\S+  (.+)-([^-]+)-([^-]+)\.([^.]+)\.rpm  \S+", line):
+                key, value = (m[1], m[4]), (parts_of(m[2]), parts_of(m[3]))
+                out[key] = max(out.get(key, value), value)
+        return out
+    a, b = of(old), of(new)
+    return sorted(name for name, arch in a.keys() & b.keys() if b[name, arch] < a[name, arch])
+
+
 def rpm_list(image, side, args, note):
     """Write an image's list of RPM packages anew. A list with the same packages stays as it is, its date too."""
+    # A loaded image's list is what it adds to its small image. So the small one's list has to be that of the published one.
+    base = args.bases and args.bases.with_name(f"{args.bases.name}.lists") / image.name
+    below = base and ROOT / settings(image)["BASE"] / "packages.lock"
     for lock in sorted(image.glob("packages*.lock")):
         old = lock.read_text()
         script = "shared/rpm/lock.sh" if side == "slim" else "shared/large/lock-rpm.sh"
@@ -426,14 +462,21 @@ def rpm_list(image, side, args, note):
             if not args.builder:
                 raise RuntimeError("no --builder to work it out in")
             (args.work / "rpm").mkdir(exist_ok=True)
+            if base:
+                below.write_bytes(base.read_bytes())
             run("docker", "run", "--rm", "-v", f"{ROOT}:/repo", "-v", f"{args.work / 'rpm'}:/cache", args.builder, f"/repo/{script}", image.name, *more)
             new = lock.read_text()
             if not new.startswith("# ") or not re.search(rf" {STAMP}\n", new) or len(new.splitlines()) < len(old.splitlines()) * 0.8:
                 raise ValueError("the new list is not whole")
+            if back := older(old, new):
+                raise ValueError(f"older than before: {', '.join(back[:5])}")
         except Exception as e: # pylint: disable=broad-except
             lock.write_text(old)
             note["held"].append({"tool": f"the packages of {image.name}{' (arm64)' if 'arm64' in lock.name else ''}", "stays": "the list it had", "refused": "", "why": f"{type(e).__name__}: {str(e)[:300]}"})
             continue
+        finally:
+            if base:
+                git_restore(str(below.relative_to(ROOT)))
         if new.split("\n", 1)[1] == old.split("\n", 1)[1]:
             lock.write_text(old)
         elif side == "large":
@@ -458,6 +501,7 @@ def main():
     note = {"label": args.label or now.strftime("%Y-%m-%d"), "epoch": int(now.timestamp()), "commit": bundle.git("rev-parse", "HEAD").decode().strip(),
             "side": args.side, "held": [], "moved": []}
     images = [p.parent for p in sorted(ROOT.glob("*/image.env")) if ("BASE" in settings(p.parent)) == (args.side == "large")]
+    yesterdays(args.yesterday, args.side)
     if args.bases:
         bases = dict(line.split() for line in args.bases.read_text().splitlines())
         for image in images:

@@ -127,6 +127,10 @@ jobs:
           VERSIONS_TOKEN: ${{ github.token }}
         run: |
           export PATH="$RUNNER_TEMP/bin:$PATH" COSIGN="$RUNNER_TEMP/bin/cosign"
+          # Somebody can start an old run again. It would give an old recipe today's label.
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ] && [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "::error::main has moved on since this run; its newest run counts"; exit 1
+          fi
           label="$(python3 shared/night/published.py label "$OWNER" "$SIDE" "$FIRST")"
           python3 shared/night/published.py yesterday "$OWNER" "$SIDE" "$RUNNER_TEMP/yesterday.tar"
           more=(); [ ! -e "$RUNNER_TEMP/yesterday.tar" ] || more+=(--yesterday "$RUNNER_TEMP/yesterday.tar")
@@ -259,7 +263,13 @@ jobs:
       - id: ready
         env:
           NEEDS: ${{ toJSON(needs) }}
+          SWITCH: ${{ vars.PUBLISH_AND_SIGN }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
         run: |
+          # The jobs below are skipped then, and a run without them would look like one with nothing new.
+          if [ "$SWITCH" = yes ] && [ "$VISIBILITY" != public ]; then
+            echo "::error::publishing is switched on, but this repository is not public, or GitHub doesn't say so: '$VISIBILITY'"; exit 1
+          fi
           images="$(jq -c '. as $n | [.images.outputs.images | fromjson[]
             | select($n["build-" + .] | .result == "success" and .outputs.same != "true")]' <<< "$NEEDS")"
           echo "images=$images" | tee -a "$GITHUB_OUTPUT"

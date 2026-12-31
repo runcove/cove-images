@@ -3,7 +3,8 @@
 
 Usage: published.py label <owner> slim|large              today's date label, or the next one that none of these images has yet
        published.py yesterday <owner> slim|large <file>   the versions file of the newest of these images; no file if none has one
-       published.py bases <owner> <file>                  "<loaded image> <digest>" each: the newest small image to build it on
+       published.py bases <owner> <file>                  "<loaded image> <digest>" each: the newest small image to build it on.
+                                                          <file>.lists/<loaded image> is that small image's list of RPM packages
        published.py record <owner> <image> <file>         the record of the newest one: what is in it
 
 The newest is the one with the newest date label. The signature must name that label too, so an older image can't pose as it.
@@ -11,14 +12,17 @@ COSIGN: the pinned program, as shared/large/fetch-base.sh gets it. Needs Python 
 """
 import datetime
 import hashlib
+import io
 import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -47,7 +51,7 @@ class Registry:
     def __init__(self, owner):
         if not re.fullmatch(r"[A-Za-z0-9-]+", owner):
             die("not an owner's name")
-        self.owner, self.tokens = owner.lower(), {}
+        self.owner, self.tokens, self.following = owner.lower(), {}, None
 
     def ask(self, image, path):
         name = f"{self.owner}/cove-{image}"
@@ -56,12 +60,22 @@ class Registry:
                 self.tokens[name] = json.load(r)["token"]
         request = urllib.request.Request(f"https://ghcr.io/v2/{name}/{path}", headers={"Authorization": f"Bearer {self.tokens[name]}", "Accept": TYPES})
         with urllib.request.urlopen(request, timeout=120) as r:
+            self.following = re.match(r'<([^>]+)>;\s*rel="?next"?', r.headers.get("Link") or "")
             return r.read()
+
+    def tags(self, image):
+        """Every label. The registry gives at most 1000 at once, the oldest first, and says where the next ones are."""
+        path, out = "tags/list?n=1000", []
+        while path:
+            out += json.loads(self.ask(image, path))["tags"] or []
+            # Only its question is taken from the answer, not its host or path.
+            path = self.following and f"tags/list?{urllib.parse.urlsplit(self.following[1]).query}"
+        return out
 
     def labels(self, image):
         """Its date labels, the newest first. None for an image that isn't there."""
         try:
-            tags = json.loads(self.ask(image, "tags/list?n=10000"))["tags"] or []
+            tags = self.tags(image)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 404):
                 return []
@@ -109,18 +123,30 @@ def free_label(registry, side, today, first=1):
     return next(name for n in range(first, 1000) if (name := today if n == 1 else f"{today}.{n}") not in used)
 
 
+def versions_of(registry, image, label, record):
+    """The versions file that this image names, or None for one that was made from a commit alone."""
+    if not (wanted := record.get("versions_sha256")):
+        return None
+    layers = json.loads(registry.ask(image, f"manifests/versions-{label}"))["layers"]
+    if [layer["digest"] for layer in layers] != [f"sha256:{wanted}"]:
+        die(f"versions-{label} of {image} is not the file its image names")
+    return registry.part(image, "blobs", f"sha256:{wanted}")
+
+
 def yesterday(registry, side):
     """The versions file that the newest image names, whichever image that is."""
     newest = max(((order(labels[0]), image) for image in images(side) if (labels := registry.labels(image))), default=None)
-    if not newest:
-        return None
-    label, record = registry.record(newest[1])
-    if not (wanted := record.get("versions_sha256")):
-        return None
-    layers = json.loads(registry.ask(newest[1], f"manifests/versions-{label}"))["layers"]
-    if [layer["digest"] for layer in layers] != [f"sha256:{wanted}"]:
-        die(f"versions-{label} of {newest[1]} is not the file its image names")
-    return registry.part(newest[1], "blobs", f"sha256:{wanted}")
+    return versions_of(registry, newest[1], *registry.record(newest[1])) if newest else None
+
+
+def rpm_list(registry, image):
+    """The list of RPM packages that the newest one was made from: in its versions file, or else in its commit."""
+    name, (label, record) = f"{image}/packages.lock", registry.record(image)
+    if data := versions_of(registry, image, label, record):
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+            if name in tar.getnames():
+                return tar.extractfile(name).read()
+    return subprocess.run(["git", "-C", ROOT, "show", f"{record['recipe_commit']}:{name}"], check=True, capture_output=True).stdout
 
 
 def main():
@@ -136,6 +162,11 @@ def main():
             if missing := [i for i, f in found.items() if not f]:
                 die(f"no published image to build {', '.join(missing)} on")
             pathlib.Path(path).write_text("".join(f"{i} {f[1]}\n" for i, f in found.items()))
+            lists = pathlib.Path(f"{path}.lists")
+            lists.mkdir()
+            for image, base in images("large").items():
+                if (ROOT / base / "packages.lock").exists():
+                    (lists / image).write_bytes(rpm_list(registry, base))
         case ["record", owner, image, path]:
             pathlib.Path(path).write_text(json.dumps(Registry(owner).record(image)[1]))
         case _: sys.exit(__doc__)

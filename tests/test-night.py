@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -185,18 +186,30 @@ class Night(unittest.TestCase):
         self.assertNotIn(OLD, self.git("grep", "-h", "20261", "--", "deb-1", "ubu-1", "deb-2"))
         bundle.changed()
 
-    def test_an_archive_that_goes_back_or_is_silent(self):
-        now = versions.datetime.datetime(2026, 12, 31, 20, tzinfo=versions.datetime.timezone.utc)
-        for answer in (json.dumps({"result": {"debian": ["20250101T000000Z"]}}), "{}", "<html>", json.dumps({"result": {"debian": ["now"]}})):
-            with mock.patch.object(versions, "get", lambda url, a=answer: a.encode()):
+    def test_an_archive_that_is_silent_goes_back_or_stands_still(self):
+        def look(answer, now):
+            with mock.patch.object(versions, "get", lambda url: answer.encode()):
                 held = self.held(versions.archive, self.root / "deb-1", now)
-            self.assertEqual((held[0]["tool"], held[0]["stays"]), ("the packages of deb-1", OLD))
             self.assertEqual(self.git("status", "--porcelain"), "")
+            return held
+        moment = versions.datetime.datetime.strptime(OLD, "%Y%m%dT%H%M%SZ").replace(tzinfo=versions.datetime.timezone.utc)
+        for answer in ("{}", "<html>", json.dumps({"result": {"debian": ["now"]}}), json.dumps({"result": {"debian": []}})):
+            held = look(answer, moment + versions.datetime.timedelta(days=1))
+            self.assertEqual((held[0]["tool"], held[0]["stays"]), ("the packages of deb-1", OLD))
+        # An older answer than what the image has already: that stays, and is told once it is old.
+        back = json.dumps({"result": {"debian": ["20250101T000000Z"]}})
+        self.assertEqual(look(back, moment + versions.datetime.timedelta(days=4)), [])
+        self.assertRegex(look(back, moment + versions.datetime.timedelta(days=6))[0]["why"], "nothing newer")
+
+    def test_a_copy_of_debian_that_may_still_be_on_its_way(self):
+        answer = json.dumps({"result": {"debian": ["20261231T040000Z", "20261231T100000Z", "20261231T160000Z"]}})
+        self.assertEqual(versions.newest(answer, "debian", "20261231T150000Z"), "20261231T100000Z")
+        self.assertEqual(versions.newest(answer, "debian", "20261230T000000Z"), "20261231T160000Z")
 
     def rpm(self, text):
         path = self.root / "rpm-1/packages.lock"
         before = path.read_text()
-        args = argparse.Namespace(builder="b", work=self.root.parent)
+        args = argparse.Namespace(builder="b", work=self.root.parent, bases=None)
         def fake(*_command):
             path.write_text("half")
             if text is None:
@@ -214,6 +227,36 @@ class Night(unittest.TestCase):
         for broken in (None, "", head):
             held, changed = self.rpm(broken)
             self.assertEqual((len(held), changed), (1, False), broken)
+
+    def test_a_server_that_has_fallen_behind(self):
+        def packages(*names):
+            return "".join(f"{A}  {n}.rpm  x.src.rpm\n" for n in names)
+        for a, b, back in (("x-1.10-1.fc44.x86_64", "x-1.9-1.fc44.x86_64", ["x"]), ("x-1.9-1.fc44.x86_64", "x-1.10-1.fc44.x86_64", []),
+                           ("x-1.0-1.x86_64", "x-1.0~rc1-1.x86_64", ["x"]), ("x-1.0-1.x86_64", "x-1.0^git1-1.x86_64", []), ("x-1.0^git1-1.noarch", "x-1.0.1-1.noarch", []),
+                           ("x-1.0-3.el10_1.x86_64", "x-1.0-3.el10_1.2.x86_64", []), ("x-1.0-1.x86_64", "x-1.0a-1.x86_64", []), ("x-2-1.x86_64", "y-1-1.x86_64", []),
+                           ("perl-NDBM_File-1.17-515.el10.x86_64", "perl-NDBM_File-1.17-514.el10.x86_64", ["perl-NDBM_File"])):
+            self.assertEqual(versions.older(packages(a), packages(b)), back, (a, b))
+        head = f"# Written by lock.sh. The newest packages of {NEW}\n"
+        (self.root / "rpm-1/packages.lock").write_text(head + packages("x-2-1.x86_64"))
+        held, changed = self.rpm(head + packages("x-1-1.x86_64"))
+        self.assertEqual((held[0]["why"], changed), ("ValueError: older than before: x", False))
+
+    def test_a_loaded_image_adds_to_the_published_small_one(self):
+        """Its list is worked out from the list of the small image it is built on, not from main's."""
+        for name, text in {"rpm-2/image.env": "FAMILY=redhat\nBASE=rpm-1\n", "rpm-2/packages.lock": f"# x {OLD}\n{A}  one.rpm  one.src.rpm\n"}.items():
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text(text)
+        self.commit()
+        bases = self.root.parent / "bases"
+        (self.root.parent / "bases.lists").mkdir()
+        (self.root.parent / "bases.lists/rpm-2").write_text("the published one's\n")
+        seen = []
+        def fake(*_command):
+            seen.append((self.root / "rpm-1/packages.lock").read_text())
+        with mock.patch.object(versions, "run", fake):
+            versions.rpm_list(self.root / "rpm-2", "large", argparse.Namespace(builder="b", work=self.root.parent, bases=bases), {"held": []})
+        self.assertEqual(seen, ["the published one's\n"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
 
     # Tools
 
@@ -268,18 +311,39 @@ class Night(unittest.TestCase):
         self.assertIsNone(look(B))
         self.assertRegex(look(C), "was MIT and is now BUSL")
 
-    def test_yesterdays_pins(self):
-        self.write("shared/slim/pins/mise.lock", "1.0.0", "1.1.0")
+    def test_yesterdays_versions(self):
+        """What can't be renewed tonight stays as it was last night. It never falls back to main's older state."""
+        pins, conf, rpms = "shared/slim/pins/mise.lock", "deb-1/mkosi.conf", "rpm-1/packages.lock"
+        main = {n: (self.root / n).read_text() for n in (pins, conf, rpms)}
+        self.write(pins, "1.0.0", "1.1.0")
+        self.write(conf, OLD, NEW)
+        self.write(rpms, "one", "two")
+        night = {n: (self.root / n).read_text() for n in main}
         self.note()
         bundle.pack(self.out)
+        def start():
+            self.clean()
+            versions.yesterdays(self.out, "slim")
+            return {n for n, text in night.items() if (self.root / n).read_text() == text}
+        self.assertEqual(start(), set(main))
+        with mock.patch.object(versions, "get", side_effect=OSError("down")):
+            held = self.held(versions.archive, self.root / "deb-1", versions.datetime.datetime.now(versions.datetime.timezone.utc))
+        self.assertEqual((held[0]["stays"], (self.root / conf).read_text()), (NEW, night[conf]))
+        self.assertEqual(self.rpm(None)[1], False)
+        self.assertEqual((self.root / rpms).read_text(), night[rpms])
         self.clean()
-        self.assertEqual(list(versions.yesterdays(self.out, "slim")), ["shared/slim/pins/mise.lock"])
         (self.root / "run.sh").write_text("new\n")
         self.commit()
-        self.assertEqual(len(versions.yesterdays(self.out, "slim")), 1)
-        self.write("shared/slim/pins/mise.lock", "12.1.2", "12.1.3")
+        self.assertEqual(start(), set(main))
+        # Where a person has changed main since, main's counts, and only there.
+        self.clean()
+        self.write(pins, "12.1.2", "12.1.3")
         self.commit()
-        self.assertEqual(versions.yesterdays(self.out, "slim"), {})
+        self.assertEqual(start(), {conf, rpms})
+        self.clean()
+        self.write(rpms, "one", "three")
+        self.commit()
+        self.assertEqual(start(), {conf})
 
     def test_the_real_pins_are_read_and_written_whole(self):
         for side in versions.SIDES.values():
@@ -298,15 +362,20 @@ class Fake(published.Registry):
 
     def __init__(self, tags, parts=(), unsigned=()):
         super().__init__("Owner")
-        self.tags, self.parts, self.unsigned = tags, dict(parts), unsigned
+        self.there, self.parts, self.unsigned = tags, dict(parts), unsigned
 
     def ask(self, image, path):
         kind, _, name = path.partition("/")
         if kind == "tags":
-            if image not in self.tags:
+            if image not in self.there:
                 raise published.urllib.error.HTTPError(path, 404, "", {}, None)
-            return json.dumps({"tags": list(self.tags[image])}).encode()
-        return self.parts[name] if name in self.parts else self.tags[image][name]
+            # As the registry does it: some at once, the oldest first.
+            last = (re.search("last=(.*)", name) or [0, ""])[1]
+            every = list(self.there[image])
+            start = every.index(last) + 1 if last else 0
+            self.following = re.match("<(.*)>", f"</v2/x/tags/list?last={every[start + 1]}>") if start + 2 < len(every) else None
+            return json.dumps({"tags": every[start:start + 2]}).encode()
+        return self.parts[name] if name in self.parts else self.there[image][name]
 
     def signed(self, image, label, digest):
         return label not in self.unsigned
@@ -351,6 +420,29 @@ class Published(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "not signed"):
             Fake(tags, unsigned=["2027-01-02.10"]).newest("a")
 
+    def test_more_labels_than_the_registry_gives_at_once(self):
+        days = [f"2027-01-{d:02}" for d in range(1, 30)]
+        self.assertEqual(Fake({"a": dict.fromkeys(days, b"x")}).labels("a"), days[::-1])
+
+    def test_the_list_of_the_small_image(self):
+        tar = published.io.BytesIO()
+        with published.tarfile.open(fileobj=tar, mode="w") as t:
+            entry = published.tarfile.TarInfo("b/packages.lock")
+            entry.size = 5
+            t.addfile(entry, published.io.BytesIO(b"night"))
+        index, parts, wanted = self.image(tar.getvalue())
+        layers = json.dumps({"layers": [{"digest": wanted}]}).encode()
+        self.assertEqual(published.rpm_list(Fake({"b": {"2027-01-02": index, "versions-2027-01-02": layers}}, parts), "b"), b"night")
+        # Not in the file: then it was as in the image's commit.
+        commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        with published.tarfile.open(fileobj=(tar := published.io.BytesIO()), mode="w"):
+            pass
+        index, parts, wanted = self.image(tar.getvalue(), commit)
+        layers = json.dumps({"layers": [{"digest": wanted}]}).encode()
+        name = "fedora-44-slim"
+        found = published.rpm_list(Fake({name: {"2027-01-02": index, "versions-2027-01-02": layers}}, parts), name)
+        self.assertEqual(found, (ROOT / name / "packages.lock").read_bytes())
+
     def test_yesterdays_file(self):
         index, parts, wanted = self.image(b"the file")
         old = {"a": {"2027-01-01": b"{}"}}
@@ -360,7 +452,7 @@ class Published(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "not the file its image names"):
             published.yesterday(Fake(old | {"b": {"2027-01-02": index, "versions-2027-01-02": layers("sha256:" + A)}}, parts), "slim")
         with self.assertRaisesRegex(SystemExit, "not what its digest says"):
-            published.yesterday(Fake(registry.tags, parts | {wanted: b"another"}), "slim")
+            published.yesterday(Fake(registry.there, parts | {wanted: b"another"}), "slim")
         self.assertIsNone(published.yesterday(Fake({}), "slim"))
 
 

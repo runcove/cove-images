@@ -48,12 +48,17 @@ differs() {
 }
 
 published() { # <owner> <image>: the commit its newest image was made from, or nothing
-    local name="$1/cove-$2" token label
+    local name="$1/cove-$2" token label next
     ask() { curl -fsS --proto '=https' --retry 3 --max-time 60 "$@"; }
     token="$(ask "https://ghcr.io/token?scope=repository:$name:pull" | jq -er .token)" || return 0
-    # Only a date label counts. The job "label" sets it last, so what has one was also signed.
-    label="$(ask -H "Authorization: Bearer $token" "https://ghcr.io/v2/$name/tags/list?n=1000" \
-        | jq -r '.tags[]?' | { grep -xE '[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?' || true; } | sort -V | tail -n 1)" || return 0
+    # Only a date label counts. The job "label" sets it last, so what has one was also signed. The registry gives at most
+    # 1000 labels at once, the oldest first, and a header says how to ask for the next ones.
+    next="n=1000"; : > "$T/tags"
+    while [[ -n "$next" ]]; do
+        ask -D "$T/headers" -H "Authorization: Bearer $token" "https://ghcr.io/v2/$name/tags/list?$next" | jq -r '.tags[]?' >> "$T/tags" || return 0
+        next="$(tr -d '\r' < "$T/headers" | sed -nE 's/^[Ll]ink: <[^>?]*[?]([^>]*)>; *rel="?next"?.*$/\1/p' | tail -n 1)"
+    done
+    label="$({ grep -xE '[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?' "$T/tags" || true; } | sort -V | tail -n 1)"
     [[ -n "$label" ]] || return 0
     ask -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.index.v1+json' \
         "https://ghcr.io/v2/$name/manifests/$label" | jq -r '.annotations["org.opencontainers.image.revision"] // empty' || return 0

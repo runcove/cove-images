@@ -74,7 +74,13 @@ cat > "$T/bin/curl" <<'C'
 url="${*: -1}"
 case "$url" in
     *scope=repository:own/cove-a:pull) echo '{"token": "t"}' ;;
-    *own/cove-a/tags/list*) echo "$TAGS" ;;
+    *own/cove-a/tags/list*)
+        while [ $# -gt 1 ]; do [ "$1" != -D ] || headers="$2"; shift; done
+        # A list in two parts, as the registry gives a long one: the newest label is in the second.
+        case "$url" in
+            *last=*) echo '{"tags": ["2026-02-01.10"]}'; : > "$headers" ;;
+            *) echo "$TAGS"; printf 'HTTP/2 200\r\n%s\r\n' "${LINK:-x: y}" > "$headers" ;;
+        esac ;;
     *own/cove-a/manifests/2026-02-01.10) echo "{\"annotations\": {\"org.opencontainers.image.revision\": \"$NEW\"}}" ;;
     *) echo "curl: 403 $url" >&2; exit 22 ;;
 esac
@@ -84,6 +90,7 @@ export NEW="$start" TAGS='{"tags": ["2026-02-01.10", "2026-02-01.9", "2026-02-01
 want "a is published and the same, b isn't there" "$B" --published Own
 echo new >> a/image.env; commit; echo new >> README.md; commit
 want "a changed before the last push" "$BOTH" --published own
+NEW="$(git rev-parse HEAD)" TAGS='{"tags": ["2026-01-31"]}' LINK='link: </v2/own/cove-a/tags/list?last=x&n=1000>; rel="next"' want "the newest label is on the next page" "$B" --published own
 NEW="$(git rev-parse HEAD)" want "a is published again" "$B" --published own
 TAGS='{"tags": ["sha256-ff"]}' want "a has no date label" "$BOTH" --published own
 TAGS='no JSON' want "the list is not readable" "$BOTH" --published own
