@@ -55,7 +55,8 @@ defaults:
     shell: bash
 
 concurrency:
-  group: publish
+  # A push does not wait for a night. Both may publish at the same time: their labels differ ("versions" below).
+  group: publish-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
@@ -120,11 +121,13 @@ jobs:
         env:
           SIDE: slim
           OWNER: ${{ github.repository_owner }}
+          # A night takes the day's first label. A push starts at the second, so it counts as newer than a night still at work.
+          FIRST: ${{ github.event_name == 'schedule' && 1 || 2 }}
           # It may only read this public repository. GitHub answers more questions an hour with it.
           VERSIONS_TOKEN: ${{ github.token }}
         run: |
           export PATH="$RUNNER_TEMP/bin:$PATH" COSIGN="$RUNNER_TEMP/bin/cosign"
-          label="$(python3 shared/night/published.py label "$OWNER" "$SIDE")"
+          label="$(python3 shared/night/published.py label "$OWNER" "$SIDE" "$FIRST")"
           python3 shared/night/published.py yesterday "$OWNER" "$SIDE" "$RUNNER_TEMP/yesterday.tar"
           more=(); [ ! -e "$RUNNER_TEMP/yesterday.tar" ] || more+=(--yesterday "$RUNNER_TEMP/yesterday.tar")
           if [ "$SIDE" = large ]; then

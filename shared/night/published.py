@@ -104,9 +104,9 @@ class Registry:
         return found[0], json.loads(self.part(image, "blobs", config))["sources"]
 
 
-def free_label(registry, side, today):
+def free_label(registry, side, today, first=1):
     used = {label for image in images(side) for label in registry.labels(image)}
-    return next(name for n in range(1, 1000) if (name := today if n == 1 else f"{today}.{n}") not in used)
+    return next(name for n in range(first, 1000) if (name := today if n == 1 else f"{today}.{n}") not in used)
 
 
 def yesterday(registry, side):
@@ -125,8 +125,8 @@ def yesterday(registry, side):
 
 def main():
     match sys.argv[1:]:
-        case ["label", owner, ("slim" | "large") as side]:
-            print(free_label(Registry(owner), side, datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")))
+        case ["label", owner, ("slim" | "large") as side, ("1" | "2") as first]:
+            print(free_label(Registry(owner), side, datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), int(first)))
         case ["yesterday", owner, ("slim" | "large") as side, path]:
             if data := yesterday(Registry(owner), side):
                 pathlib.Path(path).write_bytes(data)

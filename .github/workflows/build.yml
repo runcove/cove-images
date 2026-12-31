@@ -49,7 +49,8 @@ defaults:
 
 concurrency:
   # With the image's name: publish.yml calls this once for each, and they would cancel each other.
-  group: build-${{ github.workflow }}-${{ github.ref }}-${{ inputs.image }}
+  # With what started it: a push does not wait for a night.
+  group: build-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.image }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

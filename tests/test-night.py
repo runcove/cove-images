@@ -339,6 +339,10 @@ class Published(unittest.TestCase):
         self.assertEqual(published.free_label(Fake(tags), "slim", "2027-01-02"), "2027-01-02.3")
         self.assertEqual(published.free_label(Fake(tags), "slim", "2027-01-03"), "2027-01-03")
         self.assertEqual(published.free_label(Fake({}), "slim", "2027-01-03"), "2027-01-03")
+        # A push while the night is still at work: another label than the night's, and a newer one.
+        push = published.free_label(Fake(tags), "slim", "2027-01-03", 2)
+        self.assertEqual(push, "2027-01-03.2")
+        self.assertGreater(published.order(push), published.order("2027-01-03"))
 
     def test_the_newest(self):
         tags = {"a": {"2027-01-02.9": b"x", "2027-01-02.10": b"y", "latest": b"z"}}

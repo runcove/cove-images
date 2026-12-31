@@ -49,17 +49,17 @@ def text_of(name):
     return lines[lines.index("\non:\n"):]
 
 
-AFTER = """  # The end of a run of publish.yml: a loaded image is built on the newest small one.
+AFTER = """  # The end of a run of publish.yml, for the nights: then a loaded image is built on the small one of the same night.
   workflow_run: # zizmor: ignore[dangerous-triggers] the job "images" says which runs count, and nothing is taken from one
     workflows: [publish]
     types: [completed]
     branches: [main]
 """
-COUNTS = """    # By the file's path, as any workflow can take the name; and of this repository, started by a push or the schedule.
+COUNTS = """    # Of publish.yml's runs only a night's counts, by the file's path, as any workflow can take the name.
     if: >-
-      vars.PUBLISH_LARGE == 'yes' && github.event.workflow_run.path == '.github/workflows/publish.yml' &&
-      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository &&
-      contains(fromJSON('["push", "schedule"]'), github.event.workflow_run.event)
+      vars.PUBLISH_LARGE == 'yes' && (github.event_name == 'push' ||
+      (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.path == '.github/workflows/publish.yml' &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
 """
 LATEST = """      - name: Move "latest"
         # Last of all, so whoever looks at it finds a signed image. Never back to an older one.
@@ -83,12 +83,12 @@ def as_large(same):
         for gone in (rf"  build-{image}:\n(?:    .*\n)+\n", rf"      - build-{image}\n", rf"(?<=[ ]){image} "):
             same, count = re.subn(gone, "", same)
             assert count, (image, gone)
-    start, end = same.index("  push:\n"), same.index("\npermissions: {}\n")
+    start, end = same.index("  schedule:\n"), same.index("\npermissions: {}\n")
     same = same[:start] + AFTER + same[end:]
     for old, new in (("-slim", "-loaded"), ("PUBLISH_AND_SIGN", "PUBLISH_LARGE"), ("/build.yml", "/build-large.yml"), ("/publish.yml@", "/publish-large.yml@"),
-                     ("group: publish\n", "group: publish-large\n"), ("changed.sh --published", "changed.sh --large --published"),
+                     ("group: publish-${{ github.event_name }}\n", "group: publish-large-${{ github.event_name }}-${{ github.event.workflow_run.event }}\n"), ("changed.sh --published", "changed.sh --large --published"),
                      ("Which images changed\n", "Which large images changed\n" + COUNTS), ("SIDE: slim\n", "SIDE: large\n"),
-                     ("github.event_name ==", "github.event.workflow_run.event =="), ("timeout-minutes: 30\n", "timeout-minutes: 60\n")):
+                     ("github.event_name == 'schedule'", "github.event_name == 'workflow_run'"), ("timeout-minutes: 30\n", "timeout-minutes: 60\n")):
         assert old in same, old
         same = same.replace(old, new)
     return same + LATEST
@@ -136,11 +136,11 @@ class Workflows(unittest.TestCase):
 
     def test_the_large_images(self):
         flow = FLOWS["build-large"]
-        # A pull request, a person, or publish-large.yml. Only for the last one the image is kept.
+        # A pull request, a person, or publish-large.yml. Only for the last one, after a push or a night, the image is kept.
         self.assertEqual(set(flow[True]), {"pull_request", "workflow_dispatch", "workflow_call"})
         for step in flow["jobs"]["build"]["steps"]:
             if "upload-artifact" in step.get("uses", "") or step.get("id") == "result":
-                self.assertEqual(step["if"], "github.event_name == 'workflow_run'")
+                self.assertEqual(step["if"], """contains(fromJSON('["push", "workflow_run"]'), github.event_name)""")
         self.assertEqual(flow[True]["workflow_dispatch"]["inputs"]["image"]["options"], LARGE)
         text = (ROOT / ".github/workflows/build-large.yml").read_text()
         for word in ("secrets.", "github.token", "docker push", "podman push", "actions/cache"):
@@ -177,12 +177,19 @@ class Workflows(unittest.TestCase):
         """Never workflow_call: any repository could then sign with these files' names."""
         on = FLOWS["publish"][True]  # YAML 1.1 reads "on" as true
         self.assertEqual((set(on), on["push"], len(on["schedule"])), ({"push", "schedule"}, {"branches": ["main"]}, 1))
-        self.assertEqual(FLOWS["publish-large"][True], {"workflow_run": {"workflows": ["publish"], "types": ["completed"], "branches": ["main"]}})
-        first = FLOWS["publish-large"]["jobs"]["images"]["if"]
-        for part in ("workflow_run.path == '.github/workflows/publish.yml'", "head_branch == 'main'", "head_repository.full_name == github.repository",
-                     """contains(fromJSON('["push", "schedule"]'), github.event.workflow_run.event)"""):
-            self.assertIn(part, first)
-        self.assertNotIn("||", first)
+        self.assertEqual(FLOWS["publish-large"][True], {"push": {"branches": ["main"]}, "workflow_run": {"workflows": ["publish"], "types": ["completed"], "branches": ["main"]}})
+        first = " ".join(FLOWS["publish-large"]["jobs"]["images"]["if"].split())
+        self.assertRegex(first, r"^vars\.PUBLISH_LARGE == 'yes' && \(github\.event_name == 'push' \|\| \(github\.event\.workflow_run\.event == 'schedule' && ")
+        for part in ("workflow_run.path == '.github/workflows/publish.yml'", "head_branch == 'main'", "head_repository.full_name == github.repository"):
+            self.assertIn(" && github.event.workflow_run." + part.removeprefix("workflow_run."), first)
+        self.assertEqual(first.count("||"), 1)
+
+    def test_a_push_does_not_wait_for_a_night(self):
+        for name in ("publish", "publish-large", "build", "build-large"):
+            self.assertIn("${{ github.event_name }}", FLOWS[name]["concurrency"]["group"], name)
+        # The end of a push's run starts one of publish-large too, which does nothing. It must not take a night's place in the queue.
+        self.assertIn("${{ github.event.workflow_run.event }}", FLOWS["publish-large"]["concurrency"]["group"])
+        self.assertEqual(FLOWS["publish-large"]["concurrency"]["cancel-in-progress"], False)
 
     def test_the_versions_on_their_way(self):
         """Whoever takes the file compares it with the output of the job that made it, before anything else."""

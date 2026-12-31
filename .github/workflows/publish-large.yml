@@ -7,10 +7,11 @@
 #   PUBLISH_NIGHTLY   publishing also at night, as in publish.yml
 # A private repository never signs.
 #
-# ONE TRIGGER, the end of a run of publish.yml, also of a red one: an image whose small one failed is built on yesterday's.
-# The first job says which runs count: those of that file, on main of this repository, started by a push or the schedule.
-# Nothing is taken from that run, no file and no output; the small image comes from the registry, its signature checked.
-# NEVER workflow_call, for the reason in publish.yml.
+# TWO TRIGGERS. A push to main builds at once what changed, on the small image that image.env names (with nights on: the
+# newest published one). The end of a run of publish.yml starts the nights, also when that run is red: an image whose small
+# one failed is built on the last good one. The first job says which runs count: those of that file, on main of this
+# repository, started by the schedule. Nothing is taken from that run, no file and no output; the small image comes from the
+# registry, its signature checked. NEVER workflow_call, for the reason in publish.yml.
 #
 # THE LABEL "latest" is for those who build on these images. It moves last, after the signature was checked.
 #
@@ -19,7 +20,9 @@
 name: publish-large
 
 on:
-  # The end of a run of publish.yml: a loaded image is built on the newest small one.
+  push:
+    branches: [main]
+  # The end of a run of publish.yml, for the nights: then a loaded image is built on the small one of the same night.
   workflow_run: # zizmor: ignore[dangerous-triggers] the job "images" says which runs count, and nothing is taken from one
     workflows: [publish]
     types: [completed]
@@ -38,17 +41,18 @@ defaults:
     shell: bash
 
 concurrency:
-  group: publish-large
+  # A push does not wait for a night. Both may publish at the same time: their labels differ ("versions" below).
+  group: publish-large-${{ github.event_name }}-${{ github.event.workflow_run.event }}
   cancel-in-progress: false
 
 jobs:
   images:
     name: Which large images changed
-    # By the file's path, as any workflow can take the name; and of this repository, started by a push or the schedule.
+    # Of publish.yml's runs only a night's counts, by the file's path, as any workflow can take the name.
     if: >-
-      vars.PUBLISH_LARGE == 'yes' && github.event.workflow_run.path == '.github/workflows/publish.yml' &&
-      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository &&
-      contains(fromJSON('["push", "schedule"]'), github.event.workflow_run.event)
+      vars.PUBLISH_LARGE == 'yes' && (github.event_name == 'push' ||
+      (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.path == '.github/workflows/publish.yml' &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -65,7 +69,7 @@ jobs:
       - id: images
         env:
           OWNER: ${{ github.repository_owner }}
-          NIGHT: ${{ github.event.workflow_run.event == 'schedule' }}
+          NIGHT: ${{ github.event_name == 'workflow_run' }}
         run: |
           changed="$(.github/changed.sh --large --published "$OWNER")"
           # At night every image is built, and only one whose recipe has not changed is compared with the published one.
@@ -78,7 +82,7 @@ jobs:
   versions:
     name: The day's versions
     needs: images
-    if: needs.images.outputs.images != '[]' && (github.event.workflow_run.event == 'schedule' || vars.PUBLISH_NIGHTLY == 'yes')
+    if: needs.images.outputs.images != '[]' && (github.event_name == 'workflow_run' || vars.PUBLISH_NIGHTLY == 'yes')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -108,11 +112,13 @@ jobs:
         env:
           SIDE: large
           OWNER: ${{ github.repository_owner }}
+          # A night takes the day's first label. A push starts at the second, so it counts as newer than a night still at work.
+          FIRST: ${{ github.event_name == 'workflow_run' && 1 || 2 }}
           # It may only read this public repository. GitHub answers more questions an hour with it.
           VERSIONS_TOKEN: ${{ github.token }}
         run: |
           export PATH="$RUNNER_TEMP/bin:$PATH" COSIGN="$RUNNER_TEMP/bin/cosign"
-          label="$(python3 shared/night/published.py label "$OWNER" "$SIDE")"
+          label="$(python3 shared/night/published.py label "$OWNER" "$SIDE" "$FIRST")"
           python3 shared/night/published.py yesterday "$OWNER" "$SIDE" "$RUNNER_TEMP/yesterday.tar"
           more=(); [ ! -e "$RUNNER_TEMP/yesterday.tar" ] || more+=(--yesterday "$RUNNER_TEMP/yesterday.tar")
           if [ "$SIDE" = large ]; then
@@ -233,7 +239,7 @@ jobs:
       - build-ubuntu-2604-loaded
     if: >-
       !cancelled() && needs.ready.result == 'success' && needs.ready.outputs.images != '[]' &&
-      vars.PUBLISH_LARGE == 'yes' && (github.event.workflow_run.event == 'push' || vars.PUBLISH_NIGHTLY == 'yes') &&
+      vars.PUBLISH_LARGE == 'yes' && (github.event_name == 'push' || vars.PUBLISH_NIGHTLY == 'yes') &&
       github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     strategy:
       fail-fast: false
@@ -305,7 +311,7 @@ jobs:
     if: >-
       !cancelled() && needs.ready.result == 'success' && needs.ready.outputs.images != '[]' &&
       needs.publish.result != 'skipped' &&
-      vars.PUBLISH_LARGE == 'yes' && (github.event.workflow_run.event == 'push' || vars.PUBLISH_NIGHTLY == 'yes') &&
+      vars.PUBLISH_LARGE == 'yes' && (github.event_name == 'push' || vars.PUBLISH_NIGHTLY == 'yes') &&
       github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     strategy:
       fail-fast: false
@@ -386,7 +392,7 @@ jobs:
     if: >-
       !cancelled() && needs.ready.result == 'success' && needs.ready.outputs.images != '[]' &&
       needs.publish.result != 'skipped' && needs.sign.result != 'skipped' &&
-      vars.PUBLISH_LARGE == 'yes' && (github.event.workflow_run.event == 'push' || vars.PUBLISH_NIGHTLY == 'yes') &&
+      vars.PUBLISH_LARGE == 'yes' && (github.event_name == 'push' || vars.PUBLISH_NIGHTLY == 'yes') &&
       github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     strategy:
       fail-fast: false
