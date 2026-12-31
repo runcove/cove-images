@@ -216,9 +216,18 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(pathlib.Path(t, "out").read_text(), f'images=["ubuntu-2604-slim"]\narm64={found}\n')
 
     def test_arm64_of_the_large_images(self):
-        """One job builds both types, and the halves are joined as in build.yml, by the same steps."""
+        """Each type has a job of its own with the same steps, and the halves are joined as in build.yml, by the same steps."""
         flow = FLOWS["build-large"]
-        jobs, halves = flow["jobs"], {t: f"${{{{ needs.build.outputs.{t} }}}}" for t in ("amd64", "arm64")}
+        jobs, halves = flow["jobs"], {"amd64": "${{ needs.build.outputs.amd64 }}", "arm64": "${{ needs.build-arm64.outputs.arm64 }}"}
+        x86, arm = jobs["build"], jobs["build-arm64"]
+        self.assertEqual(x86["steps"], arm["steps"])
+        # Neither machine can name the other's half, nor the ARM one the whole image: a job hands out only what is listed here.
+        self.assertEqual((set(x86["outputs"]), set(arm["outputs"])), ({"digest", "version", "amd64"}, {"arm64"}))
+        self.assertEqual((x86["runs-on"], arm["runs-on"]), ("ubuntu-24.04", "ubuntu-24.04-arm"))
+        self.assertEqual((x86["env"]["TYPE"], arm["env"]["TYPE"]), ("amd64", "arm64"))
+        self.assertEqual([j["strategy"]["matrix"] for j in (x86, arm)],
+                         [{"image": f"${{{{ fromJSON(needs.images.outputs.{o}) }}}}"} for o in ("images", "arm64")])
+        self.assertEqual(set(jobs["join"]["needs"]), {"images", "build", "build-arm64"})
         steps = copy.deepcopy(FLOWS["build"]["jobs"]["join"]["steps"])
         next(s for s in steps if "run" in s)["env"] = {t.upper(): v for t, v in halves.items()}
         steps[-1]["with"]["retention-days"] = 1
@@ -233,7 +242,7 @@ class Workflows(unittest.TestCase):
                 subprocess.run(["bash", "-eo", "pipefail", "-c", pick["run"]], cwd=t, check=True, capture_output=True,
                                env={"PATH": os.environ["PATH"], "IMAGE": "x-loaded", "ARM64": on, "GITHUB_OUTPUT": f"{t}/out"})
                 out = dict(line.split("=", 1) for line in pathlib.Path(t, "out").read_text().splitlines())
-                self.assertEqual(json.loads(out["builds"]), [{"image": "x-loaded", "type": a} for a in types])
+                self.assertEqual(json.loads(out["images"]), ["x-loaded"])
                 self.assertEqual(json.loads(out["arm64"]), ["x-loaded"] if "arm64" in types else [])
 
     def test_the_join(self):
