@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034 # used by the scripts that read this one
 # To be read by the checks with internet (test-large-vm.sh --internet).
 F=/usr/local/libexec/cove/first-call SHARED=/opt/cove/first-call USERS=.local/share/cove/first-call
-names=(claude junie crush opencode firefox chromium chromium-headless-shell)
+names=(junie crush opencode firefox chromium chromium-headless-shell)
 limited="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null || echo 0)"
 fail() { echo "FAIL: $*"; exit 1; }
 as() { # <user> <command...>

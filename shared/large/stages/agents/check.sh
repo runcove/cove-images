@@ -15,11 +15,14 @@ goose 1.61.1
 pi 1.12.0
 agent-browser 0.41.1
 agent-desktop 1.2.0
+claude 2.1.352
 V
 for name in claude junie crush opencode chromium chromium-headless-shell firefox; do
     [[ "$(readlink -e "/usr/local/bin/$name")" = /usr/local/libexec/cove/first-call/first-call ]] || { echo "$name is not the first-call command" >&2; exit 1; }
 done
-found="$(find / -xdev \( -path /proc -o -path /sys -o -path /run \) -prune -o -type f \( -name claude -o -name crush -o -name opencode -o -name chrome -o -name chrome-headless-shell -o -name 'junie*' -o -name firefox -o -name firefox-bin \) ! -path '*/doc/*' \( -perm /111 -o -size +5M \) -print)"
-[[ -z "$found" && ! -e /opt/cove/first-call ]] || { echo "in the image, and must not be: $found" >&2; exit 1; }
+found="$(find / -xdev \( -path /proc -o -path /sys -o -path /run \) -prune -o -type f \( -name claude -o -name crush -o -name opencode -o -name chrome -o -name chrome-headless-shell -o -name 'junie*' -o -name firefox -o -name firefox-bin \) ! -path '*/doc/*' ! -path '/opt/cove/first-call/claude/*' \( -perm /111 -o -size +5M \) -print)"
+[[ -z "$found" && "$(ls -A /opt/cove/first-call)" = claude ]] || { echo "in the image, and must not be: $found $(ls -A /opt/cove/first-call)" >&2; exit 1; }
+# Claude Code is the unchanged file that Anthropic published.
+(. /usr/local/libexec/cove/first-call/pins/claude.env; echo "$SHA256  /opt/cove/first-call/claude/$VERSION/claude" | sha256sum -c --quiet -) || exit 1
 [[ "$(systemctl is-enabled cove-first-call.service)" = disabled ]] || { echo "the service is switched on" >&2; exit 1; }
-echo "none of the first-call programs is here"
+echo "of the first-call programs only Claude Code is here"

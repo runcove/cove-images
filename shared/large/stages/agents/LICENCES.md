@@ -1,6 +1,7 @@
 # Licences of the coding agents in the large images
 
-No licence here forbids passing a program on. In the image, `/usr/share/doc/cove-agents/` has a folder with each
+**Claude Code is not open source.** It is in the image unchanged, as [Anthropic's terms for products](https://code.claude.com/docs/en/legal-and-compliance)
+allow, and whoever uses it does so under Anthropic's terms. No licence of the others forbids passing a program on. In the image, `/usr/share/doc/cove-agents/` has a folder with each
 agent's own licence, `parts.tsv` for the npm packages, and `libraries.txt.xz` (read it with `xzless`)
 for the libraries that are built into the ready-made programs: a line for each, and every text once.
 
@@ -12,6 +13,7 @@ for the libraries that are built into the ready-made programs: a line for each, 
 | agent-desktop 1.2.0 | Apache-2.0 | 143 | its folder, `libraries.txt.xz` |
 | Gemini CLI | Apache-2.0 | npm packages | `parts.tsv`; for packages without a text, `libraries.txt.xz` |
 | pi | MIT | npm packages | the same |
+| Claude Code 2.1.352 | Anthropic's terms, not open source | not listed here | its folder |
 
 ## With a condition to know
 

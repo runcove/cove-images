@@ -128,7 +128,7 @@ The same in both, unless it says otherwise:
 - **Command-line tools:** `kubectl`, `helm`, `k9s`, OpenTofu (`tofu`), `act`, `lazygit`, `just`, `hyperfine`, `watchexec`, `git-lfs`.
 - **Media:** `ffmpeg` and ImageMagick.
 - **A desktop,** Xfce, with a viewer for the browser on your own machine. It is off until somebody runs `cove-desktop on`.
-- **Coding agents:** Codex, Gemini CLI, Goose and pi; agent-browser and agent-desktop, with which an agent uses a browser and the desktop.
+- **Coding agents:** Claude Code, Codex, Gemini CLI, Goose and pi; agent-browser and agent-desktop, with which an agent uses a browser and the desktop.
 - **The shell names the package of a command that isn't there,** also without a network (`command-not-found`). On Debian
   its data is as old as the image: `apt update` leaves out the 80 MB it is made from, unless you remove
   `/etc/apt/apt.conf.d/60cove-no-contents`.
@@ -164,10 +164,16 @@ working: `sudo dnf remove x264-libs`.
 
 ### Not inside: fetched on the first call
 
-**Claude Code, Junie, Crush, OpenCode, Playwright's Chromium and Firefox are not in the images.** Only their commands are. The
+**Junie, Crush, OpenCode, Playwright's Chromium and Firefox are not in the images.** Only their commands are. The
 first call of one says what it fetches, from which address and under whose terms, fetches it from there, checks
 it and runs it. [The list](shared/large/AGENTS-AND-BROWSERS.md#not-in-the-image-fetched-from-the-maker-on-the-first-call)
 has each one's maker, address, check and terms.
+
+### Claude Code
+
+**Claude Code is preinstalled, and it is not open source.** It is the unchanged program as Anthropic publishes it. Whoever uses it
+does so under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance), with an account or key of their own. These
+images are cove's; Anthropic did not make them and does not endorse them.
 
 ### Not there at all
 
@@ -301,6 +307,9 @@ licences: [LICENCES.md](LICENCES.md) names those with a condition to know, and
 [Business Source License 1.1](https://github.com/hashicorp/vault/blob/v2.2.3/LICENSE). You may use it, in production
 too, and pass it on together with its licence text. You may not offer it to others in competition with the
 vendor's paid versions. [LICENCES.md](LICENCES.md#hashicorp-vault-is-not-open-source) says more.
+
+**The loaded images also hold Claude Code, which is not open source either:** [its own section](#claude-code) says under whose terms
+it is used.
 
 "Ubuntu" is a trademark of Canonical Ltd. This project is not made, approved or supported by Canonical.
 
