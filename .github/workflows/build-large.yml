@@ -3,6 +3,9 @@
 # keeps the image, as an artifact.
 #
 # A large image is made of a published one (BASE in its image.env), so it isn't part of build.yml.
+#
+# An image whose image.env says ARM64=yes is built for arm64 too, on GitHub's arm64 machine: for a pull request and by hand
+# always, and on main once PUBLISH_ARM64 is switched on, as in build.yml. Then "join" makes one index of both halves.
 name: build-large
 
 on:
@@ -30,16 +33,16 @@ on:
     outputs:
       digest:
         description: The checksum of the image's index
-        value: ${{ jobs.build.outputs.digest }}
+        value: ${{ jobs.join.outputs.digest || jobs.build.outputs.digest }}
       same:
         description: It is true when nothing in the image is new, compared with the published one
-        value: ${{ jobs.build.outputs.same }}
+        value: ${{ jobs.build.outputs.same == 'true' && (jobs.images.outputs.arm64 == '[]' || jobs.build-arm64.outputs.same == 'true') }}
       version:
         description: The date label
         value: ${{ jobs.build.outputs.version }}
       types:
         description: The processor types in it, as the signature names them
-        value: amd64
+        value: ${{ jobs.join.outputs.types || 'amd64' }}
 
 permissions: {}
 
@@ -61,6 +64,7 @@ jobs:
       contents: read
     outputs:
       images: ${{ steps.images.outputs.images }}
+      arm64: ${{ steps.images.outputs.arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,14 +80,18 @@ jobs:
           python3 tests/test-disk-check.py
           python3 tests/test-large-libraries.py
           python3 shared/large/libraries.py --check
+          python3 shared/large/libraries.py --arm64 --check
           tests/test-large-release.sh
           tests/test-first-call.sh
+          tests/test-first-call-renew.sh
           tests/test-desktop-screen.sh
           tests/test-scan-kernel.sh
           python3 shared/large/agent-libraries.py --check
+          python3 shared/large/agent-libraries.py --arm64 --check
       - id: images
         env:
           IMAGE: ${{ inputs.image }}
+          ARM64: ${{ !contains(fromJSON('["push", "workflow_run"]'), github.event_name) || vars.PUBLISH_ARM64 == 'yes' }}
         run: |
           if [ -n "$IMAGE" ]; then
             images="$(jq -cn '$ARGS.positional' --args "$IMAGE")"
@@ -91,6 +99,13 @@ jobs:
             images="$(.github/changed.sh --large HEAD^1)"
           fi
           echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+          # Those of them that are also built for arm64.
+          arm64=()
+          for image in $(jq -r '.[]' <<< "$images"); do
+            if [ "$ARM64" = true ] && grep -qx 'ARM64=yes' "$image/image.env"; then arm64+=("$image"); fi
+          done
+          both="$(jq -cn '$ARGS.positional' --args "${arm64[@]}")"
+          echo "arm64=$both" | tee -a "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.image }}
@@ -109,12 +124,16 @@ jobs:
       digest: ${{ steps.result.outputs.digest }}
       version: ${{ steps.result.outputs.version }}
       same: ${{ steps.same.outputs.same }}
+      # Its half, for "join". The other half's checksum comes from the other job, so that neither machine can name both:
+      # jobs of one matrix write into the same outputs, and every job of a run into the same store of artifacts.
+      amd64: ${{ steps.result.outputs.amd64 }}
     env:
       IMAGE: ${{ matrix.image }}
+      TYPE: amd64
       STATE: /mnt/state
       # The host name inside the container that shared/large/layer.sh builds in.
       BUILD_CONTAINER: cove-image-build-container
-    steps:
+    steps: &build
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -150,10 +169,12 @@ jobs:
           [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
           # layer.sh makes namespaces of its own as an ordinary user, which Ubuntu refuses by default.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          command -v podman > /dev/null || { sudo apt-get -q update; sudo apt-get -q -y install podman; }
           podman --version
           /usr/bin/python3 -m venv "$RUNNER_TEMP/ansible"
           "$RUNNER_TEMP/ansible/bin/pip" install -q --require-hashes --only-binary :all: -r .github/large/ansible.txt
-          docker build -q -t builder -f .github/builder/Containerfile .github/builder
+          docker build -t builder -f .github/builder/Containerfile .github/builder > "$RUNNER_TEMP/builder.log" 2>&1 \
+            || { cat "$RUNNER_TEMP/builder.log"; exit 1; }
       - name: The published image it is built on
         timeout-minutes: 20
         run: shared/large/fetch-base.sh "$IMAGE" "$STATE/base"
@@ -161,31 +182,34 @@ jobs:
         timeout-minutes: 30
         run: |
           # Only an image with RPM packages has such a list. The others' packages come from the archive's snapshot, in the stages.
-          [ -e "$IMAGE/packages.lock" ] || exit 0
+          . "$IMAGE/image.env"
+          [ -n "${RPM_LOCK:-}" ] || exit 0
           docker run --rm -v "$PWD:/repo:ro" -v "$STATE:/state" builder \
             /repo/shared/rpm/fetch.sh "/repo/$IMAGE" /state/packages.cache /state/packages
       - name: Build
         timeout-minutes: 150
         run: |
           export PATH="$RUNNER_TEMP/ansible/bin:$PATH" TMPDIR="$STATE"
-          packages=(); [ ! -e "$IMAGE/packages.lock" ] || packages=(--packages "$STATE/packages")
+          packages=(); [ ! -e "$STATE/packages" ] || packages=(--packages "$STATE/packages")
           shared/large/layer.sh "${packages[@]}" --image "$IMAGE" --base "$STATE/base" --work "$STATE/work" --out "$STATE/image" \
             --stage shared/large/stages/runtimes.yml --stage shared/large/stages/desktop.yml \
             --stage shared/large/stages/agents.yml
           df -h "$STATE"
       - name: Start test
-        timeout-minutes: 30
+        timeout-minutes: ${{ env.TYPE == 'arm64' && 150 || 30 }}
         run: |
           version="$(podman unshare sh -c 'cat "$1"/work/trees/base-*/etc/cove/version' - "$STATE")"
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" -e COVE_VERSION="$version" \
-            -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/boot-test.sh /image 1500
+            -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            /repo/tests/boot-test.sh /image "$([ -e /dev/kvm ] && echo 1500 || echo 8400)"
       - name: Checks in a VM
-        timeout-minutes: 30
+        timeout-minutes: ${{ env.TYPE == 'arm64' && 150 || 30 }}
         run: |
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" \
-            -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/test-large-vm.sh /image 1500
+            -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            /repo/tests/test-large-vm.sh /image "$([ -e /dev/kvm ] && echo 1500 || echo 8400)"
       - name: What nobody meant to be on the disk
         timeout-minutes: 20
         run: |
@@ -239,6 +263,7 @@ jobs:
         timeout-minutes: 45
         env:
           VERSIONS: ${{ inputs.versions }}
+          HALF: ${{ contains(fromJSON(needs.images.outputs.arm64), matrix.image) }}
         run: |
           mount=() versions=()
           if [ -n "$VERSIONS" ]; then mount=(-v "$RUNNER_TEMP/versions:/versions:ro") versions=(--versions /versions/versions.tar); fi
@@ -248,14 +273,16 @@ jobs:
             --disk /state/image --out /state/layout > "$RUNNER_TEMP/packed"
           { read -r digest; read -r version; } < "$RUNNER_TEMP/packed"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$version" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
-          { echo "digest=$digest"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
-          echo "Image \`$IMAGE\` \`$version\`, \`$digest\`, not signed" >> "$GITHUB_STEP_SUMMARY"
+          # One half is no result by itself, so that nobody can take it for the whole.
+          name=digest; [ "$HALF" = false ] || name="$TYPE"
+          { echo "$name=$digest"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          echo "Image \`$IMAGE\` \`$version\`, \`$digest\`, $TYPE, not signed" >> "$GITHUB_STEP_SUMMARY"
       - name: Is anything in it new
         id: same
         if: inputs.compare
         timeout-minutes: 5
         env:
-          ARCH: amd64
+          ARCH: ${{ env.TYPE }}
           OWNER: ${{ github.repository_owner }}
         run: |
           .github/cosign.sh "$RUNNER_TEMP/cosign"
@@ -267,8 +294,105 @@ jobs:
         if: contains(fromJSON('["push", "workflow_run"]'), github.event_name)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: layout-${{ matrix.image }}
+          name: ${{ contains(fromJSON(needs.images.outputs.arm64), matrix.image) && env.TYPE || 'layout' }}-${{ matrix.image }}
           path: /mnt/state/layout
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  # The same steps on GitHub's arm64 machine.
+  build-arm64:
+    name: Build ${{ matrix.image }} for arm64
+    needs: images
+    if: needs.images.outputs.arm64 != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.arm64) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    outputs:
+      arm64: ${{ steps.result.outputs.arm64 }}
+      same: ${{ steps.same.outputs.same }}
+    env:
+      IMAGE: ${{ matrix.image }}
+      TYPE: arm64
+      STATE: /mnt/state
+      BUILD_CONTAINER: cove-image-build-container
+    steps: *build
+
+  # Makes one index of both halves. It takes no file of this repository, has no right at all, and believes only the
+  # checksums that the two builds gave: every file is compared with its name, and the index with the job's word.
+  join:
+    name: One index of both types for ${{ matrix.image }}
+    needs: [images, build, build-arm64]
+    # Only what is published is packed, and so joined.
+    if: needs.images.outputs.arm64 != '[]' && contains(fromJSON('["push", "workflow_run"]'), github.event_name)
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.arm64) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {}
+    outputs:
+      digest: ${{ steps.join.outputs.digest }}
+      types: ${{ steps.join.outputs.types }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: amd64-${{ matrix.image }}
+          path: amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arm64-${{ matrix.image }}
+          path: arm64
+      - name: Join
+        id: join
+        env:
+          AMD64: ${{ needs.build.outputs.amd64 }}
+          ARM64: ${{ needs.build-arm64.outputs.arm64 }}
+        run: |
+          half() { # <type> <checksum of its index> <what runs it> <the agent's target>
+            local index="$1/blobs/sha256/${2#sha256:}" manifest config
+            [[ "$2" =~ ^sha256:[0-9a-f]{64}$ ]]
+            # Every file has the checksum it is named by, so what follows can go by the names.
+            (cd "$1/blobs/sha256" && for f in *; do echo "$f  $f"; done | sha256sum -c --quiet --strict -)
+            [ "$(find "$1/blobs/sha256" -mindepth 1 | wc -l)" = "$(find "$1/blobs/sha256" -type f | wc -l)" ]
+            jq -e --arg digest "$2" '.manifests | length == 1 and .[0].digest == $digest' "$1/index.json" > /dev/null
+            # One entry, for this type.
+            jq -e --arg type "$1" --arg vmm "$3" '.manifests | length == 1 and (.[0].platform | .architecture == $type and .os == "linux")
+              and .[0].annotations == {"dev.runcove.box.cpu-baseline": "generic", "dev.runcove.box.vmm": $vmm}' "$index" > /dev/null
+            manifest="$1/blobs/sha256/$(jq -r '.manifests[0].digest | ltrimstr("sha256:")' "$index")"
+            config="$1/blobs/sha256/$(jq -r '.config.digest | ltrimstr("sha256:")' "$manifest")"
+            jq -e --arg type "$1" --arg vmm "$3" --arg target "$4" '.arch == $type and .vmm == $vmm and
+              .agent.target == $target' "$config" > /dev/null
+            for digest in $(jq -r '.layers[].digest | ltrimstr("sha256:")' "$manifest"); do [ -s "$1/blobs/sha256/$digest" ]; done
+          }
+          half amd64 "$AMD64" cloud-hypervisor x86_64-unknown-linux-musl
+          half arm64 "$ARM64" vz aarch64-unknown-linux-musl
+          one="amd64/blobs/sha256/${AMD64#sha256:}" other="arm64/blobs/sha256/${ARM64#sha256:}"
+          # Name, version, commit, date and texts are the same, and only the entries differ.
+          [ "$(jq -cS 'del(.manifests)' "$one")" = "$(jq -cS 'del(.manifests)' "$other")" ]
+          mkdir -p layout/blobs/sha256
+          mv amd64/oci-layout layout/
+          index="$(jq -cS --slurpfile other "$other" '.manifests += $other[0].manifests' "$one")"
+          digest="$(printf %s "$index" | sha256sum | cut -d' ' -f1)"
+          jq -c --arg digest "sha256:$digest" --argjson size "$(printf %s "$index" | wc -c)" \
+            '.manifests[0] |= (.digest = $digest | .size = $size)' amd64/index.json > layout/index.json
+          # The two old indexes stay behind.
+          rm "$one" "$other"
+          mv -f amd64/blobs/sha256/* arm64/blobs/sha256/* layout/blobs/sha256/
+          printf %s "$index" > "layout/blobs/sha256/$digest"
+          { echo "digest=sha256:$digest"; echo "types=amd64+arm64"; } >> "$GITHUB_OUTPUT"
+          echo "Both types: \`sha256:$digest\`, not signed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layout-${{ matrix.image }}
+          path: layout
           retention-days: 1
           compression-level: 0
           if-no-files-found: error

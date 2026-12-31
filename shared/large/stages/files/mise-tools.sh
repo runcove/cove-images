@@ -7,7 +7,7 @@ export HOME=/root MISE_YES=1 MISE_DATA_DIR=/usr/local/share/mise MISE_GLOBAL_CON
 tools="$(sed -n '/^\[tools\]/,/^\[settings/{/ = /p}' "$RUN/mise.toml")"
 printf '%s\n' "$tools" > "$tmp/tools"
 sed -i "/^\[tools\]/r $tmp/tools" "$MISE_GLOBAL_CONFIG_FILE"
-install -m 0644 "$PINS/mise.lock" /etc/mise/mise.lock
+install -m 0644 "$OWN/mise.lock" /etc/mise/mise.lock
 while read -r tool _; do
     retry mise install "$tool" --yes
     # mise's exit code is not reliable: the tool must be listed, and not as missing.

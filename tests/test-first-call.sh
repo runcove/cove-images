@@ -20,7 +20,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if self.path == "/cut":  # half of the file, then the connection ends
             self.send_response(200); self.send_header("Content-Length", "2000"); self.end_headers()
             self.wfile.write(b"x" * 1000); return
-        time.sleep(0.5); super().do_GET()
+        if self.path == "/tool": time.sleep(0.5)  # so that two calls at once do meet
+        super().do_GET()
     def log_message(self, *a): pass
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 open("../port", "w").write(str(s.server_port)); s.serve_forever()
@@ -51,6 +52,7 @@ refused() { # <name> <words>
     grep -q "$2" "$T/err" || fail "$1 does not say: $2"
     empty "$1" || fail "$1 left something"
 }
+[[ "${BASH_SOURCE[0]}" = "$0" ]] || return 0 # test-first-call-renew.sh reads only what is above
 pin good "$W/tool" "$sum" "SIGNATURE=$W/tool.sig KEY=good.gpg $good"
 [[ "$("$T/good" a "b c" 2> "$T/err")" = "tool runs: a b c" ]] || fail "good case"
 { grep -qF "$W/tool" "$T/err" && grep -q https://terms.example "$T/err"; } || fail "no address or terms"
@@ -101,7 +103,7 @@ release() { # <version in the address> <version in the list> [key]
     rm -f "$T/www/r/$1/SUMS.asc"; gpg -q --batch -u "${3:-good}" --armor --detach-sign -o "$T/www/r/$1/SUMS.asc" "$T/www/r/$1/SUMS"
 }
 latest() { # <name> [more]
-    pin "$1" none none "KIND=tar VERSION=162.0 LATEST=$W/now LATEST_KEY=NOW RELEASES=$W/r LIST=SUMS FILE_BEFORE=linux/tool- FILE_AFTER=.tar.xz KEY=good.gpg $good NO_UPDATER=d/policies.json ${2:-}"
+    pin "$1" "" "" "KIND=tar VERSION=162.0 LATEST=$W/now LATEST_KEY=NOW RELEASES=$W/r LIST=SUMS FILE_BEFORE=linux/tool- FILE_AFTER=.tar.xz KEY=good.gpg $good NO_UPDATER=d/policies.json ${2:-}"
 }
 chmod 755 "$T/system"
 release 161.0.2 161.0.2; latest old; refused old "nothing below 162.0 is accepted"; ok "an old list, rightly signed"

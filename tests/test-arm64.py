@@ -3,11 +3,13 @@
 import base64
 import gzip
 import importlib.util
+import json
 import pathlib
 import re
 import struct
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from compression import zstd
 
@@ -50,6 +52,15 @@ class Arm64(unittest.TestCase):
         self.assertIn("console=ttyS0", (SHARED / "boot_cmdline").read_text())
         self.assertEqual((SHARED / "arm64/boot_cmdline").read_text(), "console=hvc0 root=/dev/vda1 rw panic=1\n")
 
+    def test_debian_12_has_its_console_from_the_initrd_on(self):
+        """Its kernel has virtio_console as a module: two files for initramfs-tools, on arm64 only."""
+        layer = ROOT / "debian-12-slim/mkosi.images/slim"
+        files = layer / "arm64/usr/share/initramfs-tools"
+        self.assertEqual([w for w in (files / "modules.d/cove-console").read_text().splitlines() if w[:1] != "#"], ["virtio_console"])
+        # mkinitramfs reads the second one too, and must not lose its own output by it.
+        done = subprocess.run(["sh", "-ec", '. "$1"; echo still here', "-", files / "conf.d/cove-console"], check=True, capture_output=True, text=True)
+        self.assertEqual((done.stdout, done.stderr), ("still here\n", ""))
+
     def test_the_console_and_the_archive(self):
         with tempfile.TemporaryDirectory() as t:
             found = {}
@@ -90,10 +101,40 @@ class Arm64(unittest.TestCase):
                 elif image.name.startswith("debian"):
                     self.assertEqual((x86[1], arm[1]), ("linux-image-amd64", "linux-image-arm64"))
                     parts = {p.name: p.read_text() for p in (image / "mkosi.images/slim/mkosi.conf.d").iterdir()}
-                    self.assertEqual(parts, {f"kernel-{a}.conf": f"[Match]\nArchitecture={m}\n\n[Content]\nPackages=linux-image-{a}\n" for a, m in (("amd64", "x86-64"), ("arm64", "arm64"))})
+                    more = {"arm64": "SkeletonTrees=arm64\n"} if image.name == "debian-12-slim" else {}  # its console, see below
+                    self.assertEqual(parts, {f"kernel-{a}.conf": f"[Match]\nArchitecture={m}\n\n[Content]\nPackages=linux-image-{a}\n{more.get(a, '')}"
+                                             for a, m in (("amd64", "x86-64"), ("arm64", "arm64"))})
                     self.assertNotIn("linux-image-amd64\n", (image / "mkosi.images/slim/mkosi.conf").read_text())
                 else:
                     self.assertEqual((x86[3], arm[3]), ("archive.ubuntu.com security.ubuntu.com", "ports.ubuntu.com"))
+
+    def test_the_loaded_images_pins(self):
+        """What the loaded images fetch for arm64: the same versions as for x86, from addresses for arm64."""
+        large = SHARED / "large"
+        here, there = (tomllib.loads((large / "pins" / f).read_text())["tools"] for f in ("arm64/mise.lock", "mise.lock"))
+        self.assertEqual({n: e[0]["version"] for n, e in here.items()}, {n: e[0]["version"] for n, e in there.items()})
+        for name, entries in here.items():
+            self.assertRegex(entries[0]["platforms.linux-arm64"]["url"], "arm64|aarch64", name)
+            self.assertRegex(entries[0]["platforms.linux-arm64"]["checksum"], "^sha(256|512):[0-9a-f]+$", name)
+        def said(*files, names):
+            text = "".join(f.read_text() for f in files) + "\n" + f'for v in {names}; do printf "%s\\n" "${{!v:-}}"; done'
+            return subprocess.run(["bash", "-euc", text], check=True, capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}).stdout.splitlines()
+        for f in ("rust.env", "cosign.env"):
+            x86, arm = (said(*files, names="RUST_VERSION RUST_MANIFEST_URL RUST_MANIFEST_SHA256 RUSTUP_URL RUSTUP_SHA256 COSIGN_URL COSIGN_SHA256")
+                        for files in ([large / "pins" / f], [large / "pins" / f, large / "pins/arm64" / f]))
+            self.assertEqual([t.replace("x86_64", "aarch64").replace("amd64", "arm64") for t in x86 if not re.fullmatch("[0-9a-f]{64}", t)],
+                             [t for t in arm if not re.fullmatch("[0-9a-f]{64}", t)], f)
+        # Each first-call pin, as install.sh joins it with its arm64 part
+        pins = large / "stages/agents/first-call"
+        self.assertEqual({p.name for p in pins.glob("*.env")}, {p.name for p in pins.glob("arm64/*.env")})
+        for pin in pins.glob("*.env"):
+            names = "VERSION URL SHA256 PROGRAM PLATFORM FILE_BEFORE"
+            x86, arm = said(pin, names=names), said(pin, pins / "arm64" / pin.name, names=names)
+            with self.subTest(pin.name):
+                self.assertEqual(x86[0], arm[0])
+                self.assertNotRegex(" ".join(arm), "x86_64|amd64|x64|linux64")
+                self.assertRegex(" ".join(arm), "arm64|aarch64")
+                self.assertEqual(arm[2] != x86[2], bool(x86[1]))
 
     def test_the_plain_kernel(self):
         packed = zboot(b"zstd", zstd.compress(IMAGE) + struct.pack("<I", len(IMAGE)))
@@ -103,6 +144,35 @@ class Arm64(unittest.TestCase):
             with self.assertRaises((ki.Refused, struct.error)):
                 ki.unpacked(bad)
 
+
+    def test_the_loaded_images_vm_test(self):
+        """test-large-vm.sh starts the machine that the kernel is for; again a stand-in for qemu says that every check passed."""
+        with tempfile.TemporaryDirectory() as t:
+            tmp, seen = pathlib.Path(t), {}
+            (tmp / "bin").mkdir()
+            for name in ("x86_64", "aarch64"):
+                (tmp / f"bin/qemu-system-{name}").write_text(
+                    '#!/bin/bash\nprintf "%s\\n" "${0##*/}" "$@" > "$SEEN"\nfor a; do [[ "$a" != file:* ]] || echo "VM-CHECKS: PASS (1)" > "${a#file:}"; done\n')
+                (tmp / f"bin/qemu-system-{name}").chmod(0o755)
+            for name, kernel, systemd in (("x86", b"MZ" * 40, 259), ("arm", IMAGE, 259), ("older", IMAGE, 252)):
+                image = tmp / name
+                image.mkdir()
+                for f, data in (("golden.raw", b"disk"), ("vmlinuz", kernel), ("initrd.img", b"initrd"), ("vm-checks", b"true # x\n"), ("boot_cmdline", b"root=/dev/vda1\n"),
+                                ("sources.json", b'{"packages": [{"name": "systemd", "version": "%d"}]}' % systemd)):
+                    (image / f).write_bytes(data)
+                subprocess.run([ROOT / "tests/test-large-vm.sh", image, "9"], check=True, capture_output=True, env={"PATH": f"{t}/bin:/usr/bin:/bin", "SEEN": f"{t}/seen"})
+                seen[name] = (tmp / "seen").read_text().splitlines()
+            self.assertEqual([seen[n][0] for n in ("x86", "arm", "older")], ["qemu-system-x86_64"] + ["qemu-system-aarch64"] * 2)
+            unit = lambda text: base64.b64decode(re.search("vm-checks.service[=:]([A-Za-z0-9+/=]+)", text)[1]).decode()
+            line = {n: a[a.index("-append") + 1] for n, a in seen.items()}
+            self.assertIn("file:/dev/ttyS1", unit(next(a for a in seen["x86"] if a.startswith("type=11"))))
+            self.assertIn("file:/dev/ttyAMA0", unit(line["arm"]))
+            self.assertNotIn("-smbios", seen["arm"])
+            for name in ("x86", "older"):
+                self.assertNotIn("set_credential_binary", line[name])
+            self.assertLess(len(line["arm"]), 1900)
+            self.assertEqual(seen["arm"][seen["arm"].index("-initrd") + 1], str(tmp / "arm/initrd.img"))
+            self.assertNotEqual(seen["older"][seen["older"].index("-initrd") + 1], str(tmp / "older/initrd.img"))
 
     def test_the_start_test(self):
         """Which machine it starts, and with what, by a stand-in for qemu that says every check passed."""
@@ -116,13 +186,15 @@ class Arm64(unittest.TestCase):
             seen = {}
             both = SHARED / "boot_cmdline", SHARED / "arm64/boot_cmdline"
             for name, arch, systemd, cmdline in (("amd64", "amd64", 259, both[0]), ("arm64", "arm64", 259, both[1]),
-                                                 ("rpm", "aarch64", 257, both[1]), ("older", "aarch64", 252, both[1])):
+                                                 ("rpm", "aarch64", 257, both[1]), ("older", "aarch64", 252, both[1]),
+                                                 ("loaded", None, 259, both[0])):  # whose record names no package's type
                 image = tmp / name
                 image.mkdir()
                 for f in ("golden.raw", "vmlinuz", "initrd.img"):
                     (image / f).write_text(f)
                 (image / "boot_cmdline").write_bytes(cmdline.read_bytes())
-                (image / "sources.json").write_text(f'{{"packages": [{{"name": "systemd", "version": "{systemd}", "architecture": "{arch}"}}]}}')
+                package = {"name": "systemd", "version": str(systemd)} | ({"architecture": arch} if arch else {})
+                (image / "sources.json").write_text(json.dumps({"packages": [package]}))
                 done = subprocess.run([ROOT / "tests/boot-test.sh", image, "9"], check=True, capture_output=True, text=True,
                                       env={"PATH": f"{t}/bin:/usr/bin:/bin", "COVE_VERSION": "1.2.3", "SEEN": f"{t}/seen"})
                 self.assertRegex(done.stdout, r"^boot-test: the processor is (real, by KVM|emulated); at most 9 seconds\n")
@@ -130,6 +202,7 @@ class Arm64(unittest.TestCase):
             x86, arm = seen["amd64"], seen["arm64"]
             self.assertEqual((x86[:3], arm[:3]), (["qemu-system-x86_64", "-M", "q35"], ["qemu-system-aarch64", "-M", "virt,gic-version=max"]))
             self.assertIn("-smbios", x86)
+            self.assertEqual(seen["loaded"][:3], x86[:3])
             self.assertNotIn("-smbios", arm)
             self.assertEqual((x86.count("-drive"), arm.count("-drive")), (1, 2))
             self.assertLess(len(arm[arm.index("-append") + 1]), 2048)
@@ -139,6 +212,19 @@ class Arm64(unittest.TestCase):
             self.assertIn("set_credential_binary", rpm[rpm.index("-append") + 1])
             self.assertNotIn("set_credential_binary", older[older.index("-append") + 1])
             self.assertEqual((rpm[rpm.index("-initrd") + 1], older[older.index("-initrd") + 1] == str(tmp / "older/initrd.img")), (str(tmp / "rpm/initrd.img"), False))
+            # The kernel's early lines are asked for, but not as a console, which would hide that hvc0 is missing.
+            line = arm[arm.index("-append") + 1].split()
+            self.assertEqual(line[0], "earlycon")
+            self.assertNotIn("console=ttyAMA0", line)
+            self.assertNotIn("earlycon", x86[x86.index("-append") + 1])
+            # They are printed only where the test failed: no result, or a machine that didn't end by itself.
+            for result, code, passed in (("PASS", 0, True), ("PASS", 124, False), ("", 0, False)):
+                (tmp / "bin/qemu-system-aarch64").write_text(
+                    '#!/bin/bash\nfor a; do [[ "$a" != file:* ]] || printf "[    1.5] early line\\r\\n%s\\n" '
+                    f'"{result and "BOOT-TEST: " + result}" > "${{a#file:}}"; done; exit {code}\n')
+                done = subprocess.run([ROOT / "tests/boot-test.sh", tmp / "arm64", "9"], capture_output=True, text=True,
+                                      env={"PATH": f"{t}/bin:/usr/bin:/bin", "COVE_VERSION": "1.2.3"})
+                self.assertEqual((done.returncode == 0, "early line" in done.stdout), (passed, not passed), done.stdout + done.stderr)
             words = dict(w.removeprefix("systemd.set_credential_binary=").split(":", 1) for w in arm[arm.index("-append") + 1].split() if "credential" in w)
             unit = base64.b64decode(words["systemd.extra-unit.boot-check.service"]).decode()
             self.assertIn("StandardOutput=file:/dev/ttyAMA0", unit)

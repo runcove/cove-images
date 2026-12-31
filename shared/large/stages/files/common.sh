@@ -5,6 +5,13 @@ shopt -s inherit_errexit
 RUN="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC2034 # for the scripts that read this
 PINS="$RUN/pins"
+# What differs for the other processor type is in a folder of its own.
+# shellcheck disable=SC2034
+case "$(uname -m)" in
+    x86_64) OWN="$PINS" CPU=x86_64 X64=x64 AMD64=amd64 ;;
+    aarch64) OWN="$PINS/arm64" CPU=aarch64 X64=arm64 AMD64=arm64 ;;
+    *) echo "x86_64 and aarch64 only" >&2; exit 1 ;;
+esac
 umask 022
 tmp="$(mktemp -d)" && [ -e "$tmp" ] || { echo "mktemp failed" >&2; exit 1; }
 trap 'rm -rf "$tmp"' EXIT

@@ -33,7 +33,7 @@ if ! ip route show default | grep -q .; then
     nic="$(basename "$(find /sys/class/net -mindepth 1 -maxdepth 1 ! -name lo ! -name 'docker*' ! -name 'podman*' | sort | head -1)")"
     ip link set "$nic" up; ip address add 198.51.100.15/24 dev "$nic"; ip route add default via 198.51.100.2
 fi
-seconds=600 internet=""
+seconds=600 internet=""; [ ! -e emulated ] || seconds=3600
 if [ -e internet ]; then
     seconds=1500 internet=1
     growpart /dev/vda 1 > /dev/null; resize2fs /dev/vda1 2> /dev/null
@@ -52,15 +52,23 @@ done < vm-checks
 failed "after the checks"
 [ "$bad" = 0 ] && [ "$n" -gt 0 ] && echo "VM-CHECKS: PASS ($n)" || echo "VM-CHECKS: FAIL"
 CHECK
+accel=(-accel tcg -cpu max); if [[ -w /dev/kvm ]]; then accel=(-accel kvm -cpu host); else touch "$work/in/emulated"; fi
+machine=(qemu-system-x86_64 -M q35 -serial "file:$work/console" -serial "file:$work/check") tty=ttyS1 options=""
+# The mark of an arm64 kernel. As in boot-test.sh: the console is a virtio one, and the first serial port is ttyAMA0.
+if [[ "$(dd if="$G/vmlinuz" bs=1 skip=56 count=4 status=none | tr -d '\0')" = ARMd ]]; then
+    # shellcheck disable=SC2054 # the commas are qemu's
+    machine=(qemu-system-aarch64 -M virt,gic-version=max -serial "file:$work/check"
+        -device virtio-serial-pci -chardev "file,id=console,path=$work/console" -device virtconsole,chardev=console) tty=ttyAMA0
+fi
 tar -C "$work/in" -cf "$work/in.tar" .; truncate -s %1M "$work/in.tar"
 # The checks come in as a second disk, and the unit that runs them as a systemd credential.
-cat > "$work/unit" <<'UNIT'
+cat > "$work/unit" <<UNIT
 [Unit]
 DefaultDependencies=no
 After=multi-user.target
 [Service]
 Type=exec
-StandardOutput=file:/dev/ttyS1
+StandardOutput=file:/dev/$tty
 StandardError=inherit
 ExecStart=/bin/sh -c 'mkdir /run/vm-checks && tar -xf /dev/vdb -C /run/vm-checks && bash /run/vm-checks/run.sh'
 ExecStopPost=/bin/systemctl poweroff --force
@@ -75,13 +83,15 @@ if [[ "$systemd" =~ ^[0-9]+ && "${BASH_REMATCH[0]}" -lt 256 ]]; then
     cp "$G/initrd.img" "$initrd"; truncate -s %4 "$initrd"
     (cd "$work" && printf '%s\n' conf/* | cpio --quiet -o -H newc) >> "$initrd"
 fi
-accel=(-accel tcg -cpu max); [[ ! -w /dev/kvm ]] || accel=(-accel kvm -cpu host)
-timeout "$limit" qemu-system-x86_64 -M q35 "${accel[@]}" -smp 4 -m 6144 -nodefaults -no-reboot \
-    -display none -serial "file:$work/console" -serial "file:$work/check" -snapshot \
+if [[ "$tty" = ttyAMA0 && "$initrd" = "$G/initrd.img" ]]; then # no SMBIOS there: the same credential on the command line
+    options=" systemd.set_credential_binary=systemd.extra-unit.vm-checks.service:$(base64 -w0 "$work/unit")" units=()
+fi
+timeout "$limit" "${machine[@]}" "${accel[@]}" -smp 4 -m 6144 -nodefaults -no-reboot \
+    -display none -snapshot \
     -drive "$disk,if=virtio" -drive "file=$work/in.tar,format=raw,if=virtio" \
     -netdev user,id=n,restrict=$restrict,net=198.51.100.0/24 -device virtio-net-pci,netdev=n \
     -kernel "$G/vmlinuz" -initrd "$initrd" \
-    -append "$(cat "$G/boot_cmdline") systemd.wants=vm-checks.service systemd.default_device_timeout_sec=600" \
+    -append "$(cat "$G/boot_cmdline") systemd.wants=vm-checks.service systemd.default_device_timeout_sec=600$options" \
     "${units[@]}" </dev/null \
     || echo "qemu ended with $?" >&2
 tr -d '\r' < "$work/check" | tee "$work/result"

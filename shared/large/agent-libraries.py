@@ -4,6 +4,7 @@ package of the others lacks.
 
 Usage: agent-libraries.py --work <folder>     write pins/agents/libraries.txt.xz (needs the network and cargo)
        agent-libraries.py --check             does that file fit the pins? The build runs this first
+       with --arm64: the same for pins/agents/arm64/libraries.txt.xz, the file of the arm64 images
 
 licences/libraries.py does the work, as for the base's programs, and says how. Here are the agents' differences: some
 come from npm and have a sha512, and Codex holds libraries straight from git. An npm package without a text gets the
@@ -40,6 +41,16 @@ LACKING = ("@aws-sdk/credential-provider-http", "@aws-sdk/credential-provider-lo
            "@lydell/node-pty-linux-x64", "data-uri-to-buffer", "proxy-agent-negotiate")
 
 
+X64, CPU = "x64", "x86_64"  # npm's name of the processor type, and Rust's
+
+
+def for_arm64():
+    global X64, CPU, RUST, LACKING
+    X64, CPU, base.PINS = "arm64", "aarch64", PINS / "arm64"
+    RUST = {n: (*r[:3], r[3].replace("x86_64", CPU), r[4]) for n, r in RUST.items()}
+    LACKING = tuple(n.replace("-x64", "-arm64") for n in LACKING)
+
+
 def lock():
     return json.loads((PINS / "package-lock.json").read_text())["packages"]
 
@@ -47,12 +58,12 @@ def lock():
 def pinned():
     """{program: (version, address, checksum)}: from the lock file and from the stage's script."""
     found, packages = {}, lock()
-    p = packages["node_modules/@openai/codex-linux-x64"]
-    found["codex"] = (p["version"].removesuffix("-linux-x64"), p["resolved"], p["integrity"])
+    p = packages[f"node_modules/@openai/codex-linux-{X64}"]
+    found["codex"] = (p["version"].removesuffix(f"-linux-{X64}"), p["resolved"], p["integrity"])
     found["ripgrep in codex"] = (RIPGREP, *found["codex"][1:])
     script = (HERE / "stages/agents/install.sh").read_text()
     for name in ("goose", "agent-desktop"):
-        m = re.search(rf"fetch (https://\S+/releases/download/v([\d.]+)/{name}\S+) \\\n\s+([0-9a-f]{{64}})", script)
+        m = re.search(rf"fetch (https://\S+/releases/download/v([\d.]+)/{name}\S*-{CPU}-\S+) \\\n\s+([0-9a-f]{{64}})", script)
         found[name] = (m[2], m[1], m[3])
     m = re.search(r'(https://registry\.npmjs\.org/agent-browser/-/agent-browser-([\d.]+)\.tgz)[\s\S]*?= "([\w+/=]+)"', script)
     found["agent-browser"] = (m[2], m[1], f"sha512-{m[3]}")
@@ -172,7 +183,7 @@ def libraries_of(name, url, sha, get, work):
     programs = [p for p in base.programs_of(download) if is_ripgrep(p) == (name == "ripgrep in codex") and b"/rustc/" in p]
     rust, files, std = base.rust_source(get, programs)
     found += [("Rust's standard library", rust, lambda _get: ("MIT OR Apache-2.0", files, None))]
-    if target == base.MUSL:
+    if target.endswith("-musl"):
         found.append(("musl", "in Rust's target", lambda _get: ("MIT", {}, None)))
     sums = {c: crates[c][0] for c in inside if crates[c][0]} | {c: std[c][0] for c in base.closure(std, "std")}
     for program in programs:
@@ -197,6 +208,7 @@ def as_base(pins):
     return {n: (url, sha) for n, (_, url, sha) in pins.items()}
 
 
+base.for_arm64 = for_arm64
 base.pinned, base.libraries_of = lambda: as_base(pinned()), libraries_of
 if __name__ == "__main__":
     base.main()

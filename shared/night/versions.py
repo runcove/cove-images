@@ -39,12 +39,11 @@ STALE = 5
 # Which tool a line of a settings file belongs to, by the start of its name. The longer one first.
 OWNERS = {"RUSTUP": "rustup", "RUST": "rust", "MISE": "mise", "UV": "uv", "PYTHON": "python", "VAULT": "vault"}
 SIDES = {
-    "slim": {"pins": "shared/slim/pins", "update": "shared/tools/update-pins.py", "libraries": "licences/libraries.py",
+    "slim": {"pins": "shared/slim/pins", "arm64": "shared/arm64/pins", "update": "shared/tools/update-pins.py", "libraries": "licences/libraries.py",
              "exceptions": "licences/library-exceptions.tsv", "grype": [".grype.yaml"]},
-    "large": {"pins": "shared/large/pins", "update": "shared/large/update-pins.py", "libraries": "shared/large/libraries.py",
+    "large": {"pins": "shared/large/pins", "arm64": "shared/large/pins/arm64", "update": "shared/large/update-pins.py", "libraries": "shared/large/libraries.py",
               "exceptions": "shared/large/library-exceptions.tsv", "grype": [".grype.yaml", "shared/large/grype.yaml"]},
 }
-ARM64 = "shared/arm64/pins"
 FILES = ("mise.lock", "downloads.env", "rust.env", "licences.tsv", "pip.txt", "uv-tools.txt", "keyring.txt")
 
 
@@ -264,7 +263,7 @@ def yesterdays(path, side):
         files = {e.name: tar.extractfile(e).read() for e in tar if e.isreg()}
     commit = bundle.note_of(files.pop(bundle.NOTE))["commit"]
     folder = SIDES[side]["pins"]
-    folders = (f"{folder}/", f"{ARM64}/") if side == "slim" else (f"{folder}/",)
+    folders = (f"{folder}/", f"{SIDES[side]['arm64']}/")
     if not (pins := unchanged(commit, folder)):
         say("main's pins have changed since the last published image, so they count")
     for name, data in files.items():
@@ -280,7 +279,7 @@ def tools(side, args, note):
     """Move the pins, and move back every tool whose new version is refused."""
     s = SIDES[side]
     folder = ROOT / s["pins"]
-    before = {p: p.read_bytes() for f in (folder, *([ROOT / ARM64] if side == "slim" else [])) if f.is_dir() for p in f.iterdir() if p.is_file()}
+    before = {p: p.read_bytes() for f in (folder, ROOT / s["arm64"]) if f.is_dir() for p in f.iterdir() if p.is_file()}
     old = read_pins(folder)
     try:
         run(sys.executable, ROOT / s["update"])
@@ -303,11 +302,10 @@ def tools(side, args, note):
                     path.write_bytes(data)
                 break
             texts(side, args.work)
-            if side == "large":
-                break
-            if not (more := arm64(folder, args.work, {t for t in now if was[t] != now[t]} - set(held))):
-                sources(folder, module)
-                run(sys.executable, ROOT / s["update"], "--check")
+            if not (more := arm64(side, args.work, {t for t in now if was[t] != now[t]} - set(held))):
+                if side == "slim":
+                    sources(folder, module)
+                    run(sys.executable, ROOT / s["update"], "--check")
                 break
             held |= more
     except Exception as e: # pylint: disable=broad-except
@@ -324,12 +322,13 @@ def tools(side, args, note):
             note["moved"].append({"tool": tool, "from": a, "to": b})
 
 
-def arm64(folder, work, moved):
+def arm64(side, work, moved):
     """The same versions for arm64, and their licence texts. {tool: why} of those that have none there."""
-    if not (ROOT / ARM64).is_dir():
+    s = SIDES[side]
+    if not (ROOT / s["arm64"]).is_dir():
         return {}
-    run(sys.executable, ROOT / SIDES["slim"]["update"], "--arm64")
-    command = [sys.executable, ROOT / SIDES["slim"]["libraries"], "--arm64", "--work", work]
+    run(sys.executable, ROOT / s["update"], "--arm64")
+    command = [sys.executable, ROOT / s["libraries"], "--arm64", "--work", work]
     done = subprocess.run([str(c) for c in command], check=False, cwd=ROOT, capture_output=True, text=True)
     if not done.returncode:
         return {}
@@ -461,6 +460,8 @@ def rpm_list(image, side, args, note):
         try:
             if not args.builder:
                 raise RuntimeError("no --builder to work it out in")
+            if side == "large" and "arm64" in lock.name:
+                raise RuntimeError("nobody has written yet how the night renews an arm64 list on top of the published small image")
             (args.work / "rpm").mkdir(exist_ok=True)
             if base:
                 below.write_bytes(base.read_bytes())

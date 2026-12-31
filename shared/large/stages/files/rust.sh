@@ -4,9 +4,9 @@
 # shellcheck source-path=SCRIPTDIR source=common.sh
 . "$(dirname "$0")/common.sh"
 # shellcheck source=/dev/null
-. "$PINS/rust.env"
+. "$OWN/rust.env"
 export HOME=/root CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
-host=x86_64-unknown-linux-gnu components=(rustc cargo rust-std clippy rustfmt rust-analyzer)
+host=$CPU-unknown-linux-gnu components=(rustc cargo rust-std clippy rustfmt rust-analyzer)
 mkdir "$tmp/dist"
 fetch "$RUST_MANIFEST_URL" "$RUST_MANIFEST_SHA256" "$tmp/dist/channel-rust-stable.toml"
 (cd "$tmp/dist" && sha256sum channel-rust-stable.toml > channel-rust-stable.toml.sha256)

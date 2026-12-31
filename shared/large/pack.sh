@@ -31,20 +31,24 @@ if [[ -n "${VERSIONS:-}" ]]; then
     read -r versions created label <<< "$said"
 fi
 pins="$(python3 "$HERE/../night/bundle.py" pins large)"
+case "$(uname -m)" in
+    x86_64) arch=amd64 lock="$HERE/pins/mise.lock" ;; aarch64) arch=arm64 lock="$HERE/pins/arm64/mise.lock" ;; *) die "x86_64 and aarch64 only" ;;
+esac
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 start="$(sfdisk -J "$DISK/golden.raw" | python3 -c 'import json, sys; p = json.load(sys.stdin)["partitiontable"]["partitions"]; assert len(p) == 1, "one partition expected"; print(p[0]["start"] * 512)')"
 debugfs -R "dump /usr/share/doc/cove-box/packages.tsv $T/packages.tsv" "$DISK/golden.raw?offset=$start" 2> /dev/null
 [[ -s "$T/packages.tsv" ]] || die "the image has no list of its packages"
-python3 -I - "$BASEDIR/config.json" "$DISK" "$T/packages.tsv" "$HERE/pins/mise.lock" "$IMAGE" "$("${g[@]}" rev-parse HEAD)" \
-    "$BASE@$BASE_DIGEST" "$SNAPSHOT" "$pins" "$versions" > "$DISK/sources.json" <<'P'
+python3 -I - "$BASEDIR/config.json" "$DISK" "$T/packages.tsv" "$lock" "$IMAGE" "$("${g[@]}" rev-parse HEAD)" \
+    "$BASE@$BASE_DIGEST" "$SNAPSHOT" "$arch" "$pins" "$versions" > "$DISK/sources.json" <<'P'
 import csv, hashlib, json, pathlib, sys, tomllib
-config, disk, packages, lock, recipe, commit, base, snapshot, pins, versions = sys.argv[1:]
+config, disk, packages, lock, recipe, commit, base, snapshot, arch, pins, versions = sys.argv[1:]
+key = "platforms.linux-" + {"amd64": "x64", "arm64": "arm64"}[arch]
 old, disk = json.loads(pathlib.Path(config).read_text())["sources"], pathlib.Path(disk)
 def sha(name):
     with open(disk / name, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
-new = [{"name": n, "version": e[0]["version"], "url": e[0]["platforms.linux-x64"]["url"],
-        "sha256": e[0]["platforms.linux-x64"]["checksum"].removeprefix("sha256:")}
+new = [{"name": n, "version": e[0]["version"], "url": e[0][key]["url"],
+        "sha256": e[0][key]["checksum"].removeprefix("sha256:")}
        for n, e in sorted(tomllib.loads(pathlib.Path(lock).read_text())["tools"].items())]
 with open(packages, newline="") as f:
     rows = list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
@@ -53,6 +57,6 @@ json.dump({"recipe": recipe, "recipe_commit": commit, "pins_sha256": pins, **({"
            "kernel_sha256": sha("vmlinuz"), "initrd_sha256": sha("initrd.img"), "rootfs_sha256": sha("golden.raw"),
            "downloads": old["downloads"] + new, "packages": rows}, sys.stdout)
 P
-digest="$(python3 "$HERE/../tools/pack.py" --image "$DISK" --out "$OUT" --name "$IMAGE_NAME" --version "$label" --os-version "$OS_VERSION" \
+digest="$(python3 "$HERE/../tools/pack.py" --image "$DISK" --out "$OUT" --arch "$arch" --name "$IMAGE_NAME" --version "$label" --os-version "$OS_VERSION" \
     --description "$IMAGE_DESCRIPTION" --licences "$IMAGE_LICENCES" --source "$IMAGE_SOURCE" --created "$created")"
 printf '%s\n%s\n' "$digest" "$label"

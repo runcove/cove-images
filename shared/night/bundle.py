@@ -25,7 +25,7 @@ import tarfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 NOTE = "night.json"
 # Written by a script as a whole.
-WHOLE = re.compile(r"shared/[a-z0-9]+/pins/([a-z]+/)?(mise\.lock|downloads\.env|rust\.env|licences\.tsv|pip\.txt|uv-tools\.txt|keyring\.txt|libraries\.txt\.xz)"
+WHOLE = re.compile(r"shared/[a-z0-9]+/pins/([a-z0-9]+/)?(mise\.lock|downloads\.env|rust\.env|licences\.tsv|pip\.txt|uv-tools\.txt|keyring\.txt|libraries\.txt\.xz)"
                    r"|licences/(program-sources|library-exceptions)\.tsv|shared/large/library-exceptions\.tsv"
                    r"|[a-z0-9-]+/packages(\.arm64)?\.lock")
 # Written by people: only these lines may change, and only into this.

@@ -301,6 +301,40 @@ class Night(unittest.TestCase):
             self.assertEqual((now["bat"], list(held), moved), ("1.0.0", ["every tool of slim"], set()))
             self.assertEqual(self.git("status", "--porcelain"), "")
 
+    def test_the_loaded_images_arm64_pins_move_along(self):
+        """Both halves of an image have the same versions: arm64's list follows, and what has no licence text there stays on both."""
+        folder = self.root / "shared/large/pins"
+        (folder / "arm64").mkdir(parents=True)
+        files = folder / "mise.lock", folder / "arm64/mise.lock"
+        for f in files:
+            f.write_text(lock(bat=("1.0.0", A), fzf=("0.76.0", A)))
+        self.git("add", "-A")
+        self.commit()
+        def night(gaps, broken=False):
+            def fake(*command):
+                if command[-1] == "--arm64":
+                    if broken:
+                        raise RuntimeError("no arm64 build of bat")
+                    files[1].write_text(files[0].read_text().replace(B, C))
+                else:
+                    files[0].write_text(lock(bat=("1.1.0", B), fzf=("0.77.0", B)))
+            def licences(command, **_):
+                self.assertIn("--arm64", command)
+                here = [g for g in gaps if g[1] in files[0].read_text()]
+                return argparse.Namespace(returncode=int(bool(here)), stderr="".join(f"libraries:   {g[0]}: no text\n" for g in here))
+            note = {"held": [], "moved": []}
+            with mock.patch.object(versions, "run", fake), mock.patch.object(versions, "load", lambda *_: mock.Mock(spec=["kinds"])), \
+                    mock.patch.object(versions, "library_gap", lambda *_: None), mock.patch.object(versions, "texts"), \
+                    mock.patch.object(versions, "git_restore"), mock.patch.object(versions.subprocess, "run", licences):
+                versions.tools("large", argparse.Namespace(yesterday=None, grype=None, work=self.root.parent), note)
+            return {h["tool"] for h in note["held"]}, [dict(re.findall(r'(?m)^\[\[tools\.(\w+)\]\]\nversion = "(.+)"', f.read_text())) for f in files]
+        self.assertEqual(night([("fzf", "0.77.0")]), ({"fzf"}, [{"bat": "1.1.0", "fzf": "0.76.0"}] * 2))
+        self.note()
+        bundle.pack(self.out) # it takes the file in that folder
+        self.clean()
+        self.assertEqual(night([], broken=True), ({"every tool of large"}, [{"bat": "1.0.0", "fzf": "0.76.0"}] * 2))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
     def test_a_licence_of_another_kind(self):
         def parts(sha):
             return {"licences.tsv": f"x\tLICENSE\t{sha}\thttps://example.org/{sha}\n"}
