@@ -6,7 +6,7 @@ Each text is in the image itself. What follows holds for every image, unless it 
 | Where in the image | What |
 |---|---|
 | `/usr/share/doc/<package>/copyright` | every Ubuntu or Debian package |
-| `/usr/share/licenses/<package>/` | the licence texts of Fedora's packages |
+| `/usr/share/licenses/<package>/` | the licence texts of Fedora's and Rocky's packages |
 | `/usr/share/doc/cove-tools/` | every program that is not a package, with its source's address |
 | `/usr/share/doc/cove-tools/libraries.txt.xz` | the libraries built into the 19 Go and Rust programs: a line for each, and every text once (read it with `xzless`) |
 | `/usr/share/doc/cove-box/` | the guest agent's notices, the source offer (`SOURCES`), and every package with its exact version and source (`packages.tsv`) |
@@ -14,14 +14,17 @@ Each text is in the image itself. What follows holds for every image, unless it 
 The complete lists are [licences/ubuntu-2604-slim/packages.tsv](licences/ubuntu-2604-slim/packages.tsv) (592 packages),
 [licences/ubuntu-2404-slim/packages.tsv](licences/ubuntu-2404-slim/packages.tsv) (596 packages),
 [licences/debian-13-slim/packages.tsv](licences/debian-13-slim/packages.tsv) (532 packages),
-[licences/debian-12-slim/packages.tsv](licences/debian-12-slim/packages.tsv) (540 packages), Ubuntu's with the archive of
-30 December 2026 and Debian's with that of 31 December 2026, [licences/fedora-44-slim/packages.tsv](licences/fedora-44-slim/packages.tsv) (479 packages, also of
-30 December 2026), and [licences/downloads.tsv](licences/downloads.tsv) (25 programs from elsewhere, the same in all
-images). `licences/list.py` makes the others from an image.
+[licences/debian-12-slim/packages.tsv](licences/debian-12-slim/packages.tsv) (540 packages),
+[licences/fedora-44-slim/packages.tsv](licences/fedora-44-slim/packages.tsv) (479 packages),
+[licences/rocky-10-slim/packages.tsv](licences/rocky-10-slim/packages.tsv) (404 packages) and
+[licences/rocky-9-slim/packages.tsv](licences/rocky-9-slim/packages.tsv) (413 packages). Debian's and Rocky Linux 9's are from
+31 December 2026, the others from 30 December. [licences/downloads.tsv](licences/downloads.tsv) has the 25 programs from
+elsewhere, the same in all images, but for `pip` in Rocky Linux 9, which is Rocky's package there. `licences/list.py` makes the
+others from an image.
 
 [licences/program-sources.tsv](licences/program-sources.tsv) has the source of the programs under or with a
 copyleft licence (`bat`, `delta`, `eza`, `mise`); `licences/sources.py` keeps a copy of it beside those of the packages,
-and `licences/rpm-sources.py` does so for Fedora.
+and `licences/rpm-sources.py` does so for Fedora and Rocky.
 
 ## Libraries inside the Go and Rust programs
 
@@ -61,6 +64,7 @@ nothing in the image needs it.
 | **Ubuntu as a whole** | Canonical's policy for its trademarks | Packages are unchanged except for the two deleted ZFS modules (below), but the selection and configuration are not Ubuntu's own image. The policy asks for Canonical's approval when a modified version is passed on under the name Ubuntu | [the policy](https://canonical.com/legal/intellectual-property-policy) |
 | **Debian as a whole** | Debian's policy for its trademarks | Packages are unchanged, but the selection and configuration are cove's own. The policy allows true statements about Debian and asks for a clear word that this is not Debian's own. It also has rules for the name of a product | [the policy](https://www.debian.org/trademark) |
 | **Fedora as a whole** | Fedora's guidelines for its trademarks | Packages are unchanged, but the selection and configuration are cove's own. The image's description says that it is based on Fedora, and not made or endorsed by the Fedora Project | [the guidelines](https://docs.fedoraproject.org/en-US/legal/trademarks/) |
+| **Rocky Linux as a whole** | The Rocky Enterprise Software Foundation's policy for its trademarks | Packages are unchanged, but the selection and configuration are cove's own. The policy says that most uses of the name need the Foundation's written permission. The image's description says that it is based on Rocky Linux, and not made or endorsed by the Foundation | [the policy](https://rockylinux.org/legal/trademarks) |
 | **eza** | EUPL 1.2 | Copyleft: whoever passes it on says where its source is. `/usr/share/doc/cove-tools/licences.tsv` does | its licence text |
 | **`ansi_colours` in bat and delta, a shell script in mise** | LGPL 3.0 | Copyleft for that part: whoever passes it on says where its source is, and a user may change it and build the program again. The source of all three programs is open; `licences.tsv` and `libraries.txt.xz` give the addresses | their licence texts |
 | **HashiCorp Vault** | Business Source License 1.1 | Not open source, see above | its licence text |
@@ -76,7 +80,7 @@ are on, *main* and *universe*, hold software that is free and may be passed on
 [licences that Fedora allows](https://docs.fedoraproject.org/en-US/legal/allowed-licenses/). A coding agent or a browser is in none of the images.
 
 **The ZFS kernel module** is not included. It is open source (CDDL 1.0), but whether it may be passed on together
-with the GPL kernel is disputed. Debian's and Fedora's kernels come without it. Ubuntu's kernel needs its package (`linux-main-modules-zfs` in
+with the GPL kernel is disputed. Debian's, Fedora's and Rocky's kernels come without it. Ubuntu's kernel needs its package (`linux-main-modules-zfs` in
 26.04, `linux-modules-<version>` with many other modules in 24.04), so that package is listed as installed, and the build
 deletes its two modules, `zfs` and `spl`. A kernel update inside a VM brings
 Ubuntu's own copy back.
@@ -92,7 +96,7 @@ Ubuntu's own copy back.
 - C code inside a Rust library is covered by the licence files in that library's package, not checked file by
   file. The same goes for a notice that stands only in a source file.
 - The syntax definitions and themes inside bat and delta: `bat --acknowledgements` shows theirs.
-- **Software built into Fedora's packages from other packages** (static libraries, those of Rust and Go for example): RPM keeps
+- **Software built into Fedora's and Rocky's packages from other packages** (static libraries, those of Rust and Go for example): RPM keeps
   no list of it. The License field of a package covers it too, and that is what `packages.tsv` has.
-- `packages.tsv` gives the licences that a copyright file names (for Fedora, the License field). The file itself is what counts:
+- `packages.tsv` gives the licences that a copyright file names (for Fedora and Rocky, the License field). The file itself is what counts:
   "refers to" and "see its copyright file" mean that it is free text and was not sorted by the script.

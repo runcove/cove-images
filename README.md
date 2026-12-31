@@ -1,7 +1,7 @@
 # Cove images
 
-The recipes of the Ubuntu 26.04, Ubuntu 24.04, Debian 13, Debian 12 and Fedora 44 images for [cove](https://runcove.dev) VMs: a
-small one ("slim") of each, and [a large one](#the-large-images) of Ubuntu 26.04 and Debian 13.
+The recipes of the Ubuntu 26.04, Ubuntu 24.04, Debian 13, Debian 12, Fedora 44, Rocky Linux 10 and Rocky Linux 9 images
+for [cove](https://runcove.dev) VMs: a small one ("slim") of each, and [a large one](#the-large-images) of Ubuntu 26.04 and Debian 13.
 
 An image is a disk with one ext4 partition, plus the kernel and initrd a VM is started with. It has
 the system's base, common command-line tools (git, a C compiler, Python, ripgrep, gh, HashiCorp Vault and others),
@@ -62,6 +62,34 @@ and [a VM needs regular updates](#updates).
 
 **State:** out, for x86-64: `ghcr.io/runcove/cove-fedora-44-slim`. Anybody can fetch it without a login. All dates and
 checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-fedora-44-slim).
+
+### `cove-rocky-10-slim`
+
+**Rocky Linux** 10, small, with Rocky's normal kernel and SELinux switched on ("enforcing"). It is based on Rocky Linux, not made or
+endorsed by the Rocky Enterprise Software Foundation.
+
+It contains the newest packages of the day its list, `rocky-10-slim/packages.lock`, was made. Each new image has a newer list,
+and [a VM needs regular updates](#updates). Rocky's own repositories don't have `gdisk`, `htop`, `lsb_release`, `ncdu`, `neovim`,
+`screen` and the terminal description of kitty, so they are not in this image. The clock is set by chrony, not systemd-timesyncd.
+
+**State:** not out yet.
+
+### `cove-rocky-9-slim`
+
+**Rocky Linux** 9, small, for those who need this older release: its own kernel (5.14), Python 3.9 and OpenSSH 9.9, and SELinux switched
+on ("enforcing"). It is based on Rocky Linux, not made or endorsed by the Rocky Enterprise Software Foundation, which brings out
+updates for this release until 31 May 2032.
+
+What is different from Rocky Linux 10:
+
+- **`pip` is Rocky's own, version 21.3.** The newer one in the other images needs Python 3.10 or later. With it goes their rule that `pip`
+  takes only releases that are at least three days old: here `pip` takes the newest at once.
+- `gdisk` is there. The other programs that Rocky Linux 10 lacks are missing here too: `htop`, `lsb_release`, `ncdu`, `neovim`,
+  `screen` and the terminal description of kitty.
+
+Its list of packages is `rocky-9-slim/packages.lock`, and [a VM needs regular updates](#updates). The clock is set by chrony.
+
+**State:** not out yet.
 
 ### All small images
 
@@ -140,13 +168,14 @@ On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/sub
         --agent agent/cove-agent --agent-version <x.y.z> --agent-notices agent \
         --cove-version <x.y.z> --state <folder>
 
-- **`<image>`** is the name of a folder here: `ubuntu-2604-slim`, `ubuntu-2404-slim`, `debian-13-slim`, `debian-12-slim` or `fedora-44-slim`.
+- **`<image>`** is the name of a folder here: `ubuntu-2604-slim`, `ubuntu-2404-slim`, `debian-13-slim`, `debian-12-slim`,
+  `fedora-44-slim`, `rocky-10-slim` or `rocky-9-slim`.
 - **`--agent` is cove's guest agent, only from a published cove release.** `shared/tools/agent.sh` gets it, with that
   release's `NOTICE`, `LICENSE` and `THIRD-PARTY-NOTICES`, from the addresses or the folder in `agent.env`, and
   compares every checksum. The agent runs as root in every VM.
 - [mkosi](https://github.com/systemd/mkosi) 27.1 (commit `ecf7f5702bb2052b7a69cab3fe7d37bc3b9ad77b`) must be on `PATH`.
 - Other tools: apt, dpkg, the archive's keyring (`ubuntu-keyring` or `debian-archive-keyring`; Ubuntu and Debian have both), systemd-repart, e2fsprogs, cpio, fdisk, python3-pefile,
-  and Python 3.14 with numpy to pack the image (`--no-layout` leaves that out). For Fedora, instead of the first three: curl, dnf5,
+  and Python 3.14 with numpy to pack the image (`--no-layout` leaves that out). For Fedora and Rocky, instead of the first three: curl, dnf5,
   rpm, gpg and createrepo-c.
 - **The machine's host name must have at least 8 letters.** The finished disk is searched for it, and refused if it is there.
 
@@ -156,6 +185,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 |---|---|
 | `<image>/` | what is the image's own: its archive and date (`mkosi.conf`), its packages (`mkosi.images/slim/`), its name |
 | `fedora-44-slim/packages.lock` | every package of Fedora's image, with its version and checksum. `shared/rpm/lock.sh fedora-44-slim` writes it anew, with the newest versions |
+| `rocky-10-slim/packages.lock`, `rocky-9-slim/packages.lock` | the same for Rocky's images |
 | `shared/rpm/` | what is different for a system with RPM packages |
 | `shared/slim/` | the downloads, on top of the packages; both are kept between builds |
 | `shared/mkosi.conf`, `mkosi.extra/`, `mkosi.postinst.chroot`, `mkosi.finalize` | configuration, on top of the packages |
@@ -165,7 +195,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `<image>/image.env` | what the shared scripts need to know about the image: its name, which is also the folder's, its system, its kernel package, and the description, licences and source that a registry shows |
 | `shared/agent.env` | the guest agent to build with: version, and folder or address and checksum of each file |
 | `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
-| `licences/sources.py` | downloads the source package of every package in an image, checked against the archive's signature; `licences/rpm-sources.py` does it for Fedora |
+| `licences/sources.py` | downloads the source package of every package in an image, checked against the archive's signature; `licences/rpm-sources.py` does it for Fedora and Rocky |
 | `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
 | `.github/changed.sh` | says which images a change is for; only those are built |
 | `tests/` | the start test (`boot-test.sh`), and tests of the scripts |
@@ -176,6 +206,8 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
   against the archive's key.
 - **Fedora's packages:** Fedora has no archive with dates, so `packages.lock` names every package with its sha256. The build takes
   exactly those, from Fedora's servers, and checks each against Fedora's key.
+- **Rocky's packages:** the same way, with Rocky's servers and key. They keep every update of a point release, first in `pub` and
+  after the next point release in `vault`.
 - **Everything else** (mise and its tools, uv, Python, pip, Vault): `shared/slim/pins/` has one version and one
   sha256 each, and the build stops on any other bytes. `shared/tools/update-pins.py` moves them to the newest
   releases that are at least three days old.
@@ -184,14 +216,14 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 ## Updates
 
 **A VM made from one of these images does not update itself.** The system's automatic updates are switched off, and nothing
-takes their place. Run `sudo apt update && sudo apt full-upgrade` in it regularly, or in Fedora `sudo dnf upgrade`.
+takes their place. Run `sudo apt update && sudo apt full-upgrade` in it regularly, or in Fedora and Rocky `sudo dnf upgrade`.
 
 **In Ubuntu 24.04, one more command after each new kernel,** before the VM is stopped. Its normal kernel keeps the module for
 compressed swap in a package of its own, which no update brings. Without it the VM has no swap after its next start:
 
     sudo apt install "linux-modules-extra-$(ls -v /usr/lib/modules | tail -n 1)"
 
-That doesn't reach the programs that aren't packages of Ubuntu, Debian or Fedora:
+That doesn't reach the programs that aren't packages of Ubuntu, Debian, Fedora or Rocky:
 
 - **mise and its tools:** `sudo mise self-update && sudo mise upgrade`. It takes only releases that are at least three
   days old.
@@ -240,3 +272,6 @@ vendor's paid versions. [LICENCES.md](LICENCES.md#hashicorp-vault-is-not-open-so
 Debian, and not made or endorsed by the Debian project.
 
 **Fedora** is a trademark of Red Hat, Inc. The Fedora image is based on Fedora, not made or endorsed by the Fedora Project.
+
+**Rocky Linux** is a trademark of The Rocky Enterprise Software Foundation. The Rocky images are based on Rocky Linux, not made or
+endorsed by the Foundation.

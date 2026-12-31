@@ -52,6 +52,8 @@ class Record(unittest.TestCase):
         made = br.downloads()
         self.assertGreater(len(made), 20)
         self.assertEqual(br.refusals({"downloads": made}, NAMES), [])
+        # An image that keeps its system's pip has no other one.
+        self.assertEqual([d["name"] for d in made if d not in br.downloads(own_pip=True)], ["pip"])
 
     def test_machine_and_user(self):
         self.refused("this machine", url="https://github.com/alex/tool.tar.gz")

@@ -1,0 +1,5 @@
+# Packages that others only recommend, and that a VM has no use for: files for real hardware, and a boot loader
+# (cove starts the kernel directly).
+linux-firmware*
+grubby
+grub2-*

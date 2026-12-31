@@ -6,8 +6,9 @@ trap 'rm -rf "$T"' EXIT
 fails=0
 cat > "$T/grype" <<'G'
 #!/bin/bash
-# Knows one hole in Debian 13's kernels, repaired in 6.12.100, and one in Fedora 44's.
+# Knows one hole in Debian 13's kernels, repaired in 6.12.100, one in Fedora 44's, and one in Rocky 10.3's and 9.9's.
 [[ $1 != pkg:rpm/fedora/kernel-core@1.0-1\?arch=x86_64\&distro=fedora-44\&upstream=kernel-1.0-1.src.rpm ]] || { echo '{"matches":[{}]}'; exit 0; }
+[[ $1 != pkg:rpm/rocky/kernel-core@1.0-1\?arch=x86_64\&distro=rocky-@(10.3|9.9)\&upstream=kernel-1.0-1.src.rpm ]] || { echo '{"matches":[{}]}'; exit 0; }
 [[ $1 =~ ^pkg:deb/debian/linux@6\.12\.([0-9]+)-1\?distro=debian-13$ ]] || { echo '{"matches":[]}'; exit 0; }
 state=not-fixed; [ "${BASH_REMATCH[1]}" -ge 100 ] || state=fixed
 echo '{"matches":[{"vulnerability":{"id":"HOLE","severity":"High","fix":{"state":"'$state'","versions":["6.12.100-1"]}}}]}'
@@ -32,6 +33,9 @@ tree debian 14 6.12.122-1 "$ok"; want 1 "nothing known" "a lookup that knows not
 tree ubuntu 26.04 -; want 0 "own scan" "Ubuntu is left to the image's scan"
 tree fedora 44 -; want 0 "own scan" "Fedora is left to the image's scan"
 tree fedora 45 -; want 1 "is blind" "a Fedora that grype doesn't know stops the build"
+tree rocky 10.3 -; want 0 "own scan" "Rocky is left to the image's scan"
+tree rocky 9.9 -; want 0 "own scan" "Rocky 9 is left to the image's scan"
+tree rocky 11.0 -; want 1 "is blind" "a Rocky that grype doesn't know stops the build"
 tree arch 1 -; want 1 "nobody has checked" "another system stops the build"
 tree "" "" -; want 1 "nobody has checked" "an image without a name stops the build"
 exit "$fails"

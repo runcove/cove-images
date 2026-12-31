@@ -10,5 +10,11 @@ systemctl mask "${units[@]}" >/dev/null
 rm -f /etc/zsh/zprofile
 sed -i 's/sudo apt update && sudo apt full-upgrade/sudo dnf upgrade/' /root/AGENTS.md /etc/skel/AGENTS.md
 grep -q 'sudo dnf upgrade' /root/AGENTS.md
+# Not every such system has all of the tools this file names.
+for name in neovim ncdu kitty-terminfo; do
+    rpm -q "$name" >/dev/null || sed -i "/^Installed: /s/ $name\\b//" /root/AGENTS.md /etc/skel/AGENTS.md
+done
+# Where pip is the system's package, the system's updates bring a newer one.
+[[ ! -e "$SRCDIR/image/mkosi.images/slim/pip.conf" ]] || sed -i 's/^uv, its Python, pip, /uv, its Python, /' /root/AGENTS.md /etc/skel/AGENTS.md
 # SELinux: enforcing, as Fedora has it, with the one rule the guest agent needs. finish.sh labels the files.
 semodule -N -i "$SRCDIR/shared/rpm/cove-agent.cil"

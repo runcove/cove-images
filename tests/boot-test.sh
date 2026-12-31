@@ -19,8 +19,9 @@ want() { # <what> <expected> <actual>
 }
 systemctl is-system-running --wait >/dev/null
 want "failed units" "" "$(systemctl --failed --plain --no-legend | awk '{print $1}' | tr '\n' ' ')"
-if [ -e /etc/fedora-release ]; then ssh=sshd net=NetworkManager; else ssh=ssh net=systemd-networkd; fi
-for u in multi-user.target cove-agent.service $ssh.service $net.service cove-console.service systemd-timesyncd.service; do
+if [ -e /etc/redhat-release ]; then ssh=sshd net=NetworkManager; else ssh=ssh net=systemd-networkd; fi
+if [ -e /etc/chrony.conf ]; then clock=chronyd; else clock=systemd-timesyncd; fi
+for u in multi-user.target cove-agent.service $ssh.service $net.service cove-console.service $clock.service; do
     want "$u" active "$(systemctl is-active $u)"
 done
 for u in serial-getty@ttyS0.service $ssh.socket cloud-init-main.service cloud-init.service systemd-resolved.service systemd-time-wait-sync.service; do
@@ -90,6 +91,7 @@ systemd=256
 if [[ "$systemd" =~ ^[0-9]+ && "${BASH_REMATCH[0]}" -lt 256 ]]; then
     # It knows no credential that brings a unit. The kernel takes a second archive behind the initrd, and
     # initramfs-tools reads conf/param.conf from it after its steps: that puts the same files into /run.
+    # In dracut's initrd a hook does it, before the change to the real root.
     units=() initrd="$work/initrd"
     mkdir "$work/conf"
     cp "$work/unit" "$work/conf/boot-check.service"
@@ -99,10 +101,15 @@ mkdir -p /run/systemd/system/dev-zram0.device.d
 cp /conf/boot-check.service /run/systemd/system/
 [ ! -e /conf/99-slow.conf ] || cp /conf/99-slow.conf /run/systemd/system/dev-zram0.device.d/
 PARAM
+    more=()
+    if grep -q '"name": "dracut"' "$G/sources.json"; then
+        more=(conf usr/lib/dracut/hooks/pre-pivot/90-boot-check.sh)
+        install -D -m 0755 "$work/conf/param.conf" "$work/${more[1]}"
+    fi
     # Each archive begins at a multiple of four bytes.
     cp "$G/initrd.img" "$initrd"
     truncate -s %4 "$initrd"
-    (cd "$work" && printf '%s\n' conf/* | cpio --quiet -o -H newc) >> "$initrd"
+    (cd "$work" && printf '%s\n' "${more[@]}" conf/* | cpio --quiet -o -H newc) >> "$initrd"
 fi
 disk="file=$G/golden.raw,format=raw"
 if [[ "$gib" -gt 0 ]]; then
