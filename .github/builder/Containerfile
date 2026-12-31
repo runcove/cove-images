@@ -1,11 +1,15 @@
 # What the build and the start test need. Packages come from Ubuntu's archive at one moment; only
 # the list of certificate authorities, needed to reach it, is today's. apt checks all of them.
 FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-RUN apt-get -q update && apt-get -q install -y --no-install-recommends ca-certificates \
+# arm64's packages are on another host, whose dated archive apt has to be told.
+RUN case "$(dpkg --print-architecture)" in amd64) qemu="qemu-system-x86 seabios" ;; arm64) qemu=qemu-system-arm ;; esac \
+    && [ -n "$qemu" ] \
+    && echo 'Acquire::Snapshots::URI::Host::ports.ubuntu.com "https://snapshot.ubuntu.com/ubuntu/@SNAPSHOTID@/";' > /etc/apt/apt.conf.d/60-ports-snapshot \
+    && apt-get -q update && apt-get -q install -y --no-install-recommends ca-certificates \
     && apt-get -q update --snapshot 20261226T100000Z \
     && apt-get -q install -y --snapshot 20261226T100000Z --no-install-recommends \
         apt bubblewrap cpio curl dpkg e2fsprogs fdisk git kmod \
-        createrepo-c dnf5 gpg rpm python3 python3-numpy python3-pefile qemu-system-x86 qemu-utils seabios systemd systemd-repart ubuntu-keyring debian-archive-keyring uidmap util-linux zstd \
+        createrepo-c dnf5 gpg rpm python3 python3-numpy python3-pefile $qemu qemu-utils systemd systemd-repart ubuntu-keyring debian-archive-keyring uidmap util-linux zstd \
     && rm -rf /var/lib/apt/lists/*
 # mkosi 27.1, by commit: git checks the bytes against it.
 RUN git init -q /opt/mkosi && cd /opt/mkosi \

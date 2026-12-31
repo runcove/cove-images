@@ -7,11 +7,13 @@
 # With <GiB> the VM's disk is that large, and the check grows the root file system to it with
 # the two commands cove-agent uses.
 # Exit 0: reached multi-user.target with no failed unit and every check below passed.
+# An arm64 image runs in an arm64 machine, on the console hvc0. The first line says whether the processor is real or emulated.
 set -euo pipefail
 G="$(cd "${1:?usage: boot-test.sh <image folder> [<seconds> [<GiB>]]}" && pwd)" limit="${2:-900}" gib="${3:-0}"
 work="$(mktemp -d)" && [ -e "$work" ] || { echo "no temporary folder" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT
 { echo "gib=$gib cove_version=${COVE_VERSION:?set it to the version the image was built with}"; cat <<'CHECK'; } > "$work/check.sh"
+tty=ttyS0; [ "$(uname -m)" != aarch64 ] || tty=hvc0
 set -u
 bad=0
 want() { # <what> <expected> <actual>
@@ -24,15 +26,15 @@ if [ -e /etc/chrony.conf ]; then clock=chronyd; else clock=systemd-timesyncd; fi
 for u in multi-user.target cove-agent.service $ssh.service $net.service cove-console.service $clock.service; do
     want "$u" active "$(systemctl is-active $u)"
 done
-for u in serial-getty@ttyS0.service $ssh.socket cloud-init-main.service cloud-init.service systemd-resolved.service systemd-time-wait-sync.service; do
+for u in serial-getty@$tty.service $ssh.socket cloud-init-main.service cloud-init.service systemd-resolved.service systemd-time-wait-sync.service; do
     want "$u running" no "$(systemctl is-active --quiet $u && echo yes || echo no)"
 done
 want "kernel" "$(cd /boot && echo vmlinuz-* | sed s/^vmlinuz-//)" "$(uname -r)"
 want "root" /dev/vda1 "$(findmnt -no SOURCE /)"
 want "kernel.sysrq" 1 "$(sysctl -n kernel.sysrq)"
 # Also after udev goes over its devices again.
-udevadm trigger --action=add /dev/ttyS0; udevadm settle
-want "/dev/ttyS0" "root:root 600" "$(stat -c '%U:%G %a' /dev/ttyS0)"
+udevadm trigger --action=add /dev/$tty; udevadm settle
+want "/dev/$tty" "root:root 600" "$(stat -c '%U:%G %a' /dev/$tty)"
 want "read-ahead of the disk" 256 "$(cat /sys/block/vda/queue/read_ahead_kb)"
 want "udev rules that failed" 0 "$(journalctl -b --no-pager -o cat | grep -c 'cove.*\.rules.*\(Could not\|Failed\)')"
 want "version" "$cove_version" "$(cat /etc/cove/version)"
@@ -60,6 +62,15 @@ fi
 systemd-analyze time
 [ "$bad" = 0 ] && echo "BOOT-TEST: PASS" || echo "BOOT-TEST: FAIL"
 CHECK
+# From the build record, as is the version of systemd below.
+arm64=0
+[[ ! -e "$G/sources.json" ]] || arm64="$(python3 -c 'import json, sys; print(int(any(p["architecture"] == "arm64" for p in json.load(open(sys.argv[1]))["packages"])))' "$G/sources.json")"
+line=/dev/ttyS1 start="echo $(base64 -w0 "$work/check.sh") | base64 -d > /run/boot-check.sh"
+if [[ "$arm64" == 1 ]]; then
+    # Without firmware an arm64 machine has no SMBIOS, and its command line holds 2048 characters: too few for
+    # the check, which comes on a second disk.
+    line=/dev/ttyAMA0 start="head -c $(stat -c %s "$work/check.sh") /dev/vdb > /run/boot-check.sh"
+fi
 cat > "$work/unit" <<UNIT
 [Unit]
 DefaultDependencies=no
@@ -68,18 +79,18 @@ After=multi-user.target
 # Not oneshot: the check waits until every start job is done, so it must not be one itself.
 Type=exec
 # A serial port of its own: the emergency console hangs up ttyS0 when it starts, and would end the check.
-StandardOutput=file:/dev/ttyS1
+StandardOutput=file:$line
 StandardError=inherit
-ExecStart=/bin/sh -c 'echo $(base64 -w0 "$work/check.sh") | base64 -d > /run/boot-check.sh; sh /run/boot-check.sh'
+ExecStart=/bin/sh -c '$start; sh /run/boot-check.sh'
 ExecStopPost=/bin/systemctl poweroff --force
 UNIT
 printf 'type=11,value=io.systemd.credential.binary:systemd.extra-unit.boot-check.service=%s' \
     "$(base64 -w0 "$work/unit")" > "$work/smbios"
-accel=(-accel kvm -cpu host) units=(-smbios "$(cat "$work/smbios")") initrd="$G/initrd.img"
+processor="real, by KVM" accel=(-accel kvm -cpu host) units=(-smbios "$(cat "$work/smbios")") initrd="$G/initrd.img"
 if [[ ! -w /dev/kvm ]]; then
     # Emulated, udev alone takes longer to start than the image waits for /dev/zram0: wait
     # longer, by a drop-in handed in the same way. With KVM the image's own limit is tested.
-    accel=(-accel tcg -cpu max)
+    accel=(-accel tcg -cpu max) processor=emulated
     printf '[Unit]\nJobRunningTimeoutSec=600\n' > "$work/slow"
     printf 'type=11,value=io.systemd.credential.binary:systemd.unit-dropin.dev-zram0.device~99-slow=%s' \
         "$(base64 -w0 "$work/slow")" > "$work/smbios-slow"
@@ -116,10 +127,27 @@ if [[ "$gib" -gt 0 ]]; then
     qemu-img create -q -f qcow2 -b "$G/golden.raw" -F raw "$work/disk.qcow2" "${gib}G"
     disk="file=$work/disk.qcow2,format=qcow2"
 fi
-timeout "$limit" qemu-system-x86_64 -M q35 "${accel[@]}" -smp 4 -m 3072 -nodefaults -no-reboot \
-    -display none -serial stdio -serial "file:$work/check" -snapshot -drive "$disk,if=virtio" \
+echo "boot-test: the processor is $processor; at most $limit seconds"
+machine=(qemu-system-x86_64 -M q35 -serial stdio -serial "file:$work/check") options=""
+if [[ "$arm64" == 1 ]]; then
+    # The first serial port is ttyAMA0, and the console is a virtio one, as on a Mac.
+    # shellcheck disable=SC2054 # the commas are qemu's
+    machine=(qemu-system-aarch64 -M virt,gic-version=max -serial "file:$work/check"
+        -device virtio-serial-pci -chardev stdio,id=console -device virtconsole,chardev=console)
+    # What x86 gets by SMBIOS: the same credentials on the command line. The slower limit has a name with "~".
+    units=()
+    options=" systemd.set_credential_binary=systemd.extra-unit.boot-check.service:$(grep -v '^#' "$work/unit" | base64 -w0)"
+    [[ ! -e "$work/slow" ]] || options+=" systemd.set_credential_binary=systemd.unit-dropin.dev-zram0.device~99-slow:$(base64 -w0 "$work/slow")"
+    truncate -s %512 "$work/check.sh"
+fi
+append="$(cat "$G/boot_cmdline") systemd.wants=boot-check.service systemd.default_device_timeout_sec=600$options"
+[[ "$arm64" == 0 || ${#append} -lt 2048 ]] || { echo "the command line is too long: ${#append}" >&2; exit 1; }
+drives=(-drive "$disk,if=virtio")
+[[ "$arm64" == 0 ]] || drives+=(-drive "file=$work/check.sh,format=raw,if=virtio,readonly=on")
+timeout "$limit" "${machine[@]}" "${accel[@]}" -smp 4 -m 3072 -nodefaults -no-reboot \
+    -display none -snapshot "${drives[@]}" \
     -kernel "$G/vmlinuz" -initrd "$initrd" \
-    -append "$(cat "$G/boot_cmdline") systemd.wants=boot-check.service systemd.default_device_timeout_sec=600" \
+    -append "$append" \
     "${units[@]}" </dev/null | stdbuf -o0 tr -d '\r'
 tr -d '\r' < "$work/check" | tee "$work/result"
 grep -q '^BOOT-TEST: PASS$' "$work/result"

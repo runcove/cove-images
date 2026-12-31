@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """image-check.py: refuse a finished disk that would let somebody in, or that carries a key.
 
-Usage: image-check.py --recipe <the image's folder here> --expect <folder> [--notices <folder> [--licences <licences.tsv>]]
+Usage: image-check.py --recipe <the image's folder here> --expect <folder> [--notices <folder> [--licences <licences.tsv>] [--libraries <file>]]
                       [--lists <folder> --snapshot-host <host> --kernel-package <name>] [--build-host <name>] <disk.raw>
 
 build.sh runs it on the disk mkosi wrote, before the disk gets its golden name. It reads the
@@ -203,7 +203,7 @@ def check_rpm_licences(installed, held):
     return wrong
 
 
-def check_licences(disk, licences, files):
+def check_licences(disk, licences, files, libraries=None):
     """The tools' licence texts are the pinned ones, and each installed package has its copyright file."""
     wrong = []
     for line in licences.read_text().splitlines():
@@ -212,7 +212,7 @@ def check_licences(disk, licences, files):
         if path not in files or hashlib.sha256(disk.raw(files[path])).hexdigest() != sha:
             wrong.append(f"{path} is not the pinned licence text")
     path = "/usr/share/doc/cove-tools/libraries.txt.xz"
-    if path not in files or disk.raw(files[path]) != (licences.parent / "libraries.txt.xz").read_bytes():
+    if path not in files or disk.raw(files[path]) != (libraries or licences.parent / "libraries.txt.xz").read_bytes():
         wrong.append(f"{path} is not the pinned file")
     if "/var/lib/dpkg/status" not in files:
         return wrong
@@ -242,7 +242,7 @@ def check_build_host(disk, name):
             for place in sorted(disk.holding(name.encode()), key=str)]
 
 
-def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive=()):
+def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive=(), libraries=None):
     wrong, accounts, files, held, compiled, inodes, database = [], {}, {}, {}, [], {}, None
     paths, rpm = set(), not (recipe / "apparmor-features").exists()
     for path, inode, mode in disk.walk():
@@ -298,7 +298,7 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive
         wrong += check_kernel(disk.read(held["/var/lib/dpkg/status"][0]), lists, *archive)
 
     if notices:
-        wrong += check_notices(disk, notices, files) + check_licences(disk, licences, files)
+        wrong += check_notices(disk, notices, files) + check_licences(disk, licences, files, libraries)
 
     hashes = {}
     for line in filter(None, accounts["shadow"]):
@@ -324,6 +324,7 @@ def main():
     ap.add_argument("--recipe", type=pathlib.Path, required=True)
     ap.add_argument("--notices", type=pathlib.Path)
     ap.add_argument("--licences", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parent.parent / "slim/pins/licences.tsv")
+    ap.add_argument("--libraries", type=pathlib.Path, help="libraries.txt.xz, where it isn't the one beside licences.tsv")
     ap.add_argument("--expect", type=pathlib.Path, required=True)
     ap.add_argument("--lists", type=pathlib.Path)
     ap.add_argument("--snapshot", default="*")
@@ -337,7 +338,7 @@ def main():
     try:
         disk = Disk(args.disk)
         wrong = check(disk, args.recipe, args.expect, args.notices, args.licences, args.lists,
-                      (args.snapshot, args.snapshot_host, args.kernel_package)) + check_build_host(disk, args.build_host)
+                      (args.snapshot, args.snapshot_host, args.kernel_package), args.libraries) + check_build_host(disk, args.build_host)
     except (Unreadable, OSError, ValueError, KeyError) as e:
         print(f"image-check: ERROR: {e}", file=sys.stderr)
         return 2

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """The workflows know every image, and no job has more rights than it needs. Needs PyYAML and bash."""
 import copy
+import hashlib
+import json
 import os
 import pathlib
 import re
 import subprocess
+import sys
+import tempfile
 import unittest
 
 import yaml
@@ -74,7 +78,7 @@ class Workflows(unittest.TestCase):
         for name, job in FLOWS["build-large"]["jobs"].items():
             self.assertEqual(job["permissions"], {"contents": "read"}, name)
         for name, job in FLOWS["build"]["jobs"].items():
-            self.assertEqual(job["permissions"], {} if name == "image" else {"contents": "read"}, name)
+            self.assertEqual(job["permissions"], {} if name in ("image", "join") else {"contents": "read"}, name)
 
     def test_the_large_images(self):
         flow = FLOWS["build-large"]
@@ -145,7 +149,7 @@ class Workflows(unittest.TestCase):
             self.assertEqual(jobs[name]["name"], title)
             self.assertNotIn("strategy", jobs[name])
         self.assertNotIn("if", jobs["checks"])
-        self.assertEqual((jobs["image"]["if"], jobs["image"]["needs"]), ("always()", ["checks", "images", "build"]))
+        self.assertEqual((jobs["image"]["if"], jobs["image"]["needs"]), ("always()", ["checks", "images", "build", "build-arm64", "join"]))
         run = jobs["image"]["steps"][0]["run"]
         for checks, images, wanted, build, good in (
                 ("success", "success", '["a"]', "success", True), ("success", "success", "[]", "skipped", True),
@@ -153,8 +157,90 @@ class Workflows(unittest.TestCase):
                 ("success", "success", '["a"]', "skipped", False), ("failure", "success", "[]", "skipped", False),
                 ("failure", "success", '["a"]', "skipped", False), ("success", "failure", "", "skipped", False)):
             done = subprocess.run(["bash", "-eo", "pipefail", "-c", run], check=False, capture_output=True, env={
-                "PATH": os.environ["PATH"], "CHECKS": checks, "LIST": images, "IMAGES": wanted, "BUILD": build})
+                "PATH": os.environ["PATH"], "CHECKS": checks, "LIST": images, "IMAGES": wanted, "BUILD": build,
+                "ARM64_IMAGES": "[]", "ARM64": "skipped skipped", "ARM64_COUNTS": "true"})
             self.assertEqual(done.returncode == 0, good, (checks, images, wanted, build))
+        # arm64 counts only once it is switched on.
+        for results, counts, good in (("success success", "true", True), ("failure skipped", "true", False), ("success failure", "true", False),
+                                      ("skipped skipped", "true", False), ("failure skipped", "false", True)):
+            done = subprocess.run(["bash", "-eo", "pipefail", "-c", run], check=False, capture_output=True, env={
+                "PATH": os.environ["PATH"], "CHECKS": "success", "LIST": "success", "IMAGES": '["a"]', "BUILD": "success",
+                "ARM64_IMAGES": '["a"]', "ARM64": results, "ARM64_COUNTS": counts})
+            self.assertEqual(done.returncode == 0, good, (results, counts))
+
+    def test_arm64(self):
+        jobs = FLOWS["build"]["jobs"]
+        arm, join = jobs["build-arm64"], jobs["join"]
+        self.assertEqual((arm["permissions"], arm["runs-on"], join["permissions"]), ({"contents": "read"}, "ubuntu-24.04-arm", {}))
+        both = [f for f in FOLDERS if re.search("^ARM64=yes$", (ROOT / f / "image.env").read_text(), re.M)]
+        self.assertTrue(both)
+        for job in ("build", "build-arm64"):
+            text = yaml.safe_dump(jobs[job])
+            self.assertEqual([k for k in jobs[job]["outputs"] if k not in ("digest", "version")], both, job)
+            for word in ("secrets.", "github.token", "docker push", "id-token"):
+                self.assertNotIn(word, text, job)
+        # Nothing of the repository runs where the halves are joined: no checkout, and only these two actions.
+        self.assertEqual([s["uses"].split("@")[0] for s in join["steps"] if "uses" in s],
+                         ["actions/download-artifact"] * 2 + ["actions/upload-artifact"])
+        run = next(s["run"] for s in join["steps"] if "run" in s)
+        for word in ("shared/", ".github/", "tests/", "licences/", "docker", "curl", "git "):
+            self.assertNotIn(word, run)
+        # Main builds arm64 only with the switch.
+        pick = next(s for s in jobs["images"]["steps"] if s.get("id") == "images")
+        self.assertEqual(pick["env"]["ARM64"], "${{ github.event_name == 'pull_request' || vars.PUBLISH_ARM64 == 'yes' }}")
+        for name in ("build-arm64", "join"):
+            self.assertEqual(jobs[name]["if"], "needs.images.outputs.arm64 != '[]'")
+        for on, found in (("true", '["ubuntu-2604-slim"]'), ("false", "[]")):
+            with tempfile.TemporaryDirectory() as t:
+                subprocess.run(["bash", "-eo", "pipefail", "-c", pick["run"]], cwd=ROOT, check=True, capture_output=True,
+                               env={"PATH": os.environ["PATH"], "IMAGE": "ubuntu-2604-slim", "ARM64": on, "GITHUB_OUTPUT": f"{t}/out"})
+                self.assertEqual(pathlib.Path(t, "out").read_text(), f'images=["ubuntu-2604-slim"]\narm64={found}\n')
+
+    def test_the_join(self):
+        run = next(s["run"] for s in FLOWS["build"]["jobs"]["join"]["steps"] if "run" in s)
+
+        def joined(change=lambda t, d: None):
+            """The join's exit code and layout, of two small images that pack.py made."""
+            with tempfile.TemporaryDirectory() as t:
+                digest, image = {}, pathlib.Path(t, "image")
+                image.mkdir()
+                files = {"rootfs": "golden.raw", "kernel": "vmlinuz", "initrd": "initrd.img"}
+                (image / "boot_cmdline").write_text("root=/dev/vda1\n")
+                for arch in ("amd64", "arm64"):
+                    for f in files.values():
+                        (image / f).write_text(f + arch)
+                    (image / "sources.json").write_text(json.dumps({"recipe_commit": "a" * 40, "agent_version": "1.2.3", "agent_sha256": "b" * 64} | {
+                        f"{k}_sha256": hashlib.sha256((image / f).read_bytes()).hexdigest() for k, f in files.items()}))
+                    digest[arch] = subprocess.run([
+                        sys.executable, ROOT / "shared/tools/pack.py", "--image", image, "--name", "x-1", "--version", "2026-01-02", "--os-version", "1", "--created", "0",
+                        "--arch", arch, "--description", "a", "--licences", "b", "--source", "c", "--out", f"{t}/{arch}"], check=True, capture_output=True, text=True).stdout.strip()
+                change(pathlib.Path(t), digest)
+                done = subprocess.run(["bash", "-eo", "pipefail", "-c", run], cwd=t, check=False, capture_output=True, text=True, env={
+                    "PATH": os.environ["PATH"], "AMD64": digest["amd64"], "ARM64": digest["arm64"], "GITHUB_OUTPUT": f"{t}/out", "GITHUB_STEP_SUMMARY": f"{t}/s"})
+                if done.returncode:
+                    return done.returncode, None, None
+                return 0, pathlib.Path(t, "out").read_text(), {p.name: p.read_bytes() for p in pathlib.Path(t, "layout").rglob("*") if p.is_file()}
+
+        code, out, files = joined()
+        self.assertEqual(code, 0)
+        digest, types = re.fullmatch(r"digest=sha256:([0-9a-f]{64})\ntypes=(.*)\n", out).groups()
+        index = json.loads(files[digest])
+        top = json.loads(files["index.json"])["manifests"][0]
+        self.assertEqual((types, top["digest"], top["size"]), ("amd64+arm64", f"sha256:{digest}", len(files[digest])))
+        self.assertEqual([(m["platform"]["architecture"], m["annotations"]["dev.runcove.box.vmm"]) for m in index["manifests"]],
+                         [("amd64", "cloud-hypervisor"), ("arm64", "vz")])
+        for name, data in files.items():
+            if len(name) == 64:
+                self.assertEqual(hashlib.sha256(data).hexdigest(), name)
+        for m in index["manifests"]:
+            for part in ((manifest := json.loads(files[m["digest"][7:]]))["config"], *manifest["layers"]):
+                self.assertEqual(len(files[part["digest"][7:]]), part["size"])
+        largest = lambda t, a: max((t / a / "blobs/sha256").iterdir(), key=lambda p: p.stat().st_size)
+        for change in (lambda t, d: d.update(arm64="sha256:" + "0" * 64), lambda t, d: d.update(arm64=""), lambda t, d: d.update(arm64=d["amd64"]),
+                       lambda t, d: largest(t, "arm64").write_bytes(b"x"), lambda t, d: largest(t, "amd64").unlink(),
+                       lambda t, d: (t / "arm64/blobs/sha256/more").write_text("x"),
+                       lambda t, d: ((t / "amd64").rename(t / "x"), (t / "arm64").rename(t / "amd64"), (t / "x").rename(t / "arm64"), d.update(amd64=d["arm64"], arm64=d["amd64"]))):
+            self.assertNotEqual(joined(change)[0], 0)
 
 
 if __name__ == "__main__":
