@@ -1,0 +1,4 @@
+# /init (process 1) reads this before it starts udev. Until virtio_console is loaded there is no console, so the kernel
+# starts /init without open descriptors 0 to 2, and udev then loads no driver, not even the disk's. Its words go to
+# the kernel's log until then. mkinitramfs reads this file too, where it does nothing.
+[ "$$" != 1 ] || [ -e /proc/1/fd/1 ] || exec < /dev/null > /dev/kmsg 2>&1
