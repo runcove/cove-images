@@ -222,7 +222,7 @@ jobs:
             --config "$RUNNER_TEMP/large.yaml" \
             --only-fixed -o json > "$RUNNER_TEMP/findings.json"
           python3 .github/large/judge-findings.py "$STATE/tree" "$RUNNER_TEMP/findings.json"
-      - name: Look up Debian's kernel
+      - name: Look up Debian's kernel, and whether grype knows the others
         timeout-minutes: 5
         run: .github/scan-kernel.sh "$RUNNER_TEMP/bin/grype" "$STATE/tree"
       - name: Scan for secrets
