@@ -48,7 +48,7 @@ jobs:
         run: |
           apt-get -q update
           apt-get -q install -y --no-install-recommends ca-certificates curl git jq fdisk e2fsprogs \
-            python3 python3-numpy python3-yaml shellcheck yamllint
+            cpio python3 python3-numpy python3-yaml shellcheck yamllint zstd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -69,6 +69,7 @@ jobs:
           python3 tests/test-build-record.py
           python3 tests/test-pack.py
           tests/test-image-check.sh
+          python3 tests/test-disk-check.py
           tests/test-drop-package-files.sh
           tests/test-agent.sh
           python3 tests/test-sources.py

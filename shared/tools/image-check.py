@@ -82,6 +82,7 @@ class Disk:
             raise Unreadable(f"{path} has {len(parts)} partitions, and one is expected")
         self.path, self.start = path, parts[0]["start"] * 512
         self.fs = f"{path}?offset={self.start}"
+        self.sizes = {}  # by inode, of everything folders() has listed
 
     def folders(self, inodes):
         """{inode: [(inode, mode, name)]} for each folder. By inode, so no name is in a command."""
@@ -95,6 +96,7 @@ class Disk:
             elif entry and current is not None:
                 if int(entry[1]):
                     current.append((int(entry[1]), int(entry[2], 8), entry[5].decode(errors="surrogateescape")))
+                    self.sizes[int(entry[1])] = int(entry[6] or 0)
             elif line.strip():
                 raise Unreadable(f"a folder entry debugfs printed is not understood: {line[:200]!r}")
         for i in inodes:
