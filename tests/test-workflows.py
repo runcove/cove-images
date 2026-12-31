@@ -104,6 +104,19 @@ class Workflows(unittest.TestCase):
                                   capture_output=True, env={"PATH": os.environ["PATH"], "STATE": "/"})
             self.assertEqual(done.returncode, code, room)
 
+    def test_the_disk_is_searched_before_the_image_leaves_the_machine(self):
+        for name in ("build", "build-large"):
+            build = FLOWS[name]["jobs"]["build"]
+            steps, words = build["steps"], {"$BUILD_CONTAINER", "$(hostname)", "$RUNNER_TEMP", "$STATE"}
+            [at] = [n for n, s in enumerate(steps) if "disk-check.py" in s.get("run", "")]
+            self.assertFalse({"if", "continue-on-error"} & set(steps[at]), name)
+            self.assertEqual(set(re.findall(r'--trace "(.+?)"(?= )', steps[at]["run"])), words, name)
+            self.assertRegex(steps[at]["run"], r"/image/golden\.raw\s*$")
+            self.assertGreater(at, max(n for n, s in enumerate(steps) if s.get("name") in ("Build", "Start test", "Checks in a VM")), name)
+            leaves = [n for n, s in enumerate(steps) if "upload-artifact" in s.get("uses", "") or "cache/save" in s.get("uses", "") or s.get("id") == "result"]
+            self.assertTrue(leaves and at < min(leaves), name)
+        self.assertIn(f"--hostname {FLOWS['build-large']['jobs']['build']['env']['BUILD_CONTAINER']} ", (ROOT / "shared/large/layer.sh").read_text())
+
     def test_only_a_push_to_main_publishes(self):
         self.assertEqual(FLOWS["publish"][True], {"push": {"branches": ["main"]}})  # YAML 1.1 reads "on" as true
         for name in LAST:

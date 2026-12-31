@@ -48,7 +48,7 @@ jobs:
         run: |
           apt-get -q update
           apt-get -q install -y --no-install-recommends ca-certificates curl git jq fdisk e2fsprogs \
-            python3 python3-numpy python3-yaml shellcheck yamllint
+            cpio python3 python3-numpy python3-yaml shellcheck yamllint zstd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -69,6 +69,7 @@ jobs:
           python3 tests/test-build-record.py
           python3 tests/test-pack.py
           tests/test-image-check.sh
+          python3 tests/test-disk-check.py
           tests/test-drop-package-files.sh
           tests/test-agent.sh
           python3 tests/test-sources.py
@@ -171,6 +172,12 @@ jobs:
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" -e COVE_VERSION="$COVE_VERSION" \
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/boot-test.sh /image 1500 12
+      - name: What nobody meant to be on the disk
+        run: |
+          # Before anything leaves this machine. shared/tools/disk-check.py says what it looks for, and names only the places.
+          docker run --rm --network none -e GITHUB_ACTIONS -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            python3 /repo/shared/tools/disk-check.py --image "$IMAGE" --initrd /image/initrd.img --trace "$BUILD_CONTAINER" \
+            --trace "$(hostname)" --trace "$RUNNER_TEMP" --trace "$STATE" /image/golden.raw
       - name: Pinned scanners
         run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
       - name: Unpack the disk for the scans

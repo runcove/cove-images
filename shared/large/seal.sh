@@ -57,15 +57,17 @@ rm -rf "$R"/var/cache/apt/archives/*.deb "$R"/var/cache/libdnf5/* "$R"/var/spool
 find "$R/tmp" "$R/var/tmp" -mindepth 1 -delete
 
 # Container images made in here are stored in a form a VM's Docker or Podman can't use (another
-# storage driver, other attributes). Docker also stays with the driver it finds, so its empty
-# folders go too: the VM's Docker then starts with its own choice.
+# storage driver, other attributes).
 shopt -s nullglob
 D="$R/var/lib/docker" C="$R/var/lib/containers/storage"
 for f in "$D"/fuse-overlayfs/[!l]* "$D"/overlay2/[!l]* "$D"/vfs/dir/* "$C"/overlay/[!l]* "$C"/vfs/dir/* \
     "$R"/var/lib/containerd/io.containerd.snapshotter.v1.*/snapshots/*; do
     refuse "${f#"$R"} is part of a container image made in the build; load it when the VM starts"
 done
-rm -rf "${D:?}"/{fuse-overlayfs,overlay2,vfs} "${D:?}"/image/{fuse-overlayfs,overlay2,vfs}
+# What Docker and containerd wrote when they ran in the build goes, the storage driver too, with which Docker would
+# stay. Each VM's Docker makes its own at its first start.
+rm -f "$R/etc/docker/key.json"
+for f in "$D" "$R/var/lib/containerd"; do [[ ! -d "$f" ]] || find "$f" -mindepth 1 -delete; done
 
 # The same seal and checks as in the base, with the image's own environment and nothing of the caller's.
 in_tree() { env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C FAMILY="$FAMILY" SYSTEM="$SYSTEM" SOURCE_PAGE="$SOURCE_PAGE" chroot "$R" "$@"; }
