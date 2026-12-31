@@ -161,8 +161,8 @@ class Workflows(unittest.TestCase):
             self.assertEqual(done.returncode, code, room)
 
     def test_the_disk_is_searched_before_the_image_leaves_the_machine(self):
-        for name in ("build", "build-large"):
-            build = FLOWS[name]["jobs"]["build"]
+        for name, job in (("build", "build"), ("build", "build-arm64"), ("build-large", "build")):
+            build = FLOWS[name]["jobs"][job]
             steps, words = build["steps"], {"$BUILD_CONTAINER", "$(hostname)", "$RUNNER_TEMP", "$STATE"}
             [at] = [n for n, s in enumerate(steps) if "disk-check.py" in s.get("run", "")]
             self.assertFalse({"if", "continue-on-error"} & set(steps[at]), name)
