@@ -80,10 +80,7 @@ See also [What isn't there yet](#what-isnt-there-yet).
 `cove-debian-13-large` and `cove-ubuntu-2604-large` are the small images with more on top. Like those, they are cove's own,
 based on Debian and Ubuntu, and not made, approved or endorsed by either.
 
-**State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-large` and `ghcr.io/runcove/cove-ubuntu-2604-large`. Anybody can fetch
-them without a login. All dates and checksums are on their package pages
-([Debian](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-large),
-[Ubuntu](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2604-large)).
+**State:** not out yet. Their recipes are here, and the images follow.
 
 | | Debian 13, large | Ubuntu 26.04, large |
 |---|---|---|
