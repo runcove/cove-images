@@ -5,13 +5,14 @@
 set -euo pipefail
 # shellcheck source=tests/large-vm/stand-ins.sh
 . /run/vm-checks/stand-ins.sh
-fail() { echo "FAIL: $*"; tail -20 "$S/requests" "$S"/said.* 2>/dev/null; cat /run/windows; exit 1; }
+# shellcheck source=tests/large-vm/menu.sh
+. /run/vm-checks/menu.sh
+fail() { echo "FAIL: $*"; tail -20 "$S/requests" "$S"/said.* 2>/dev/null; cat /run/windows; menu_said; exit 1; }
 until_ok() { local _; for _ in {1..240}; do ! "$@" > /dev/null 2>&1 || return 0; sleep 0.5; done; return 1; }
 titles() { DISPLAY=:1 XAUTHORITY=/run/cove-desktop/Xauthority python3 -I /run/vm-checks/windows.py > /run/windows; }
 window() { titles && grep -qF "$1" /run/windows; }
 no_window() { titles && ! grep -qF "$1" /run/windows; }
 no_fetch() { ! pgrep -u cove-desktop -f "first-call --get firefox"; }
-menu() { systemd-run --quiet --user --machine=cove-desktop@ --collect -p KillMode=process gtk-launch xfce4-web-browser; }
 cleanup() { cove-desktop off > /dev/null || true; stand_ins_off; }
 trap cleanup EXIT
 stand_ins firefox chromium
