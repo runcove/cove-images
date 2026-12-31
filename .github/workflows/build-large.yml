@@ -12,7 +12,7 @@ on:
       image:
         description: The image to build
         type: choice
-        options: [debian-13-large, ubuntu-2604-large]
+        options: [debian-12-large, debian-13-large, fedora-44-large, ubuntu-2404-large, ubuntu-2604-large]
         required: true
   workflow_call:
     inputs:
@@ -123,11 +123,19 @@ jobs:
       - name: The published image it is built on
         timeout-minutes: 20
         run: shared/large/fetch-base.sh "$IMAGE" "$STATE/base"
+      - name: The packages of packages.lock
+        timeout-minutes: 30
+        run: |
+          # Only an image with RPM packages has such a list. The others' packages come from the archive's snapshot, in the stages.
+          [ -e "$IMAGE/packages.lock" ] || exit 0
+          docker run --rm -v "$PWD:/repo:ro" -v "$STATE:/state" builder \
+            /repo/shared/rpm/fetch.sh "/repo/$IMAGE" /state/packages.cache /state/packages
       - name: Build
         timeout-minutes: 150
         run: |
           export PATH="$RUNNER_TEMP/ansible/bin:$PATH" TMPDIR="$STATE"
-          shared/large/layer.sh --image "$IMAGE" --base "$STATE/base" --work "$STATE/work" --out "$STATE/image" \
+          packages=(); [ ! -e "$IMAGE/packages.lock" ] || packages=(--packages "$STATE/packages")
+          shared/large/layer.sh "${packages[@]}" --image "$IMAGE" --base "$STATE/base" --work "$STATE/work" --out "$STATE/image" \
             --stage shared/large/stages/runtimes.yml --stage shared/large/stages/desktop.yml \
             --stage shared/large/stages/agents.yml
           df -h "$STATE"
@@ -153,6 +161,7 @@ jobs:
           # The base and the stages' trees are not needed any more, and the copy needs their room.
           mv "$STATE/base/config.json" "$RUNNER_TEMP/config.json"
           podman unshare rm -rf "$STATE/work" "$STATE/base"
+          sudo rm -rf "$STATE/packages" "$STATE/packages.cache"
           mkdir -p "$STATE/base" "$STATE/tree"
           mv "$RUNNER_TEMP/config.json" "$STATE/base/config.json"
           docker run --rm --network none -v "$STATE/image:/image:ro" -v "$STATE/tree:/tree" \

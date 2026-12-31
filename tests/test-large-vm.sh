@@ -65,14 +65,24 @@ StandardError=inherit
 ExecStart=/bin/sh -c 'mkdir /run/vm-checks && tar -xf /dev/vdb -C /run/vm-checks && bash /run/vm-checks/run.sh'
 ExecStopPost=/bin/systemctl poweroff --force
 UNIT
+units=(-smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.vm-checks.service=$(base64 -w0 "$work/unit")") initrd="$G/initrd.img" systemd=256
+[[ ! -e "$G/sources.json" ]] || systemd="$(python3 -c 'import json, sys; print(*(p["version"] for p in json.load(open(sys.argv[1]))["packages"] if p["name"] == "systemd"))' "$G/sources.json")"
+if [[ "$systemd" =~ ^[0-9]+ && "${BASH_REMATCH[0]}" -lt 256 ]]; then
+    # It knows no credential that brings a unit: behind the initrd, as in boot-test.sh, which says how.
+    units=() initrd="$work/initrd"; mkdir "$work/conf"
+    cp "$work/unit" "$work/conf/vm-checks.service"
+    printf 'mkdir -p /run/systemd/system\ncp /conf/vm-checks.service /run/systemd/system/\n' > "$work/conf/param.conf"
+    cp "$G/initrd.img" "$initrd"; truncate -s %4 "$initrd"
+    (cd "$work" && printf '%s\n' conf/* | cpio --quiet -o -H newc) >> "$initrd"
+fi
 accel=(-accel tcg -cpu max); [[ ! -w /dev/kvm ]] || accel=(-accel kvm -cpu host)
 timeout "$limit" qemu-system-x86_64 -M q35 "${accel[@]}" -smp 4 -m 6144 -nodefaults -no-reboot \
     -display none -serial "file:$work/console" -serial "file:$work/check" -snapshot \
     -drive "$disk,if=virtio" -drive "file=$work/in.tar,format=raw,if=virtio" \
     -netdev user,id=n,restrict=$restrict,net=198.51.100.0/24 -device virtio-net-pci,netdev=n \
-    -kernel "$G/vmlinuz" -initrd "$G/initrd.img" \
+    -kernel "$G/vmlinuz" -initrd "$initrd" \
     -append "$(cat "$G/boot_cmdline") systemd.wants=vm-checks.service systemd.default_device_timeout_sec=600" \
-    -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.vm-checks.service=$(base64 -w0 "$work/unit")" </dev/null \
+    "${units[@]}" </dev/null \
     || echo "qemu ended with $?" >&2
 tr -d '\r' < "$work/check" | tee "$work/result"
 grep -q '^VM-CHECKS: PASS' "$work/result" || { echo "--- the console's end:" >&2; tail -20 "$work/console" >&2; exit 1; }

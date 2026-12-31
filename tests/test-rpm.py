@@ -68,6 +68,22 @@ class Rpm(unittest.TestCase):
         self.tree = self.t / "tree"
         self.db = self.tree / rpmdb.PATH[1:]
 
+    def test_large_scan_leaves_out_fedoras_own_files(self):
+        """.github/large/judge-findings.py on a system with RPM packages; test-judge-findings.py has the other cases."""
+        judge = load(".github/large/judge-findings.py")
+        database(self.db, blob("a", "1", "1", [("/usr/bin", None, 0), ("/usr/bin/same", b"same", 0), ("/bin/merged", b"merged", 0), ("/usr/bin/changed", b"old", 0)]))
+        (self.tree / "usr/bin").mkdir()
+        (self.tree / "bin").symlink_to("usr/bin")
+        for name in ("same", "merged", "changed", "added"):
+            (self.tree / "usr/bin" / name).write_text(name)
+
+        def counts(path, kind="go-module"):
+            match = {"vulnerability": {"id": "X", "severity": "High", "fix": {"state": "fixed", "versions": ["2"]}},
+                     "artifact": {"name": "lib", "version": "1", "type": kind, "locations": [{"path": path}]}}
+            return len(judge.judge(self.tree, {"distro": {"name": "fedora"}, "matches": [match]})[0])
+        self.assertEqual([counts(f"/usr/bin/{n}") for n in ("same", "merged", "changed", "added")], [0, 0, 1, 1])
+        self.assertEqual(counts("/usr/bin/same", "rpm"), 1)
+
     def test_database(self):
         database(self.db, blob("b", "2", "1", epoch=3), blob("a", "1.0", "2.fc44", [("/usr/x", b"x", 0), ("/usr", None, 0)], "noarch"),
                  blob("gpg-pubkey", "1", "1"))

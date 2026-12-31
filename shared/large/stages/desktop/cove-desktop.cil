@@ -1,0 +1,4 @@
+; Fedora's SELinux policy takes what is below /usr/local/lib for libraries, and below /usr/local/libexec for data. These are programs.
+(filecon "/usr/local/lib/voxl/.*/voxl" file (system_u object_r bin_t ((s0) (s0))))
+(filecon "/usr/local/lib/cove-desktop/xvfb/Xvfb" file (system_u object_r bin_t ((s0) (s0))))
+(filecon "/usr/local/libexec/cove(/.*)?" any (system_u object_r bin_t ((s0) (s0))))

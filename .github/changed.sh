@@ -8,7 +8,7 @@
 #
 # With --large first, the large images, which are built on a published one (BASE in their image.env); without
 # it, the others. shared/large/, .github/large/ and build-large.yml count for the first only, and shared/slim/,
-# mkosi's files and build.yml for the second.
+# mkosi's files and build.yml for the second. A large image whose BASE_DIGEST is empty waits for its base and is left out.
 #
 # Why not compare with the push before: while one push is published only one more waits, and a newer one takes
 # its place. What the dropped push changed would never be built.
@@ -71,6 +71,7 @@ images=() found=0
 for env in */image.env; do
     image="${env%/*}" found=1
     [[ "$(grep -c '^BASE=' "$env" || true)" = "$large" ]] || continue
+    if grep -q '^BASE_DIGEST=$' "$env"; then echo "$image: left out, the image it is built on is not published yet" >&2; continue; fi
     if [[ -n "$owner" ]]; then
         commit="$(published "$owner" "$image")"
         if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$commit" HEAD 2> /dev/null; then

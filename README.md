@@ -128,6 +128,30 @@ The same in both, unless it says otherwise:
   its data is as old as the image: `apt update` leaves out the 80 MB it is made from, unless you remove
   `/etc/apt/apt.conf.d/60cove-no-contents`.
 
+### Ubuntu 24.04, Debian 12 and Fedora 44
+
+**State:** not out yet. The recipes of `cove-ubuntu-2404-large`, `cove-debian-12-large` and `cove-fedora-44-large` are here, and the
+images follow. They hold the same as the other two, with these differences:
+
+| System | Tool | What instead |
+|---|---|---|
+| Ubuntu 24.04 | Podman, Buildah, Skopeo | the release's own older versions: 4.9, 1.33 and 1.13 |
+| Ubuntu 24.04 | Xfce, PipeWire | the release's own older versions: 4.18 and 1.0 |
+| Debian 12 | Docker | the release's own older version, 20.10 |
+| Debian 12 | buildx, `docker compose` | not there: Debian 12 has no package of either |
+| Debian 12 | Podman, Buildah, Skopeo | the release's own older versions: 4.3, 1.28 and 1.9 |
+| Debian 12 | Xfce, PipeWire | the release's own older versions: 4.18 and 0.3 |
+| Fedora 44 | `ffmpeg` | Fedora's own `ffmpeg-free`: it lacks the formats that Fedora leaves out over patents, such as H.264 with x264 |
+| Fedora 44 | the package of a command that isn't there | not there: Fedora's `command-not-found` needs PackageKit, a service that looks it up over the network. `dnf provides '*/bin/<command>'` finds it |
+| Fedora 44 | AppArmor | SELinux, enforcing |
+
+**One library in the Fedora image is not Fedora's:** x264, with which the desktop's viewer makes its video. It is the package
+`x264-libs` of [RPM Fusion](https://rpmfusion.org)'s free archive, because Fedora leaves x264 out over patents. The recipe pins
+that one file by version and checksum and checks RPM Fusion's signature. Neither the archive nor its key is in the image, so
+`dnf upgrade` brings **no update for this library**; a newer image does. Its source, `x264-fedora-44-source.tar.gz`, is in
+[the viewer's release](https://github.com/runcove/voxl/releases/tag/v0.4.1-cove.4-build.1). Without it only the viewer stops
+working: `sudo dnf remove x264-libs`.
+
 ### Not inside: fetched on the first call
 
 **Claude Code, Junie, Crush, OpenCode, Playwright's Chromium and Firefox are not in the images.** Only their commands are. The
@@ -154,7 +178,8 @@ Everything else is scanned, and a serious weakness that has a repair stops the b
 ### How they are built
 
 `shared/large/fetch-base.sh` fetches the published small image and checks its signature. `shared/large/layer.sh` puts the stages in
-`shared/large/stages/` on top, in a container and without root, and `shared/large/pack.sh` packs the result.
+`shared/large/stages/` on top, in a container and without root (for Fedora with the packages that `fedora-44-large/packages.lock` names;
+`shared/large/lock-rpm.sh` renews it), and `shared/large/pack.sh` packs the result.
 [build-large.yml](.github/workflows/build-large.yml) has the exact commands. Every download has its version and checksum in
 `shared/large/pins/` or beside its stage.
 
