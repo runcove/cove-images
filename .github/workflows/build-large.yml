@@ -66,6 +66,7 @@ jobs:
           python3 shared/large/libraries.py --check
           tests/test-large-release.sh
           tests/test-first-call.sh
+          tests/test-first-call-renew.sh
           tests/test-desktop-screen.sh
           tests/test-scan-kernel.sh
           python3 shared/large/agent-libraries.py --check

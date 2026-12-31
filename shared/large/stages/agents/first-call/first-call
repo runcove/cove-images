@@ -6,6 +6,7 @@
 #   first-call --all             fetch all of them (the service cove-first-call, off by default)
 # pins/<name>.env beside this script says which file: one version, its address and its SHA-256. With LATEST in it
 # the version is only the lowest: the maker's current one is fetched, from the list of checksums the maker signed.
+# With LATEST and URL in it (Claude Code), --get fetches exactly that version, and only --renew the maker's current one.
 # root installs for everybody, in SYSTEM. Any other user installs for himself alone, in his home, because
 # what one user fetched or changed must never be what another one runs. A copy in SYSTEM comes first. Who is root
 # says the user id alone: with sudo -E or su, HOME may still be a user's, and nothing in it is run or read then.
@@ -34,7 +35,8 @@ die() { say "$*. Nothing was installed; the next call tries again."; exit 1; }
 load() {
     name="$1"
     [[ "$name" =~ ^[a-z-]+$ && -f "$HERE/pins/$name.env" ]] || { echo "first-call: there is no program $name" >&2; exit 2; }
-    SIGNATURE="" SIGNED="" KEY="" UNPACK_TO="" CURRENT="" GRAPHICAL="" SANDBOX="" LATEST="" UPDATES="" NO_UPDATER="" FINGERPRINT="" SETTINGS=()
+    SIGNATURE="" SIGNED="" KEY="" UNPACK_TO="" CURRENT="" GRAPHICAL="" SANDBOX="" LATEST="" UPDATES="" NO_UPDATER="" FINGERPRINT=""
+    URL="" LATEST_KEY="" LIST_SIGNATURE=asc PLATFORM="" TRY="" SETTINGS=()
     # shellcheck source=/dev/null
     . "$HERE/pins/$name.env"
     by_root=""; [[ "$uid" = 0 || -z "$SANDBOX" || "$limited" != 1 ]] || by_root=1
@@ -54,16 +56,35 @@ below() { [[ "$1" != "$2" && "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" = 
 newest() { # sets VERSION, URL and SHA256 from the maker's signed list, which $LATEST only helps to find
     local at entry
     download "$LATEST" "$work/latest"
-    at="$(HOME="$work" jq -er --arg k "$LATEST_KEY" '.[$k] | select(test("^[0-9]+(\\.[0-9]+)+$"))' "$work/latest")" || die "$LATEST names no version"
-    download "$RELEASES/$at/$LIST" "$work/list"; download "$RELEASES/$at/$LIST.asc" "$work/list.asc"
+    if [[ -n "$LATEST_KEY" ]]; then at="$(HOME="$work" jq -r --arg k "$LATEST_KEY" '.[$k]' "$work/latest")" || at=""
+    else at="$(head -c 100 "$work/latest" | tr -d '\0')"; fi
+    [[ "$at" =~ ^[0-9]+(\.[0-9]+)+$ ]] || die "$LATEST names no version"
+    download "$RELEASES/$at/$LIST" "$work/list"; download "$RELEASES/$at/$LIST.$LIST_SIGNATURE" "$work/list.asc"
     signature "$work/list.asc" "$work/list" || die "the maker's signature on the list of checksums is wrong"
+    SIGNED="" SIGNATURE="" # they belong to the version in the pin; this list is checked already
+    if [[ -n "$PLATFORM" ]]; then # a list like Anthropic's: one version, and a checksum for each platform
+        entry="$(HOME="$work" jq -er --arg p "$PLATFORM" '"\(.version) \(.platforms[$p].checksum)"' "$work/list")" || entry=""
+        [[ "$entry" =~ ^[0-9]+(\.[0-9]+)+\ [0-9a-f]{64}$ ]] || die "the maker's signed list names no such file"
+        SHA256="${entry#* }" entry="${entry% *}" URL="$RELEASES/$at/$PLATFORM/$PROGRAM"
+        not_older "$entry"; return
+    fi
     # The version is the one in the signed list: an address can say anything.
     entry="$(grep -E "^[0-9a-f]{64}  ${FILE_BEFORE//./\\.}[0-9]+(\.[0-9]+)+${FILE_AFTER//./\\.}\$" "$work/list")" || die "the maker's signed list names no such file"
     [[ "$entry" != *$'\n'* ]] || die "the maker's signed list names more than one such file"
     SHA256="${entry%% *}" entry="${entry#*  }" URL="$RELEASES/$at/${entry}"
     entry="${entry#"$FILE_BEFORE"}" entry="${entry%"$FILE_AFTER"}"
-    ! below "$entry" "$VERSION" || die "the maker's list is of version $entry, and nothing below $VERSION is accepted"
-    VERSION="$entry"
+    not_older "$entry"
+}
+not_older() { # <version>: sets VERSION to it, unless it is below the pinned or the installed one
+    ! below "$1" "$VERSION" || die "the maker's list is of version $1, and nothing below $VERSION is accepted"
+    VERSION="$1"
+}
+tidy() { # Takes the versions other than $VERSION away. One that still runs stays until the next --renew: it may need its files.
+    local old
+    while read -r old; do
+        if [[ -n "$(find /proc/[0-9]*/exe -maxdepth 0 -lname "$(readlink -f "$old")/*" 2> /dev/null)" ]]; then say "${old##*/} is still running, so it stays until the next --renew."
+        else rm -rf "$old"; fi
+    done < <(find "$place/$name" -mindepth 1 -maxdepth 1 -type d ! -name "$VERSION" ! -name 'new.*')
 }
 signature() { # <signature> <file>: by the key with exactly this fingerprint?
     if gpgv --homedir "$work" --keyring "$HERE/pins/$KEY" --status-fd 1 "$1" "$2" > "$work/gpgv" 2>&1 \
@@ -97,13 +118,16 @@ get() {
     work="$(mktemp -d "$place/$name/new.XXXXXX")" && [[ -e "$work" ]] || die "can't write to $place/$name"
     trap 'rm -rf "$work"' EXIT
     trap 'exit 130' INT TERM HUP
-    [[ -z "$LATEST" ]] || newest
+    if [[ -n "$LATEST" && ( -z "$URL" || -n "$renew" ) ]]; then
+        ! have || VERSION="$(basename "$dir")" # nothing older than what is here
+        newest
+    fi
     dir="$place/$name/$VERSION"
     if [[ -n "$renew" && -x "$dir/$PROGRAM" ]]; then
         say "$TITLE $VERSION is here, and it is $([[ -n "$LATEST" ]] && echo "the maker's current version" || echo "the only version this image fetches")."
-        rm -rf "$work"; trap - EXIT INT TERM HUP; exec 9>&-; return
+        tidy; rm -rf "$work"; trap - EXIT INT TERM HUP; exec 9>&-; return
     fi
-    say "$TITLE $VERSION is not in this image. It is fetched now, once, from its maker ($MAKER):"
+    say "$TITLE $VERSION is not here. It is fetched now, once, from its maker ($MAKER):"
     say "  from   $URL ($SIZE)"
     say "  terms  $TERMS"
     say "  to     $place/$name (for $([[ "$uid" = 0 ]] && echo "every user" || echo "you only"))"
@@ -130,12 +154,15 @@ get() {
     if [[ -n "$NO_UPDATER" && "$uid" = 0 ]]; then # it could not write there, and would only ask
         mkdir -p "$work/tree/${NO_UPDATER%/*}"; echo '{"policies":{"DisableAppUpdate":true}}' > "$work/tree/$NO_UPDATER"
     fi
+    if [[ -n "$TRY" ]]; then # it has to run and be that version, before it takes an older one's place
+        [[ "$(cd "$work"; env -i HOME="$work" TMPDIR="$work" PATH=/usr/bin:/bin "${SETTINGS[@]}" timeout 60 "$work/tree/$PROGRAM" "$TRY" < /dev/null 2>&1)" = "$VERSION "* ]] \
+            || die "the new version $VERSION does not run here"
+    fi
     [[ -z "$CURRENT" ]] || ln -s "$dir/$CURRENT" "$work/tree/current"
     chmod -R go-w,a+rX "$work/tree"
     sync -f "$work/tree"
     rm -rf "$dir"; mv -T "$work/tree" "$dir"
-    # The older ones: whoever has one open has to start it again.
-    find "$place/$name" -mindepth 1 -maxdepth 1 -type d ! -name "$VERSION" ! -name 'new.*' -exec rm -rf {} +
+    tidy
     rm -rf "$work"; trap - EXIT INT TERM HUP
     exec 9>&-
     say "$TITLE $VERSION is installed."
@@ -150,7 +177,8 @@ case "$self ${1:-}" in
     "first-call --get") load "${2:-}"; have || get; echo "$dir/$PROGRAM"; exit ;;
     "first-call --renew")
         load "${2:-}"; renew=1
-        [[ "$uid" = 0 || -z "$by_root" ]] || { say "only root can renew it here"; exit 1; }
+        # A copy in SYSTEM comes first, so a user's own newer one would never run.
+        [[ "$uid" = 0 || ( -z "$by_root" && ! -d "$SYSTEM/$name" ) ]] || { say "only root can renew it here"; exit 1; }
         get; echo "$dir/$PROGRAM"; exit ;;
     "first-call --all")
         rc=0
