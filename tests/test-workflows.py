@@ -342,6 +342,25 @@ class Workflows(unittest.TestCase):
                                env={"PATH": os.environ["PATH"], "IMAGE": "ubuntu-2604-slim", "ARM64": on, "GITHUB_OUTPUT": f"{t}/out"})
                 self.assertEqual(pathlib.Path(t, "out").read_text(), f'images=["ubuntu-2604-slim"]\narm64={found}\n')
 
+    def test_a_red_arm64_half_holds_back_only_its_image(self):
+        """With arm64 switched on an image goes out with both halves or not at all, and the other images go out."""
+        flow, digest = FLOWS["build"], "sha256:" + "a" * 64
+        # The checksum that publish.yml gets is the join's, or that of a build which says "digest". One half never says it.
+        self.assertEqual(flow[True]["workflow_call"]["outputs"]["digest"]["value"], "${{ jobs.join.outputs.digest || jobs.build.outputs.digest }}")
+        run = next(s["run"] for s in flow["jobs"]["build"]["steps"] if s.get("id") == "result")
+        for half, says in (("true", "ubuntu-2604-slim"), ("false", "digest")):
+            with tempfile.TemporaryDirectory() as t:
+                pathlib.Path(t, "layout").mkdir()
+                pathlib.Path(t, "digest").write_text(digest)
+                pathlib.Path(t, "layout/index.json").write_text(json.dumps({"manifests": [{"annotations": {"org.opencontainers.image.ref.name": "2027-01-01.2"}}]}))
+                subprocess.run(["bash", "-eo", "pipefail", "-c", run], check=True, capture_output=True, env={
+                    "PATH": os.environ["PATH"], "STATE": t, "HALF": half, "IMAGE": "ubuntu-2604-slim", "GITHUB_OUTPUT": f"{t}/out", "GITHUB_STEP_SUMMARY": f"{t}/s"})
+                self.assertEqual(pathlib.Path(t, "out").read_text(), f"{says}={digest}\nversion=2027-01-01.2\n")
+        # The join needs both builds, and a red job makes the image's whole build red, which "ready" leaves out (above).
+        self.assertLessEqual({"build", "build-arm64"}, set(flow["jobs"]["join"]["needs"]))
+        for job in ("build", "build-arm64", "join"):
+            self.assertNotIn("continue-on-error", flow["jobs"][job])
+
     def test_arm64_of_the_large_images(self):
         """Each type has a job of its own with the same steps, and the halves are joined as in build.yml, by the same steps."""
         flow = FLOWS["build-large"]
