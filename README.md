@@ -72,7 +72,8 @@ It contains the newest packages of the day its list, `rocky-10-slim/packages.loc
 and [a VM needs regular updates](#updates). Rocky's own repositories don't have `gdisk`, `htop`, `lsb_release`, `ncdu`, `neovim`,
 `screen` and the terminal description of kitty, so they are not in this image. The clock is set by chrony, not systemd-timesyncd.
 
-**State:** not out yet.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-rocky-10-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-rocky-10-slim).
 
 ### `cove-rocky-9-slim`
 
@@ -89,7 +90,8 @@ What is different from Rocky Linux 10:
 
 Its list of packages is `rocky-9-slim/packages.lock`, and [a VM needs regular updates](#updates). The clock is set by chrony.
 
-**State:** not out yet.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-rocky-9-slim`. Anybody can fetch it without a login. All dates and
+checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/container/cove-rocky-9-slim).
 
 ### All small images
 
@@ -108,7 +110,10 @@ See also [What isn't there yet](#what-isnt-there-yet).
 `cove-debian-13-large` and `cove-ubuntu-2604-large` are the small images with more on top. Like those, they are cove's own,
 based on Debian and Ubuntu, and not made, approved or endorsed by either.
 
-**State:** not out yet. Their recipes are here, and the images follow.
+**State:** out, for x86-64: `ghcr.io/runcove/cove-debian-13-large` and `ghcr.io/runcove/cove-ubuntu-2604-large`. Anybody can fetch
+them without a login. All dates and checksums are on their package pages
+([Debian](https://github.com/runcove/cove-images/pkgs/container/cove-debian-13-large),
+[Ubuntu](https://github.com/runcove/cove-images/pkgs/container/cove-ubuntu-2604-large)).
 
 | | Debian 13, large | Ubuntu 26.04, large |
 |---|---|---|
