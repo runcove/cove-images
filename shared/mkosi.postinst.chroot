@@ -114,6 +114,9 @@ echo "${COVE_VERSION:?}" > /etc/cove/version
 sed -i -e "s/@BUILD_DATE@/${COVE_BUILD_DATE:?}/" -e "s/@SYSTEM@/${SYSTEM:?}/" -e "s/@SYSTEM_PACKAGE@/${SYSTEM_PACKAGE:?}/" \
     -e "s/@BASE@/${IMAGE_NAME%-*}/" /root/AGENTS.md /etc/skel/AGENTS.md
 
+# --- arm64: another console and another archive ------------------------------------------------
+[[ "$(uname -m)" != aarch64 ]] || bash "$SRCDIR/shared/arm64/setup.sh" /
+
 # --- AppArmor's profiles, compiled ahead ---------------------------------------------------
 # Compiling them took half of the time to a VM's first login. The result depends on what the
 # kernel offers, which apparmor-features holds: a copy of the .features file that a VM with this

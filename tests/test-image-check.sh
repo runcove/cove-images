@@ -117,6 +117,11 @@ expect box-no-tool-licence 1 'tool/LICENSE is not the pinned licence text' "$fil
 expect box-other-tool-licence 1 'tool/LICENSE is not the pinned licence text' "$filled; echo x >> usr/share/doc/cove-tools/tool/LICENSE"
 expect box-no-libraries 1 'libraries.txt.xz is not the pinned file' "$filled; rm usr/share/doc/cove-tools/libraries.txt.xz"
 expect box-other-libraries 1 'libraries.txt.xz is not the pinned file' "$filled; echo x >> usr/share/doc/cove-tools/libraries.txt.xz"
+echo of arm64 > "$T/libraries-arm64.txt.xz"
+box+=(--libraries "$T/libraries-arm64.txt.xz")
+expect box-given-libraries 0 'image-check: ok' "$filled; cp $T/libraries-arm64.txt.xz usr/share/doc/cove-tools/libraries.txt.xz"
+expect box-not-the-given-libraries 1 'libraries.txt.xz is not the pinned file' "$filled"
+box=(--notices "$L" --licences "$T/licences.tsv")
 expect box-no-copyright 1 'the package one has no copyright file' "$filled; rm usr/share/doc/one/copyright"
 expect box-no-doc-link 1 'the package two has no copyright file' "$filled; rm usr/share/doc/two"
 expect box-no-offer 1 'SOURCES is missing or empty' "$filled; : > $D/SOURCES"

@@ -3,6 +3,11 @@
 #
 # main's rules require two checks by name: "Scripts, workflows and names" and "Build, start and scan the
 # image". So the names of these two jobs must stay, and neither may have a matrix or be skipped.
+#
+# ARM64: an image whose image.env says ARM64=yes is also built for arm64, in a job of its own on an arm64 machine,
+# with as few rights as the other. Then "join" makes one index of both, by their checksums; it runs nothing of this
+# repository. A pull request always does that, to try it. THE SWITCH is the repository variable PUBLISH_ARM64: without
+# "yes" in it, main builds no arm64, so none is published, and a pull request doesn't fail for it.
 name: build
 
 on:
@@ -16,10 +21,13 @@ on:
     outputs:
       digest:
         description: The checksum of the finished image (its index)
-        value: ${{ jobs.build.outputs.digest }}
+        value: ${{ jobs.join.outputs.digest || jobs.build.outputs.digest }}
       version:
         description: The image's date label
         value: ${{ jobs.build.outputs.version }}
+      types:
+        description: The processor types in it, as the signature names them
+        value: ${{ jobs.join.outputs.types || 'amd64' }}
 
 permissions: {}
 
@@ -68,6 +76,7 @@ jobs:
           python3 shared/tools/update-pins.py --check
           python3 tests/test-build-record.py
           python3 tests/test-pack.py
+          python3 tests/test-arm64.py
           tests/test-image-check.sh
           python3 tests/test-disk-check.py
           tests/test-drop-package-files.sh
@@ -89,6 +98,7 @@ jobs:
       contents: read
     outputs:
       images: ${{ steps.images.outputs.images }}
+      arm64: ${{ steps.images.outputs.arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,6 +108,7 @@ jobs:
       - id: images
         env:
           IMAGE: ${{ inputs.image }}
+          ARM64: ${{ github.event_name == 'pull_request' || vars.PUBLISH_ARM64 == 'yes' }}
         run: |
           if [ -n "$IMAGE" ]; then
             images="$(jq -cn '$ARGS.positional' --args "$IMAGE")"
@@ -105,6 +116,12 @@ jobs:
             images="$(.github/changed.sh HEAD^1)"
           fi
           echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+          # Those of them that are also built for arm64.
+          arm64=()
+          for image in $(jq -r '.[]' <<< "$images"); do
+            if [ "$ARM64" = true ] && grep -qx 'ARM64=yes' "$image/image.env"; then arm64+=("$image"); fi
+          done
+          echo "arm64=$(jq -cn '$ARGS.positional' --args "${arm64[@]}")" | tee -a "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.image }}
@@ -122,6 +139,14 @@ jobs:
     outputs:
       digest: ${{ steps.result.outputs.digest }}
       version: ${{ steps.result.outputs.version }}
+      # For "join". One for each image that is built for both, as the jobs of a matrix write into the same outputs.
+      debian-12-slim: ${{ steps.result.outputs.debian-12-slim }}
+      debian-13-slim: ${{ steps.result.outputs.debian-13-slim }}
+      fedora-44-slim: ${{ steps.result.outputs.fedora-44-slim }}
+      rocky-10-slim: ${{ steps.result.outputs.rocky-10-slim }}
+      rocky-9-slim: ${{ steps.result.outputs.rocky-9-slim }}
+      ubuntu-2404-slim: ${{ steps.result.outputs.ubuntu-2404-slim }}
+      ubuntu-2604-slim: ${{ steps.result.outputs.ubuntu-2604-slim }}
     env:
       IMAGE: ${{ matrix.image }}
       STATE: /mnt/state
@@ -146,7 +171,8 @@ jobs:
           [ "$free" -ge 20 ] || { echo "::error::only $free GB free, 20 needed"; exit 1; }
           # The start test uses KVM where the machine has it.
           [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
-          docker build -q -t builder -f .github/builder/Containerfile .github/builder
+          docker build -t builder -f .github/builder/Containerfile .github/builder > "$RUNNER_TEMP/builder.log" 2>&1 \
+            || { cat "$RUNNER_TEMP/builder.log"; exit 1; }
       # Downloaded packages only, and only for a pull request: what a published image is made of
       # never comes from a cache. Only main writes it (below), and apt checks it again.
       - name: Packages from main's cache
@@ -219,20 +245,24 @@ jobs:
           fi
       - name: Result
         id: result
+        env:
+          # Then this is one half. It is no result by itself, so that nobody can take it for the whole.
+          HALF: ${{ contains(fromJSON(needs.images.outputs.arm64), matrix.image) }}
         run: |
           digest="$(cat "$STATE/digest")"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           version="$(jq -r '.manifests[0].annotations["org.opencontainers.image.ref.name"]' "$STATE/layout/index.json")"
           [[ "$version" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
-          { echo "digest=$digest"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          name=digest; [ "$HALF" = false ] || name="$IMAGE"
+          { echo "$name=$digest"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
           echo "Image \`$IMAGE\` \`$version\`, \`$digest\`, not signed" >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the image
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' || contains(fromJSON(needs.images.outputs.arm64), matrix.image)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: layout-${{ matrix.image }}
+          name: ${{ contains(fromJSON(needs.images.outputs.arm64), matrix.image) && 'amd64' || 'layout' }}-${{ matrix.image }}
           path: /mnt/state/layout
-          retention-days: 5
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 5 }}
           compression-level: 0
           if-no-files-found: error
       - name: Keep the packages for pull requests
@@ -242,11 +272,207 @@ jobs:
           path: /mnt/state/pkgcache
           key: packages-${{ matrix.image }}-${{ hashFiles(format('{0}/**/mkosi.conf', matrix.image), format('{0}/*.lock', matrix.image)) }}
 
+  build-arm64:
+    name: Build ${{ matrix.image }} for arm64
+    needs: [checks, images]
+    if: needs.images.outputs.arm64 != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.arm64) }}
+    runs-on: ubuntu-24.04-arm
+    # The start test may be an emulated one.
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    outputs:
+      debian-12-slim: ${{ steps.result.outputs.debian-12-slim }}
+      debian-13-slim: ${{ steps.result.outputs.debian-13-slim }}
+      fedora-44-slim: ${{ steps.result.outputs.fedora-44-slim }}
+      rocky-10-slim: ${{ steps.result.outputs.rocky-10-slim }}
+      rocky-9-slim: ${{ steps.result.outputs.rocky-9-slim }}
+      ubuntu-2404-slim: ${{ steps.result.outputs.ubuntu-2404-slim }}
+      ubuntu-2604-slim: ${{ steps.result.outputs.ubuntu-2604-slim }}
+    env:
+      IMAGE: ${{ matrix.image }}
+      STATE: /mnt/state
+      # The host name inside the build container: a name of its own, so that a search finds it.
+      BUILD_CONTAINER: cove-image-build-container
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every commit: the date label counts those of one day.
+          fetch-depth: 0
+      - name: The guest agent, from a published cove release
+        run: shared/tools/agent.sh "$RUNNER_TEMP/agent"
+      - name: Build machine
+        run: |
+          # The machine's own disk, thrown away with it: tools that no step here uses make room.
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/lib/android /usr/local/.ghcup /opt/ghc /opt/hostedtoolcache
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$STATE"
+          df -h / "$STATE"
+          # A small disk: what is free goes into the summary, now, at the least, and at the end.
+          echo "arm64, \`$IMAGE\`: free at the start: $(df --output=avail -BM "$STATE" | tail -n 1)" >> "$GITHUB_STEP_SUMMARY"
+          # The start test uses KVM where the machine has it.
+          [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
+          docker build -t builder -f .github/builder/Containerfile .github/builder > "$RUNNER_TEMP/builder.log" 2>&1 \
+            || { cat "$RUNNER_TEMP/builder.log"; exit 1; }
+      - name: Build
+        run: |
+          . shared/agent.env
+          while sleep 5; do df --output=avail -BM "$STATE" | tr -dc '0-9\n' | tail -n 1; done > "$RUNNER_TEMP/free" &
+          # --privileged: mkosi makes namespaces and loop-free mounts of its own. The container is
+          # thrown away with the machine, and this job holds no secret and no right to write.
+          docker run --rm --privileged --hostname "$BUILD_CONTAINER" -v "$PWD:/repo:ro" -v "$STATE:/state" \
+            -v "$RUNNER_TEMP/agent:/agent:ro" builder \
+            /repo/shared/build.sh "$IMAGE" --agent /agent/cove-agent --agent-version "$AGENT_VERSION" \
+            --agent-notices /agent --cove-version "$COVE_VERSION" --state /state
+          sudo chown -R "$(id -u):$(id -g)" "$STATE/image" "$STATE/layout" "$STATE/digest"
+          kill %1
+          echo "free at the least while building: $(sort -n "$RUNNER_TEMP/free" | head -n 1) MB" >> "$GITHUB_STEP_SUMMARY"
+          # Only the image and its layout are needed from here on, and the scans need room for a copy of it.
+          sudo rm -rf "$STATE/cache" "$STATE/pkgcache" "$STATE/ws" "$STATE/out"
+          df -h "$STATE"
+          echo "free after it, without its caches: $(df --output=avail -BM "$STATE" | tail -n 1)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Start test
+        run: |
+          . shared/agent.env
+          device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
+          docker run --rm --network none "${device[@]}" -e COVE_VERSION="$COVE_VERSION" \
+            -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            /repo/tests/boot-test.sh /image "$([ -e /dev/kvm ] && echo 1500 || echo 5400)" 12 | tee "$RUNNER_TEMP/start"
+          grep -a -m 1 '^boot-test: the processor' "$RUNNER_TEMP/start" >> "$GITHUB_STEP_SUMMARY"
+      - name: What nobody meant to be on the disk
+        run: |
+          # Before anything leaves this machine. shared/tools/disk-check.py says what it looks for, and names only the places.
+          docker run --rm --network none -e GITHUB_ACTIONS -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            python3 /repo/shared/tools/disk-check.py --image "$IMAGE" --initrd /image/initrd.img --trace "$BUILD_CONTAINER" \
+            --trace "$(hostname)" --trace "$RUNNER_TEMP" --trace "$STATE" /image/golden.raw
+      - name: Pinned scanners
+        run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
+      - name: Unpack the disk for the scans
+        run: |
+          mkdir "$STATE/tree"
+          docker run --rm --network none -v "$STATE/image:/image:ro" -v "$STATE/tree:/tree" \
+            -v "$PWD:/repo:ro" builder /repo/.github/unpack.sh /image/golden.raw /tree
+          sudo chown -R "$(id -u)" "$STATE/tree"
+          sudo chmod -R u+rwX "$STATE/tree"
+          echo "free with the copy for the scans: $(df --output=avail -BM "$STATE" | tail -n 1)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Scan for vulnerabilities
+        run: |
+          # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
+          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config .grype.yaml --only-fixed --fail-on high -o table
+      - name: Look up Debian's kernel, and whether grype knows Fedora and Rocky
+        run: .github/scan-kernel.sh "$RUNNER_TEMP/bin/grype" "$STATE/tree"
+      - name: Scan for secrets
+        run: |
+          # Everything but the files of packages: they are public, and their documentation has
+          # example keys. This removes them from the copy.
+          .github/drop-package-files.sh "$STATE/tree"
+          [ -s "$STATE/tree/etc/passwd" ]
+          # Redacted: this log is public.
+          "$RUNNER_TEMP/bin/gitleaks" dir "$STATE/tree" --config .gitleaks.toml --redact=100 --no-banner --exit-code 1
+      - name: Names of the build machine
+        run: |
+          # In every file, also in one that isn't text: sysstat's log once had the name.
+          if grep -rlF -e "$RUNNER_TEMP" -e "$(hostname)" -e "$BUILD_CONTAINER" "$STATE/tree" "$STATE/image/sources.json"; then
+            echo "::error::the image names the machine it was built on"; exit 1
+          fi
+      - name: Result
+        id: result
+        run: |
+          digest="$(cat "$STATE/digest")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "$IMAGE=$digest" >> "$GITHUB_OUTPUT"
+          echo "Image \`$IMAGE\` for arm64, \`$digest\`, not signed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arm64-${{ matrix.image }}
+          path: /mnt/state/layout
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 5 }}
+          compression-level: 0
+          if-no-files-found: error
+
+  # Makes one index of both halves. It takes no file of this repository, has no right at all, and believes only the
+  # checksums that the two jobs gave: every file is compared with its name, and the index with the job's word.
+  join:
+    name: One index of both types for ${{ matrix.image }}
+    needs: [images, build, build-arm64]
+    if: needs.images.outputs.arm64 != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.arm64) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {}
+    outputs:
+      digest: ${{ steps.join.outputs.digest }}
+      types: ${{ steps.join.outputs.types }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: amd64-${{ matrix.image }}
+          path: amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arm64-${{ matrix.image }}
+          path: arm64
+      - name: Join
+        id: join
+        env:
+          AMD64: ${{ needs.build.outputs[matrix.image] }}
+          ARM64: ${{ needs.build-arm64.outputs[matrix.image] }}
+        run: |
+          half() { # <type> <checksum of its index> <what runs it> <the agent's target>
+            local index="$1/blobs/sha256/${2#sha256:}" manifest config
+            [[ "$2" =~ ^sha256:[0-9a-f]{64}$ ]]
+            # Every file has the checksum it is named by, so what follows can go by the names.
+            (cd "$1/blobs/sha256" && for f in *; do echo "$f  $f"; done | sha256sum -c --quiet --strict -)
+            [ "$(find "$1/blobs/sha256" -mindepth 1 | wc -l)" = "$(find "$1/blobs/sha256" -type f | wc -l)" ]
+            jq -e --arg digest "$2" '.manifests | length == 1 and .[0].digest == $digest' "$1/index.json" > /dev/null
+            # One entry, for this type.
+            jq -e --arg type "$1" --arg vmm "$3" '.manifests | length == 1 and (.[0].platform | .architecture == $type and .os == "linux")
+              and .[0].annotations == {"dev.runcove.box.cpu-baseline": "generic", "dev.runcove.box.vmm": $vmm}' "$index" > /dev/null
+            manifest="$1/blobs/sha256/$(jq -r '.manifests[0].digest | ltrimstr("sha256:")' "$index")"
+            config="$1/blobs/sha256/$(jq -r '.config.digest | ltrimstr("sha256:")' "$manifest")"
+            jq -e --arg type "$1" --arg vmm "$3" --arg target "$4" '.arch == $type and .vmm == $vmm and
+              .agent.target == $target' "$config" > /dev/null
+            for digest in $(jq -r '.layers[].digest | ltrimstr("sha256:")' "$manifest"); do [ -s "$1/blobs/sha256/$digest" ]; done
+          }
+          half amd64 "$AMD64" cloud-hypervisor x86_64-unknown-linux-musl
+          half arm64 "$ARM64" vz aarch64-unknown-linux-musl
+          one="amd64/blobs/sha256/${AMD64#sha256:}" other="arm64/blobs/sha256/${ARM64#sha256:}"
+          # Name, version, commit, date and texts are the same, and only the entries differ.
+          [ "$(jq -cS 'del(.manifests)' "$one")" = "$(jq -cS 'del(.manifests)' "$other")" ]
+          mkdir -p layout/blobs/sha256
+          mv amd64/oci-layout layout/
+          index="$(jq -cS --slurpfile other "$other" '.manifests += $other[0].manifests' "$one")"
+          digest="$(printf %s "$index" | sha256sum | cut -d' ' -f1)"
+          jq -c --arg digest "sha256:$digest" --argjson size "$(printf %s "$index" | wc -c)" \
+            '.manifests[0] |= (.digest = $digest | .size = $size)' amd64/index.json > layout/index.json
+          # The two old indexes stay behind.
+          rm "$one" "$other"
+          mv -f amd64/blobs/sha256/* arm64/blobs/sha256/* layout/blobs/sha256/
+          printf %s "$index" > "layout/blobs/sha256/$digest"
+          { echo "digest=sha256:$digest"; echo "types=amd64+arm64"; } >> "$GITHUB_OUTPUT"
+          echo "Both types: \`sha256:$digest\`, not signed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layout-${{ matrix.image }}
+          path: layout
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 5 }}
+          compression-level: 0
+          if-no-files-found: error
+
   # The check that main's rules require, also when no image had to be built. It always runs: GitHub counts a
   # skipped job as passed, and that would let a build through whose first jobs failed.
   image:
     name: Build, start and scan the image
-    needs: [checks, images, build]
+    needs: [checks, images, build, build-arm64, join]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -258,7 +484,13 @@ jobs:
           LIST: ${{ needs.images.result }}
           IMAGES: ${{ needs.images.outputs.images }}
           BUILD: ${{ needs.build.result }}
+          ARM64_IMAGES: ${{ needs.images.outputs.arm64 }}
+          ARM64: ${{ needs.build-arm64.result }} ${{ needs.join.result }}
+          # Until arm64 is switched on, a pull request only tries it.
+          ARM64_COUNTS: ${{ vars.PUBLISH_ARM64 == 'yes' }}
         run: |
           echo "checks: $CHECKS, list: $LIST, images: $IMAGES, builds: $BUILD"
           [[ "$CHECKS" == success && "$LIST" == success ]]
           if [[ "$IMAGES" == '[]' ]]; then [[ "$BUILD" == skipped ]]; else [[ "$BUILD" == success ]]; fi
+          echo "for arm64: $ARM64_IMAGES, build and join: $ARM64, counts: $ARM64_COUNTS"
+          if [[ "$ARM64_COUNTS" != false && "$ARM64_IMAGES" != '[]' ]]; then [[ "$ARM64" == 'success success' ]]; fi

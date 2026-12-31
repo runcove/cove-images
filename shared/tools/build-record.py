@@ -37,7 +37,7 @@ SHA, COMMIT, VERSION = r"[0-9a-f]{64}", r"[0-9a-f]{40}(\+changes)?", r"[0-9A-Za-
 FORMS = {
     "recipe": r"[a-z0-9-]+", "archive_snapshot": r"\d{8}T\d{6}Z",
     "recipe_commit": COMMIT, "agent_version": r"\d+\.\d+\.\d+", "sha256": SHA, "version": VERSION,
-    "mkosi": r"\d+(\.\d+)*", "name": r"[A-Za-z0-9:/_.+-]+", "architecture": r"amd64|all|x86_64|noarch", "url": r"https://[A-Za-z0-9./_%+=-]+",
+    "mkosi": r"\d+(\.\d+)*", "name": r"[A-Za-z0-9:/_.+-]+", "architecture": r"amd64|arm64|all|x86_64|aarch64|noarch", "url": r"https://[A-Za-z0-9./_%+=-]+",
     "agent_sha256": SHA, "rootfs_sha256": SHA, "kernel_sha256": SHA, "initrd_sha256": SHA,
 }  # "kernel" is the image's own: --kernel-form
 
@@ -133,9 +133,10 @@ def rpm_packages(rpmdb, database, lock):
     return found, wrong
 
 
-def downloads(pins=PINS, own_pip=False):
+def downloads(pins=PINS, arch="amd64", own_pip=False):
     """What the pins name, which the build insists on (mkosi.prepare.chroot). own_pip: pip is the system's package."""
-    env = dict(line.split("=", 1) for line in (pins / "downloads.env").read_text().splitlines() if not line.startswith("#"))
+    own, key = (pins, "platforms.linux-x64") if arch == "amd64" else (pins.parents[1] / "arm64/pins", "platforms.linux-arm64")
+    env = dict(line.split("=", 1) for line in (own / "downloads.env").read_text().splitlines() if not line.startswith("#"))
     made = []
     for name in ("MISE", "UV", "PYTHON", "VAULT"):
         url = env[f"{name}_URL"]
@@ -144,9 +145,9 @@ def downloads(pins=PINS, own_pip=False):
     for f in ("uv-tools.txt",) if own_pip else ("pip.txt", "uv-tools.txt"):
         for name, version, sha in re.findall(r"^(\S+)==(\S+) --hash=sha256:(\S+)$", (pins / f).read_text(), re.M):
             made.append({"name": name, "version": version, "url": f"https://pypi.org/project/{name}/{version}/", "sha256": sha})
-    for name, entries in tomllib.loads((pins / "mise.lock").read_text())["tools"].items():
+    for name, entries in tomllib.loads((own / "mise.lock").read_text())["tools"].items():
         for e in entries:
-            p = e["platforms.linux-x64"]
+            p = e[key]
             made.append({"name": name, "version": e["version"], "url": p["url"], "sha256": p["checksum"].removeprefix("sha256:")})
     return made
 
@@ -158,6 +159,7 @@ def sha256(path):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--arch", choices=("amd64", "arm64"), default="amd64")
     for name in ("recipe", "image", "lists", "agent"):
         ap.add_argument(f"--{name}", type=pathlib.Path, required=True)
     for name in ("agent-version", "recipe-commit", "mkosi", "snapshot-host", "kernel-form"):
@@ -189,7 +191,7 @@ def main():
               "agent_version": args.agent_version, "agent_sha256": sha256(args.agent)}
     record |= {"kernel": "".join(kernels[:1]), "kernel_sha256": sha256(args.image / "vmlinuz"),
                "initrd_sha256": sha256(args.image / "initrd.img"), "rootfs_sha256": sha256(args.image / "golden.raw"),
-               "downloads": downloads(own_pip=(args.recipe / "mkosi.images/slim/pip.conf").exists()), "packages": found}
+               "downloads": downloads(arch=args.arch, own_pip=(args.recipe / "mkosi.images/slim/pip.conf").exists()), "packages": found}
     wrong += refusals(record, own_names())
     for reason in wrong:
         print(f"build-record: REFUSED: {reason}", file=sys.stderr)

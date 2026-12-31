@@ -10,6 +10,8 @@ besides root, which is locked: cove adds your key when it makes a VM.
 
 ## The images
 
+All are for x86-64. A build of the slim ones for ARM (arm64) is written and not published yet; [what it is for](#arm64).
+
 ### `cove-ubuntu-2604-slim`
 
 Ubuntu 26.04, small. It is cove's own image based on Ubuntu, not one of Canonical's.
@@ -205,7 +207,7 @@ top of a loaded one, `BASE_WORKFLOW=publish-large.yml` in its `image.env` names 
 
 ## Build a small image
 
-On Linux x86_64, as an ordinary user with a range in `/etc/subuid` and `/etc/subgid`, with about
+On Linux x86_64 (or on arm64, for an image that has `ARM64=yes` in its `image.env`), as an ordinary user with a range in `/etc/subuid` and `/etc/subgid`, with about
 15 GB free. No VM, no KVM and no root is needed.
 
     shared/tools/agent.sh agent
@@ -233,6 +235,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `rocky-10-slim/packages.lock`, `rocky-9-slim/packages.lock` | the same for Rocky's images |
 | `shared/rpm/` | what is different for a system with RPM packages |
 | `shared/slim/` | the downloads, on top of the packages; both are kept between builds |
+| `shared/arm64/` | what an arm64 build has of its own; its pins come from `update-pins.py --arm64` and `libraries.py --arm64`, in the versions of `shared/slim/pins/` |
 | `shared/mkosi.conf`, `mkosi.extra/`, `mkosi.postinst.chroot`, `mkosi.finalize` | configuration, on top of the packages |
 | `shared/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
 | `shared/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
@@ -281,6 +284,19 @@ In the loaded images also:
 - **The coding agents and the desktop's viewer** stay as they are in the image, and so do most programs fetched on the first call.
   [Which ones don't](shared/large/AGENTS-AND-BROWSERS.md), and what that means for the browsers, stands with their list.
 
+## arm64
+
+Every slim image can also be built for arm64, with the same recipe. That build is for cove on a Mac with Apple's processors, and
+only for that: cove can't start VMs on ARM servers yet. What differs is in `shared/arm64/`: the kernel's command line, the console
+(hvc0) and the pins of what comes from outside the distribution's archive. Fedora's and Rocky's packages for arm64 are in a list of
+their own, `packages.arm64.lock` (`shared/rpm/lock.sh <image> --arm64` renews it). The kernel is the distribution's, unpacked, as a
+Mac starts nothing else. Debian 12's has the console's driver as a module, so its initrd brings that along.
+
+**Its start test is emulated.** GitHub's ARM machines may offer no virtualization, so the image is started on a processor that
+qemu imitates, on Linux. The log says so, and says it too if the machine had the real one. No build starts the image on a Mac.
+
+Once it is published, one address has both types, with one signature that names both, and a Mac finds its own by itself.
+
 ## Check an image
 
 Each image is signed by this repository's `publish.yml` on `main`, with GitHub's identity and no stored key.
@@ -298,7 +314,7 @@ The loaded images are signed by another file: for them, `publish-large.yml` take
 ## What isn't there yet
 
 - A cove release that fetches these images from the registry.
-- Images for ARM, and other distributions.
+- Published images for ARM, and other distributions.
 - A build that gives the same bytes on every machine.
 
 ## Licence

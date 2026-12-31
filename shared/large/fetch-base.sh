@@ -29,8 +29,12 @@ echo "$COSIGN_SHA256  $T/cosign" | sha256sum -c --quiet - || die "cosign is not 
 chmod 0755 "$T/cosign"
 # Its own empty folder for a login: none is needed, and one of the caller's must not play a part.
 mkdir "$T/docker"
-DOCKER_CONFIG="$T/docker" "$T/cosign" verify --certificate-oidc-issuer "$SIGNER_ISSUER" --certificate-identity "$SIGNER" \
-    -a name="cove-$BASE" -a arch=amd64 "ghcr.io/$name@$BASE_DIGEST" > "$T/signature" 2> "$T/log" \
+# The signature names the types in the index, and a small image may have arm64 beside amd64.
+signed() { # <types>
+    DOCKER_CONFIG="$T/docker" "$T/cosign" verify --certificate-oidc-issuer "$SIGNER_ISSUER" --certificate-identity "$SIGNER" \
+        -a name="cove-$BASE" -a arch="$1" "ghcr.io/$name@$BASE_DIGEST" > "$T/signature" 2> "$T/log"
+}
+signed amd64 || signed amd64+arm64 \
     || { tail -5 "$T/log" >&2; die "$name@$BASE_DIGEST has no signature of $SIGNER"; }
 token="$(ask --max-time 60 "https://ghcr.io/token?scope=repository:$name:pull" | jq -er .token)" || die "no anonymous token for $name"
 part() { # <manifests | blobs> <digest> <file>
