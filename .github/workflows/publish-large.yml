@@ -1,8 +1,18 @@
-# Builds the large images that changed on main and, once it is switched on, publishes and signs them. As publish.yml does it
-# for the others, which explains each part: no job that may write or sign runs anything of the recipe or of a build.
+# Builds the large images and, once it is switched on, publishes and signs them: after a push to main those that changed, and
+# every night all of them with that day's versions, on the small images of the same night. As publish.yml does it for the
+# others, which explains each part: no job that may write or sign runs anything of the recipe or of a build.
 #
-# THE SWITCH: the repository variable PUBLISH_LARGE. Only the exact value "yes" switches anything here on, the builds too:
-# they take hours. PUBLISH_AND_SIGN has no effect here. A private repository never signs.
+# THE SWITCHES are repository variables, and only the exact value "yes" switches one on.
+#   PUBLISH_LARGE     anything here at all, the builds too: they take hours. PUBLISH_AND_SIGN has no effect here
+#   PUBLISH_NIGHTLY   publishing also at night, as in publish.yml
+# A private repository never signs.
+#
+# ONE TRIGGER, the end of a run of publish.yml, also of a red one: an image whose small one failed is built on yesterday's.
+# The first job says which runs count: those of that file, on main of this repository, started by a push or the schedule.
+# Nothing is taken from that run, no file and no output; the small image comes from the registry, its signature checked.
+# NEVER workflow_call, for the reason in publish.yml.
+#
+# THE LABEL "latest" is for those who build on these images. It moves last, after the signature was checked.
 #
 # THE SIGNER: the certificate names this file, not publish.yml. Whoever checks a large image's signature has to expect
 # .github/workflows/publish-large.yml@refs/heads/main, so its name must stay.
