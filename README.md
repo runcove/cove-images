@@ -175,6 +175,9 @@ has each one's maker, address, check and terms.
 does so under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance), with an account or key of their own. These
 images are cove's; Anthropic did not make them and does not endorse them.
 
+It doesn't update itself. In a VM that you keep, `sudo first-call --renew claude` fetches Anthropic's current stable version for every
+user. [More about that](shared/large/AGENTS-AND-BROWSERS.md#in-the-image).
+
 ### Not there at all
 
 - **Aider:** its newest release (0.86.2, February 2026) pins Python libraries with known weaknesses. It comes back once a
