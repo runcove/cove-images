@@ -55,6 +55,8 @@ jobs:
           fetch-depth: 2
       - name: Tests that need no image
         run: |
+          # test-first-call.sh plays root in a namespace of its own, which Ubuntu refuses an ordinary user by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           python3 tests/test-large-inputs.py
           python3 tests/test-judge-findings.py
           python3 tests/test-large-libraries.py
