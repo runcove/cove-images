@@ -2,10 +2,11 @@
 """pack.py: write an image folder as an OCI image layout, unsigned, in cove's box format.
 
 Usage: pack.py --image <folder> --out <folder> --name <name> --version <YYYY-MM-DD[.N]> --os-version <version>
-               --description <text> --licences <SPDX expression> --source <address> --created <unix time>
+               [--arch amd64|arm64] --description <text> --licences <SPDX expression> --source <address> --created <unix time>
 
 <image> is what build.sh wrote: golden.raw, vmlinuz, initrd.img, boot_cmdline, sources.json. The
-layout holds one index, named by the version, with one variant (Linux, amd64, Cloud Hypervisor):
+layout holds one index, named by the version, with one variant (Linux; amd64 for Cloud Hypervisor, or arm64
+for the virtual machines of macOS):
 a config that names the checksum of every part as cove stores it, then the disk, its chunk index,
 the kernel and the initrd. The disk is cut where its content says so (FastCDC), and each chunk is
 a zstd frame of its own, so a server fetches only what changed since the image it has. The index
@@ -30,6 +31,8 @@ import numpy
 BOX, OCI = "application/vnd.cove", "application/vnd.oci.image"
 BLOCK = 1 << 20
 CHUNKER, LEAST, AVERAGE, MOST = b"cove-fastcdc-v1-16k-64k-256k", 16384, 65536, 262144
+# What runs an image of each type, and the agent's target.
+TYPES = {"amd64": ("cloud-hypervisor", "x86_64-unknown-linux-musl"), "arm64": ("vz", "aarch64-unknown-linux-musl")}
 GEAR = numpy.array([int.from_bytes(hashlib.sha256(b"cove-box-gear-v1" + bytes([i])).digest()[:8], "little") for i in range(256)], dtype=numpy.uint64)
 # How many of the hash's top bits must be zero for a cut: up to the average length, and past it.
 EARLY, LATE = 18, 14
@@ -96,6 +99,7 @@ def main():
         ap.add_argument(f"--{name}", type=pathlib.Path, required=True)
     for name in ("name", "version", "description", "licences", "source"):
         ap.add_argument(f"--{name}", required=True)
+    ap.add_argument("--arch", choices=sorted(TYPES), default="amd64")
     ap.add_argument("--os-version", required=True)
     ap.add_argument("--created", type=int, required=True)
     ap.add_argument("--level", type=int, default=12)
@@ -105,6 +109,7 @@ def main():
     for name in ("description", "licences", "source"):
         if not 0 < len(getattr(args, name).strip()) <= 512:
             sys.exit(f"pack: the {name} must have 1 to 512 characters")
+    vmm, target = TYPES[args.arch]
     blobs = args.out / "blobs/sha256"
     blobs.mkdir(parents=True)
 
@@ -153,15 +158,15 @@ def main():
         sys.exit("pack: sources.json is not the record of these files")
     cmdline = (args.image / "boot_cmdline").read_text().strip()
     config = document({
-        "schema": 1, "name": args.name, "version": args.version, "os": "linux", "arch": "amd64", "vmm": "cloud-hypervisor",
+        "schema": 1, "name": args.name, "version": args.version, "os": "linux", "arch": args.arch, "vmm": vmm,
         "cpu_baseline": "generic", "identity": "agent", "boot": {"form": "kernel", "cmdline": cmdline, "root_device": "/dev/vda1"},
         "disk": {"format": "raw", "size": stored["rootfs"]["size"]},
-        "agent": {"version": sources["agent_version"], "target": "x86_64-unknown-linux-musl", "sha256": sources["agent_sha256"]},
+        "agent": {"version": sources["agent_version"], "target": target, "sha256": sources["agent_sha256"]},
         "layers": stored, "sources": sources}, f"{BOX}.box.config.v1+json")
     variant = document({"schemaVersion": 2, "mediaType": f"{OCI}.manifest.v1+json", "artifactType": f"{BOX}.box.v1",
                         "config": config, "layers": layers}, f"{OCI}.manifest.v1+json")
-    variant |= {"artifactType": f"{BOX}.box.v1", "platform": {"architecture": "amd64", "os": "linux", "os.version": args.os_version},
-                "annotations": {"dev.runcove.box.cpu-baseline": "generic", "dev.runcove.box.vmm": "cloud-hypervisor"}}
+    variant |= {"artifactType": f"{BOX}.box.v1", "platform": {"architecture": args.arch, "os": "linux", "os.version": args.os_version},
+                "annotations": {"dev.runcove.box.cpu-baseline": "generic", "dev.runcove.box.vmm": vmm}}
     created = datetime.datetime.fromtimestamp(args.created, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     index = document({"schemaVersion": 2, "mediaType": f"{OCI}.index.v1+json", "manifests": [variant], "annotations": {
         "dev.runcove.box.name": args.name, "org.opencontainers.image.created": created,

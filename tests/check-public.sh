@@ -12,8 +12,7 @@
 # The four files of cove's guest agent in cove-agent/ are those of a cove release and are read there, not
 # here: a program holds such words as "PRIVATE KEY", and its notices hold addresses. They are skipped only
 # while that folder holds just them, each with its checksum in shared/agent.env. Any other file
-# that was ever in that folder is read. A branch for arm64 has a fifth, the same release's program for arm64: it is skipped
-# only while every version of it, in any branch, has the checksum below.
+# that was ever in that folder is read.
 # What is refused is named by its kind and its place only, never by its text: the log of this check may be public.
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -23,28 +22,19 @@ T="$(mktemp -d)" && [ -d "$T" ] || exit 2
 trap 'rm -rf "$T"' EXIT
 bad=0
 
-agent=cove-agent/cove-agent-x86_64-unknown-linux-musl
-agent_files=(cove-agent/{LICENSE,NOTICE,THIRD-PARTY-NOTICES} "$agent")
-released() { # are the files in cove-agent/ just the four that agent.env names?
+agent=cove-agent/cove-agent-x86_64-unknown-linux-musl agent_arm64=cove-agent/cove-agent-aarch64-unknown-linux-musl
+agent_files=(cove-agent/{LICENSE,NOTICE,THIRD-PARTY-NOTICES} "$agent_arm64" "$agent")
+released() { # are the files in cove-agent/ just the five that agent.env names?
     [[ -s shared/agent.env ]] || return 1
     [[ "$(git ls-files --cached --others cove-agent | LC_ALL=C sort)" == "$(printf '%s\n' "${agent_files[@]}")" ]] || return 1
     (   # shellcheck source=/dev/null
         . shared/agent.env
         printf '%s  %s\n' "$LICENSE_SHA256" cove-agent/LICENSE "$NOTICE_SHA256" cove-agent/NOTICE \
-            "$THIRD_PARTY_NOTICES_SHA256" cove-agent/THIRD-PARTY-NOTICES "$AGENT_SHA256" "$agent" | sha256sum -c --strict --status - )
-}
-arm64=cove-agent/cove-agent-aarch64-unknown-linux-musl arm64_sha256=7a330a24138cf15343a4849922819aaf306349276f7f7e309cd7c3b4014acb70
-arm64_released() {
-    local blob
-    while read -r blob; do
-        [[ "$(git cat-file blob "$blob" | sha256sum)" == "$arm64_sha256  -" ]] || return 1
-    done < <(git log -m --format= --raw --no-abbrev HEAD --all -- "$arm64" 2>/dev/null | awk '$4 !~ /^0+$/ { print $4 }' | sort -u)
+            "$THIRD_PARTY_NOTICES_SHA256" cove-agent/THIRD-PARTY-NOTICES "$AGENT_SHA256" "$agent" \
+            "$AGENT_ARM64_SHA256" "$agent_arm64" | sha256sum -c --strict --status - )
 }
 paths=(.) skip=""
-if released; then
-    ! arm64_released || agent_files+=("$arm64")
-    paths+=(':(exclude)cove-agent') skip="$(printf ' b/%s ' "${agent_files[@]}")"
-fi
+if released; then paths+=(':(exclude)cove-agent') skip="$(printf ' b/%s ' "${agent_files[@]}")"; fi
 
 # Lines as "place: text": the files now, every line any commit added, and the messages.
 git ls-files -z --cached --others --exclude-standard -- "${paths[@]}" | xargs -0 grep -aHn '' > "$T/all"
