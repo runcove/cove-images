@@ -13,7 +13,7 @@ cp "$PINS"/agents/package{,-lock}.json "$A/npm/"
 (cd "$A/npm" && retry npm ci --ignore-scripts --no-fund --no-audit --omit=dev)
 one() { [[ $# = 1 && -x "$1" ]] || { echo "expected one program: $*" >&2; exit 1; }; echo "$1"; }
 m="$A/npm/node_modules"
-mapfile -t codex < <(find "$m" -path '*/vendor/x86_64-*/bin/codex' -type f)
+mapfile -t codex < <(find "$m" -path "*/vendor/$CPU-*/bin/codex" -type f)
 ln -sfn "$(one "${codex[@]}")" /usr/local/bin/codex
 for p in gemini pi; do
     # shellcheck disable=SC2016
@@ -22,12 +22,16 @@ for p in gemini pi; do
 done
 
 # Goose, agent-desktop, agent-browser
-fetch https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-x86_64-unknown-linux-gnu.tar.bz2 \
+[[ "$CPU" = aarch64 ]] || fetch https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-x86_64-unknown-linux-gnu.tar.bz2 \
     34cd9a484a15564d3f462843359d24e4964ae328be3625024003d29f318e586c "$tmp/goose"
+[[ "$CPU" = x86_64 ]] || fetch https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-aarch64-unknown-linux-gnu.tar.bz2 \
+    57a5480c7d71c49fb1e1153bb24f08511c2b58cb467babd7659b7020967a4067 "$tmp/goose"
 mkdir "$tmp/g"; tar -xjf "$tmp/goose" -C "$tmp/g" --no-same-owner ./goose
 install -m 0755 "$tmp/g/goose" /usr/local/bin/goose
-fetch https://github.com/vercel-labs/agent-desktop/releases/download/v1.2.0/agent-desktop-v1.2.0-x86_64-unknown-linux-gnu.tar.gz \
+[[ "$CPU" = aarch64 ]] || fetch https://github.com/vercel-labs/agent-desktop/releases/download/v1.2.0/agent-desktop-v1.2.0-x86_64-unknown-linux-gnu.tar.gz \
     591ae7f4a38479dc045df97e27447c0c8b530441730ab6b990e27c813162af44 "$tmp/desktop"
+[[ "$CPU" = x86_64 ]] || fetch https://github.com/vercel-labs/agent-desktop/releases/download/v1.2.0/agent-desktop-v1.2.0-aarch64-unknown-linux-gnu.tar.gz \
+    68e8ebbb4f80e44485d2f1cf972943a38ee43108e2e0ce56bdfa641fd1599f68 "$tmp/desktop"
 mkdir -p /usr/local/lib/agent-desktop/1.2.0 "$tmp/b" /usr/local/lib/agent-browser/0.41.1
 tar -xzf "$tmp/desktop" -C /usr/local/lib/agent-desktop/1.2.0 --no-same-owner agent-desktop agent-desktop-linux-clipboard-owner
 retry curl -fsSL --proto =https -o "$tmp/browser" https://registry.npmjs.org/agent-browser/-/agent-browser-0.41.1.tgz
@@ -35,8 +39,9 @@ retry curl -fsSL --proto =https -o "$tmp/browser" https://registry.npmjs.org/age
     || { echo "agent-browser is not the pinned file" >&2; exit 1; }
 tar -xzf "$tmp/browser" -C "$tmp/b" --no-same-owner
 cp -r "$tmp/b/package/." /usr/local/lib/agent-browser/0.41.1/
-find /usr/local/lib/agent-browser/0.41.1/bin -type f ! -name agent-browser-linux-x64 -delete
-chmod 755 /usr/local/lib/agent-browser/0.41.1/bin/agent-browser-linux-x64
+find /usr/local/lib/agent-browser/0.41.1/bin -type f ! -name "agent-browser-linux-$X64" -delete
+chmod 755 "/usr/local/lib/agent-browser/0.41.1/bin/agent-browser-linux-$X64"
+ln -s "agent-browser-linux-$X64" /usr/local/lib/agent-browser/0.41.1/bin/agent-browser
 # The browser never runs as root, and other users drive the desktop only when they are in this group.
 useradd --system --user-group --no-create-home --home-dir /var/lib/cove-browser --shell /usr/sbin/nologin cove-browser
 install -d -m 0700 -o cove-browser -g cove-browser /var/lib/cove-browser
@@ -48,6 +53,10 @@ visudo -cqf "$RUN/sudoers"; install -m 0440 "$RUN/sudoers" /etc/sudoers.d/cove-d
 # The first-call commands
 F=$lib/first-call; mkdir -p "$F/pins"
 install -m 0755 "$RUN/first-call/first-call" "$F/first-call"; install -m 0644 "$RUN"/first-call/*.env "$F/pins/"
+# For arm64 each pin ends with what differs there: another file of the same version.
+if [[ "$CPU" = aarch64 ]]; then
+    for f in "$RUN"/first-call/arm64/*.env; do cat "$f" >> "$F/pins/${f##*/}"; done
+fi
 for k in claude:31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE firefox:14F26682D0916CDD81E37B6D61B7B526D98F0353; do
     g="$tmp/gpg-${k%%:*}"; mkdir -m 700 "$g"
     gpg --homedir "$g" --batch -q --import "$RUN/first-call/${k%%:*}.asc"

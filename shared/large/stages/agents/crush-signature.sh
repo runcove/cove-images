@@ -6,6 +6,8 @@
 # shellcheck source=/dev/null
 . "$PINS/cosign.env"
 # shellcheck source=/dev/null
+[[ "$CPU" != aarch64 ]] || . "$OWN/cosign.env"
+# shellcheck source=/dev/null
 . "$1"
 fetch "$COSIGN_URL" "$COSIGN_SHA256" "$tmp/cosign"; chmod 755 "$tmp/cosign"
 for f in checksums.txt checksums.txt.sigstore.json; do

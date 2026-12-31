@@ -216,7 +216,7 @@ XDG=/run/user/$uid
 # would otherwise fall back to the headless shell and nothing would appear on the screen.
 # The headless shell's directory is chromium_headless_shell-*, which chromium-* does not match.
 chromium=
-for c in "$PLAYWRIGHT_DIR"/*/chrome-linux64/chrome; do
+for c in "$PLAYWRIGHT_DIR"/*/chrome-linux64/chrome "$PLAYWRIGHT_DIR"/*/chrome-linux-arm64/chrome; do
   [ -x "$c" ] && chromium=$c
 done
 if [ "$tool" = agent-browser ] && [ -z "$chromium" ]; then

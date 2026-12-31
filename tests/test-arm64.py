@@ -8,6 +8,7 @@ import re
 import struct
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from compression import zstd
 
@@ -94,6 +95,34 @@ class Arm64(unittest.TestCase):
                     self.assertNotIn("linux-image-amd64\n", (image / "mkosi.images/slim/mkosi.conf").read_text())
                 else:
                     self.assertEqual((x86[3], arm[3]), ("archive.ubuntu.com security.ubuntu.com", "ports.ubuntu.com"))
+
+    def test_the_loaded_images_pins(self):
+        """What the loaded images fetch for arm64: the same versions as for x86, from addresses for arm64."""
+        large = SHARED / "large"
+        here, there = (tomllib.loads((large / "pins" / f).read_text())["tools"] for f in ("arm64/mise.lock", "mise.lock"))
+        self.assertEqual({n: e[0]["version"] for n, e in here.items()}, {n: e[0]["version"] for n, e in there.items()})
+        for name, entries in here.items():
+            self.assertRegex(entries[0]["platforms.linux-arm64"]["url"], "arm64|aarch64", name)
+            self.assertRegex(entries[0]["platforms.linux-arm64"]["checksum"], "^sha(256|512):[0-9a-f]+$", name)
+        def said(*files, names):
+            text = "".join(f.read_text() for f in files) + "\n" + f'for v in {names}; do printf "%s\\n" "${{!v:-}}"; done'
+            return subprocess.run(["bash", "-euc", text], check=True, capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}).stdout.splitlines()
+        for f in ("rust.env", "cosign.env"):
+            x86, arm = (said(*files, names="RUST_VERSION RUST_MANIFEST_URL RUST_MANIFEST_SHA256 RUSTUP_URL RUSTUP_SHA256 COSIGN_URL COSIGN_SHA256")
+                        for files in ([large / "pins" / f], [large / "pins" / f, large / "pins/arm64" / f]))
+            self.assertEqual([t.replace("x86_64", "aarch64").replace("amd64", "arm64") for t in x86 if not re.fullmatch("[0-9a-f]{64}", t)],
+                             [t for t in arm if not re.fullmatch("[0-9a-f]{64}", t)], f)
+        # Each first-call pin, as install.sh joins it with its arm64 part
+        pins = large / "stages/agents/first-call"
+        self.assertEqual({p.name for p in pins.glob("*.env")}, {p.name for p in pins.glob("arm64/*.env")})
+        for pin in pins.glob("*.env"):
+            names = "VERSION URL SHA256 PROGRAM PLATFORM FILE_BEFORE"
+            x86, arm = said(pin, names=names), said(pin, pins / "arm64" / pin.name, names=names)
+            with self.subTest(pin.name):
+                self.assertEqual(x86[0], arm[0])
+                self.assertNotRegex(" ".join(arm), "x86_64|amd64|x64|linux64")
+                self.assertRegex(" ".join(arm), "arm64|aarch64")
+                self.assertEqual(arm[2] != x86[2], bool(x86[1]))
 
     def test_the_plain_kernel(self):
         packed = zboot(b"zstd", zstd.compress(IMAGE) + struct.pack("<I", len(IMAGE)))

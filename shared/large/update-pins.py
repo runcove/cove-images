@@ -2,6 +2,7 @@
 """update-pins.py: pin what the large images' stages take from outside the distribution's archive.
 
 Usage: update-pins.py            (Linux x86_64, needs the network and uv; writes pins/ beside it)
+       update-pins.py --arm64    the same versions for arm64; writes pins/arm64/. Run it after the first.
 
 It writes the versions, addresses and checksums that stages/runtimes.yml then insists on: mise's
 tools (mise.toml), Rust, and the Python packages of the keyring and of mise's Python. It takes the
@@ -37,7 +38,8 @@ def fetched(url, sha):
     return data
 
 
-def mise_lock():
+def mise_lock(platform="linux-x64", before=None):
+    """mise's lock for one platform. With the lock of another one before it, every version stays as it is there."""
     base = dict(re.findall(r"^(MISE_\w+)=(.*)$", (HERE.parent / "slim/pins/downloads.env").read_text(), re.M))
     with tempfile.TemporaryDirectory() as t:
         tmp = pathlib.Path(t)
@@ -45,15 +47,17 @@ def mise_lock():
         (tmp / "mise").chmod(0o755)
         (tmp / "p").mkdir()
         (tmp / "p/mise.toml").write_bytes((HERE / "mise.toml").read_bytes())
+        if before:
+            (tmp / "p/mise.lock").write_text(before)
         # Its own home and settings: nothing of this machine's mise, and no token.
-        subprocess.run([tmp / "mise", "lock", "--platform", "linux-x64"], cwd=tmp / "p", check=True, env={
+        subprocess.run([tmp / "mise", "lock", "--platform", platform], cwd=tmp / "p", check=True, env={
             "PATH": os.environ["PATH"], "HOME": t, "MISE_DATA_DIR": f"{t}/data", "MISE_LOCKFILE": "1",
             "MISE_TRUSTED_CONFIG_PATHS": f"{t}/p", "MISE_SYSTEM_CONFIG_DIR": f"{t}/none", "MISE_YES": "1"})
         text = (tmp / "p/mise.lock").read_text()
     lock = tomllib.loads(text)["tools"]
     asked = tomllib.loads((HERE / "mise.toml").read_text())["tools"]
     bad = sorted(set(asked) ^ set(lock)) + [n for n, es in lock.items() for e in es
-                                            if not re.fullmatch("sha(256|512):[0-9a-f]+", e.get("platforms.linux-x64", {}).get("checksum", ""))]
+                                            if not re.fullmatch("sha(256|512):[0-9a-f]+", e.get(f"platforms.{platform}", {}).get("checksum", ""))]
     if bad:
         sys.exit(f"update-pins: no version with a checksum for: {', '.join(bad)}")
     return text
@@ -86,7 +90,27 @@ def wheels(names, python):
                           input="\n".join(names), text=True, capture_output=True, check=True).stdout
 
 
+def arm64():
+    """arm64's downloads of the versions that pins/ names. No version moves here, and Rust's manifest is the same file."""
+    before = (PINS / "mise.lock").read_text()
+    lock = mise_lock("linux-arm64", before)
+    here, there = ({n: [e["version"] for e in es] for n, es in tomllib.loads(t)["tools"].items()} for t in (before, lock))
+    if here != there:
+        sys.exit(f"update-pins: arm64 has other versions: {there}, not {here}")
+    env = (PINS / "rust.env").read_text()
+    url = re.search("^RUSTUP_URL=(.*)$", env, re.M)[1]
+    new = url.replace("x86_64", "aarch64")
+    sha = get(new + ".sha256").split()[0].decode()
+    fetched(new, sha)
+    folder = PINS / "arm64"
+    folder.mkdir(exist_ok=True)
+    (folder / "mise.lock").write_text(lock)
+    (folder / "rust.env").write_text(re.sub("^RUSTUP_SHA256=.*$", f"RUSTUP_SHA256={sha}", env.replace(url, new), flags=re.M))
+
+
 def main():
+    if sys.argv[1:] == ["--arm64"]:
+        return arm64()
     if sys.argv[1:]:
         sys.exit(__doc__)
     new = {"mise.lock": mise_lock(), "rust.env": rust(), "keyring.txt": wheels(["keyring", "keyrings.alt"], "3.12"),
