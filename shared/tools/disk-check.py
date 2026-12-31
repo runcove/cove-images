@@ -20,7 +20,7 @@ It reads the disk itself (debugfs, no mount, no root). The image is refused for:
   - an account besides root that can log in, and a file or folder that everybody may write to (a folder with the sticky bit
     may be);
   - a file in /var/lib/systemd that the lists don't name, a log with something in it, what a shell or a program noted about its
-    use, and anything in /home, /tmp or /var/tmp;
+    use, and anything in /home, /tmp, /var/tmp, /var/lib/docker or /var/lib/containerd;
   - a package of Fedora or Rocky that has no signature, or one of a key that the lists don't name.
 What an image may have of these stands in the lists, one line each, with tabs between:
     what    images    path    reason
@@ -68,6 +68,9 @@ BODY = rb"""(?:\s|\\[nrt]|["'+,\\]|(?:Proc-Type|DEK-Info|Version|Comment|Hash|Ch
 # characters long: on the raw disk the few before it may be the end of another block.
 KEYS = {
     "a private key": ((b"PRIVATE KEY-----", b"PRIVATE KEY BLOCK-----"), 40, re.compile(rb"-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY(?: BLOCK)?-----" + BODY)),
+    # "d" is the private part, and stands before or after the kind.
+    "a private key in JSON": ((b'"kty"', b'"d"'), 0, re.compile(
+        rb"""(?s)(?:"d"\s{0,9}:\s{0,9}"[A-Za-z0-9_-]{40,1000}"[^{}]{0,2500}"kty"|"kty"[^{}]{0,2500}"d"\s{0,9}:\s{0,9}"[A-Za-z0-9_-]{40})""")),
     "a token of GitHub": ((b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_", b"github_pat_"), 0,
                           re.compile(rb"(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50})")),
     "a key of AWS": ((b"AKIA", b"ASIA"), 0, re.compile(rb"(?<![A-Za-z0-9+/]{8})A[KS]IA[A-Z2-7]{16}(?![A-Za-z0-9+/])(?<!EXAMPLE)")),
@@ -504,7 +507,7 @@ def own(disk, there):
             found.append(("", path, "{} is an SSH host key"))
         if name.lower() in ("authorized_keys", "authorized_keys2") or folder.endswith("/.ssh"):
             found.append(("", path, "{} may let somebody in"))
-        if path.startswith(("/home/", "/tmp/", "/var/tmp/")):
+        if path.startswith(("/home/", "/tmp/", "/var/tmp/", "/var/lib/docker/", "/var/lib/containerd/")):
             found.append(("", path, "{} is in a folder that must be empty"))
         if re.fullmatch(r"\.\w*(history|hsts|lesshst|viminfo)|fish_history", name):
             found.append(("" if path.startswith(("/root/", "/home/")) else "history", path, "{} is what a shell or a program noted about its use"))
