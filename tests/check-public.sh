@@ -22,15 +22,16 @@ T="$(mktemp -d)" && [ -d "$T" ] || exit 2
 trap 'rm -rf "$T"' EXIT
 bad=0
 
-agent=cove-agent/cove-agent-x86_64-unknown-linux-musl
-agent_files=(cove-agent/{LICENSE,NOTICE,THIRD-PARTY-NOTICES} "$agent")
-released() { # are the files in cove-agent/ just the four that agent.env names?
+agent=cove-agent/cove-agent-x86_64-unknown-linux-musl agent_arm64=cove-agent/cove-agent-aarch64-unknown-linux-musl
+agent_files=(cove-agent/{LICENSE,NOTICE,THIRD-PARTY-NOTICES} "$agent_arm64" "$agent")
+released() { # are the files in cove-agent/ just the five that agent.env names?
     [[ -s shared/agent.env ]] || return 1
     [[ "$(git ls-files --cached --others cove-agent | LC_ALL=C sort)" == "$(printf '%s\n' "${agent_files[@]}")" ]] || return 1
     (   # shellcheck source=/dev/null
         . shared/agent.env
         printf '%s  %s\n' "$LICENSE_SHA256" cove-agent/LICENSE "$NOTICE_SHA256" cove-agent/NOTICE \
-            "$THIRD_PARTY_NOTICES_SHA256" cove-agent/THIRD-PARTY-NOTICES "$AGENT_SHA256" "$agent" | sha256sum -c --strict --status - )
+            "$THIRD_PARTY_NOTICES_SHA256" cove-agent/THIRD-PARTY-NOTICES "$AGENT_SHA256" "$agent" \
+            "$AGENT_ARM64_SHA256" "$agent_arm64" | sha256sum -c --strict --status - )
 }
 paths=(.) skip=""
 if released; then paths+=(':(exclude)cove-agent') skip="$(printf ' b/%s ' "${agent_files[@]}")"; fi

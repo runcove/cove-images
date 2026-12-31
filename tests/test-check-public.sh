@@ -41,11 +41,11 @@ expect clean-tag 0 'check-public: ok' 'git tag -a v1 -m one'
 # The released files of the guest agent are skipped, in the past too, but only with their checksums and nothing beside them.
 # shellcheck disable=SC2329  # the cases below call it through eval
 agent() {
-    local A=cove-agent-x86_64-unknown-linux-musl f
+    local A=cove-agent-x86_64-unknown-linux-musl B=cove-agent-aarch64-unknown-linux-musl f
     mkdir -p cove-agent shared
-    for f in LICENSE NOTICE THIRD-PARTY-NOTICES "$A"; do echo "secretname $f" > "cove-agent/$f"; done
-    for f in LICENSE NOTICE THIRD-PARTY-NOTICES "$A"; do
-        case "$f" in THIRD*) echo -n THIRD_PARTY_NOTICES ;; cove*) echo -n AGENT ;; *) echo -n "$f" ;; esac
+    for f in LICENSE NOTICE THIRD-PARTY-NOTICES "$A" "$B"; do echo "secretname $f" > "cove-agent/$f"; done
+    for f in LICENSE NOTICE THIRD-PARTY-NOTICES "$A" "$B"; do
+        case "$f" in THIRD*) echo -n THIRD_PARTY_NOTICES ;; *aarch64*) echo -n AGENT_ARM64 ;; cove*) echo -n AGENT ;; *) echo -n "$f" ;; esac
         echo "_SHA256=$(sha256sum "cove-agent/$f" | cut -d' ' -f1)"
     done > shared/agent.env
     git add .; git commit -qm agent
