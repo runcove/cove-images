@@ -4,6 +4,8 @@
 # checked against the digest of the index, and the index's signature before anything else: it must
 # come from this repository's publishing workflow (pins/cosign.env). It writes golden.raw, vmlinuz,
 # initrd.img and boot_cmdline. Needs curl, jq and zstd.
+# The slim images are signed by publish.yml, and the loaded ones by publish-large.yml: to build on one of those, image.env
+# says BASE_WORKFLOW=publish-large.yml. There is no third value.
 set -euo pipefail
 shopt -s inherit_errexit
 die() { echo "fetch-base: ERROR: $*" >&2; exit 1; }
@@ -13,6 +15,10 @@ die() { echo "fetch-base: ERROR: $*" >&2; exit 1; }
 . "$(dirname "$0")/pins/cosign.env"
 out="${2:?usage: fetch-base.sh <image folder> <new folder>}"
 [[ "${BASE:-}" =~ ^[a-z0-9.-]+$ && "${BASE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "image.env needs BASE and BASE_DIGEST"
+case "${BASE_WORKFLOW:=publish.yml}" in
+    publish.yml | publish-large.yml) SIGNER="${SIGNER/"/publish.yml@"/"/$BASE_WORKFLOW@"}" ;;
+    *) die "BASE_WORKFLOW is publish.yml or publish-large.yml, not $BASE_WORKFLOW" ;;
+esac
 mkdir -p "$out"; [[ -z "$(ls -A "$out")" ]] || die "$out is not empty"
 name="${BASE_OWNER:-runcove}/cove-$BASE"
 ask() { curl -fsSL --proto '=https' --retry 3 "$@"; }
