@@ -239,6 +239,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `shared/mkosi.conf`, `mkosi.extra/`, `mkosi.postinst.chroot`, `mkosi.finalize` | configuration, on top of the packages |
 | `shared/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
 | `shared/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
+| `shared/tools/disk-check.py` | searches the finished disk of every image, block by block, for keys, traces of the build, what each VM must have of its own, and files that differ from their packages. The builds stop at a find that `shared/disk-check.tsv` or, for the loaded images, `shared/large/disk-check.tsv` doesn't name with its reason. It also runs by hand on a published disk: `shared/tools/disk-check.py --image <image> golden.raw` |
 | `<image>/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
 | `<image>/image.env` | what the shared scripts need to know about the image: its name, which is also the folder's, its system, its kernel package, and the description, licences and source that a registry shows |
 | `shared/agent.env` | the guest agent to build with: version, and folder or address and checksum of each file |
@@ -289,7 +290,7 @@ Every slim image can also be built for arm64, with the same recipe. That build i
 only for that: cove can't start VMs on ARM servers yet. What differs is in `shared/arm64/`: the kernel's command line, the console
 (hvc0) and the pins of what comes from outside the distribution's archive. Fedora's and Rocky's packages for arm64 are in a list of
 their own, `packages.arm64.lock` (`shared/rpm/lock.sh <image> --arm64` renews it). The kernel is the distribution's, unpacked, as a
-Mac starts nothing else.
+Mac starts nothing else. Debian 12's has the console's driver as a module, so its initrd brings that along.
 
 The loaded images are prepared for it, and none is built yet: that needs a published slim image with an arm64 half, and arm64
 files of the desktop's viewer. What their stages fetch for arm64 stands in `shared/large/pins/arm64/`,

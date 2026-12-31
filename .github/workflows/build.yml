@@ -56,7 +56,7 @@ jobs:
         run: |
           apt-get -q update
           apt-get -q install -y --no-install-recommends ca-certificates curl git jq fdisk e2fsprogs \
-            python3 python3-numpy python3-yaml shellcheck yamllint
+            cpio python3 python3-numpy python3-yaml shellcheck yamllint zstd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -78,6 +78,7 @@ jobs:
           python3 tests/test-pack.py
           python3 tests/test-arm64.py
           tests/test-image-check.sh
+          python3 tests/test-disk-check.py
           tests/test-drop-package-files.sh
           tests/test-agent.sh
           python3 tests/test-sources.py
@@ -170,7 +171,8 @@ jobs:
           [ "$free" -ge 20 ] || { echo "::error::only $free GB free, 20 needed"; exit 1; }
           # The start test uses KVM where the machine has it.
           [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
-          docker build -q -t builder -f .github/builder/Containerfile .github/builder
+          docker build -t builder -f .github/builder/Containerfile .github/builder > "$RUNNER_TEMP/builder.log" 2>&1 \
+            || { cat "$RUNNER_TEMP/builder.log"; exit 1; }
       # Downloaded packages only, and only for a pull request: what a published image is made of
       # never comes from a cache. Only main writes it (below), and apt checks it again.
       - name: Packages from main's cache
@@ -196,6 +198,12 @@ jobs:
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" -e COVE_VERSION="$COVE_VERSION" \
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/boot-test.sh /image 1500 12
+      - name: What nobody meant to be on the disk
+        run: |
+          # Before anything leaves this machine. shared/tools/disk-check.py says what it looks for, and names only the places.
+          docker run --rm --network none -e GITHUB_ACTIONS -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            python3 /repo/shared/tools/disk-check.py --image "$IMAGE" --initrd /image/initrd.img --trace "$BUILD_CONTAINER" \
+            --trace "$(hostname)" --trace "$RUNNER_TEMP" --trace "$STATE" /image/golden.raw
       - name: Pinned scanners
         run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
       - name: Unpack the disk for the scans
@@ -308,7 +316,8 @@ jobs:
           echo "arm64, \`$IMAGE\`: free at the start: $(df --output=avail -BM "$STATE" | tail -n 1)" >> "$GITHUB_STEP_SUMMARY"
           # The start test uses KVM where the machine has it.
           [ ! -e /dev/kvm ] || sudo chmod 0666 /dev/kvm
-          docker build -q -t builder -f .github/builder/Containerfile .github/builder
+          docker build -t builder -f .github/builder/Containerfile .github/builder > "$RUNNER_TEMP/builder.log" 2>&1 \
+            || { cat "$RUNNER_TEMP/builder.log"; exit 1; }
       - name: Build
         run: |
           . shared/agent.env
@@ -334,6 +343,12 @@ jobs:
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
             /repo/tests/boot-test.sh /image "$([ -e /dev/kvm ] && echo 1500 || echo 5400)" 12 | tee "$RUNNER_TEMP/start"
           grep -a -m 1 '^boot-test: the processor' "$RUNNER_TEMP/start" >> "$GITHUB_STEP_SUMMARY"
+      - name: What nobody meant to be on the disk
+        run: |
+          # Before anything leaves this machine. shared/tools/disk-check.py says what it looks for, and names only the places.
+          docker run --rm --network none -e GITHUB_ACTIONS -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            python3 /repo/shared/tools/disk-check.py --image "$IMAGE" --initrd /image/initrd.img --trace "$BUILD_CONTAINER" \
+            --trace "$(hostname)" --trace "$RUNNER_TEMP" --trace "$STATE" /image/golden.raw
       - name: Pinned scanners
         run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
       - name: Unpack the disk for the scans
