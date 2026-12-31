@@ -44,6 +44,8 @@ SECRETS = {
     "a private key": [(pem("", BODY), BODY), (pem("OPENSSH ", BODY), BODY), (pem("RSA ", BODY, "\\n"), BODY),
                       (pem("RSA ", f"Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n{BODY}"), BODY),
                       (pem("PGP ", "").replace("KEY-----", "KEY BLOCK-----") + f"Version: 1\n\n{BODY}\n", BODY)],
+    "a private key in JSON": [text for key in [some(43)] for text in [
+        ('{"crv":"P-256","d":"' + key + '","kid":"A:B","kty":"EC"}', key), ('{"kty": "RSA",\n "n": "a", "d": "' + key + '"}', key)]],
     "a token of GitHub": [(t, t) for t in ("gh" + "p_" + some(36), "github" + "_pat_" + some(60))],
     "a key of AWS": [(t, t) for t in ["AK" + "IA" + some(16, string.ascii_uppercase + "234567")]],
     "a token of Slack": [(t, t) for t in ["xo" + "xb-" + some(30, string.digits + "abc")]],
@@ -53,7 +55,7 @@ SECRETS = {
     "a key of age": [(t, t) for t in ["AGE-SECRET-" + "KEY-1" + some(58, string.ascii_uppercase)]],
 }
 HARMLESS = ["-----BEGIN PRIVATE " + "KEY-----\nand here the text goes on, as it does in a manual about keys\n", "gh" + "p_" + "x" * 36,
-            "AK" + "IA" + "IOSFODNN7EXAMPLE", "a word such as ghp_ or xoxb- alone"]
+            '{"kty":"EC","x":"' + "a1b2" * 11 + '"}, {"d":"' + "a1b2" * 11 + '"}', "AK" + "IA" + "IOSFODNN7EXAMPLE", "a word such as ghp_ or xoxb- alone"]
 WORD = "machine-of-the-test"
 CAP_NET_RAW = bytes.fromhex("0100000200200000000000000000000000000000")
 
@@ -108,7 +110,7 @@ class DiskCheck(unittest.TestCase):
         if (self.tree / "var/lib/dpkg").exists():
             self.dpkg()
         disk, listed, img = self.tmp / "disk", self.tmp / "list.tsv", self.tmp / "initrd.img"
-        subprocess.run(["mkfs.ext4", "-q", "-F", "-d", self.tree, self.tmp / "fs", "8M"], check=True)
+        subprocess.run(["mkfs.ext4", "-q", "-F", "-b", "1024", "-d", self.tree, self.tmp / "fs", "8M"], check=True)
         disk.write_bytes(b"\0" * (1 << 20) + (self.tmp / "fs").read_bytes() + b"\0" * (1 << 20))
         subprocess.run(["sfdisk", "-q", "--label", "gpt", disk], input=b"start=2048, size=16384, type=L", check=True)
         for command in change:
@@ -168,8 +170,10 @@ class DiskCheck(unittest.TestCase):
         # debugfs puts them there one after another; mkfs.ext4 would take them in whatever order the machine lists a folder.
         self.write("/srv/first", "a file of its own")
         (self.tmp / "key").write_bytes(b"a" * 1000 + text.encode() + b"b" * 2000)
+        (self.tmp / "rest").write_bytes(b"x" * (8 << 20))
         change = [*(f"write {self.tree / 'srv/first'} /srv/{number}" for number in range(12)),
-                  *(f"rm /srv/{number}" for number in range(0, 12, 2)), f"write {self.tmp / 'key'} /srv/a"]
+                  # The rest of the disk is taken, so the gaps are the only room there is. It is too large and ends where the disk is full.
+                  f"write {self.tmp / 'rest'} /srv/rest", *(f"rm /srv/{number}" for number in range(0, 12, 2)), f"write {self.tmp / 'key'} /srv/a"]
         self.refused("'/srv/a' holds a private key", change=change, never=[value])
         disk = disk_check.image_check.Disk(str(self.tmp / "disk"))
         inode = next(inode for path, inode, _ in disk.walk() if path == "/srv/a")
@@ -222,7 +226,8 @@ class DiskCheck(unittest.TestCase):
                      "'the initrd: etc/crypttab' holds a password or a disk key", never=[value, WORD])
 
     def test_the_initrd_on_the_disk(self):
-        self.write("/boot/initrd.img-1", initrd(self.tmp / "other", {"x": WORD}))
+        # With gzip: zstd leaves the text of so small an archive as it is, and the word is found in the packed file as well.
+        self.write("/boot/initrd.img-1", gzip.compress(initrd(self.tmp / "other", {"x": WORD}, packed=False), mtime=0))
         self.refused("'/boot/initrd.img-1: x' holds a trace of the build machine", never=[WORD])
 
     def test_an_initrd_that_can_not_be_read(self):
@@ -298,7 +303,8 @@ class DiskCheck(unittest.TestCase):
                          "/etc/gshadow": "adm:*::x\nc:!::\nd:::\n", "/etc/passwd": "root::0:0:root:/root:/bin/bash\n", "/etc/machine-id": number,
                          "/etc/ssh/ssh_host_x": "k"}
         for path, text in {**self.machine, "/srv/.ssh/id": "x", "/srv/Authorized_Keys": "", "/var/log/a/b.log": "x", "/var/log/empty": "", "/home/a/b": "x",
-                           "/tmp/x": "", "/var/tmp/y": "", "/srv/.bash_history": "", "/root/.zsh_history": "", "/var/lib/systemd/some/state": "x",
+                           "/tmp/x": "", "/var/tmp/y": "", "/var/lib/docker/engine-id": "x", "/var/lib/containerd/z": "",
+                           "/srv/.bash_history": "", "/root/.zsh_history": "", "/var/lib/systemd/some/state": "x",
                            "/var/lib/dbus/machine-id": number}.items():
             self.write(path, text)
         self.refused(*(f"{path.removesuffix(': ')!r}{':' * path.endswith(': ')} {why}" for path, why in {
@@ -308,7 +314,7 @@ class DiskCheck(unittest.TestCase):
             "/etc/ssh/ssh_host_x": "is an SSH host key", "/srv/.ssh/id": "may let somebody in", "/srv/Authorized_Keys": "may let somebody in",
             "/var/log/a/b.log": "is a log with something in it", "/srv/.bash_history": "is what a shell or a program noted about its use",
             "/root/.zsh_history": "is what a shell or a program noted about its use", "/var/lib/systemd/some/state": "is an unexpected file in /var/lib/systemd",
-            **dict.fromkeys(("/home/a", "/home/a/b", "/tmp/x", "/var/tmp/y"), "is in a folder that must be empty")}.items()), never=[value, number])
+            **dict.fromkeys(("/home/a", "/home/a/b", "/tmp/x", "/var/tmp/y", "/var/lib/docker/engine-id", "/var/lib/containerd/z"), "is in a folder that must be empty")}.items()), never=[value, number])
 
     def test_an_account_without_a_password(self):
         self.write("/etc/shadow", "root::1::::::\n")
