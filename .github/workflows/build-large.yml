@@ -59,6 +59,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           python3 tests/test-large-inputs.py
           python3 tests/test-judge-findings.py
+          python3 tests/test-disk-check.py
           python3 tests/test-large-libraries.py
           python3 shared/large/libraries.py --check
           tests/test-large-release.sh
@@ -97,6 +98,8 @@ jobs:
     env:
       IMAGE: ${{ matrix.image }}
       STATE: /mnt/state
+      # The host name inside the container that shared/large/layer.sh builds in.
+      BUILD_CONTAINER: cove-image-build-container
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -153,6 +156,13 @@ jobs:
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" \
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/test-large-vm.sh /image 1500
+      - name: What nobody meant to be on the disk
+        timeout-minutes: 20
+        run: |
+          # Before anything leaves this machine. shared/tools/disk-check.py says what it looks for, and names only the places.
+          docker run --rm --network none -e GITHUB_ACTIONS -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            python3 /repo/shared/tools/disk-check.py --image "$IMAGE" --initrd /image/initrd.img --trace "$BUILD_CONTAINER" \
+            --trace "$(hostname)" --trace "$RUNNER_TEMP" --trace "$STATE" /image/golden.raw
       - name: Pinned scanners
         timeout-minutes: 5
         run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks

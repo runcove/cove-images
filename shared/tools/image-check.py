@@ -82,6 +82,7 @@ class Disk:
             raise Unreadable(f"{path} has {len(parts)} partitions, and one is expected")
         self.path, self.start = path, parts[0]["start"] * 512
         self.fs = f"{path}?offset={self.start}"
+        self.sizes = {}  # by inode, of everything folders() has listed
 
     def folders(self, inodes):
         """{inode: [(inode, mode, name)]} for each folder. By inode, so no name is in a command."""
@@ -95,6 +96,7 @@ class Disk:
             elif entry and current is not None:
                 if int(entry[1]):
                     current.append((int(entry[1]), int(entry[2], 8), entry[5].decode(errors="surrogateescape")))
+                    self.sizes[int(entry[1])] = int(entry[6] or 0)
             elif line.strip():
                 raise Unreadable(f"a folder entry debugfs printed is not understood: {line[:200]!r}")
         for i in inodes:
@@ -242,6 +244,32 @@ def check_build_host(disk, name):
             for place in sorted(disk.holding(name.encode()), key=str)]
 
 
+def open_to_all(mode):
+    """May everybody write to this file, or to this folder without the sticky bit?"""
+    return bool(mode & 0o002 and (mode & 0o170000 == 0o100000 or mode & 0o171000 == 0o040000))
+
+
+def logins(passwd, shadow):
+    """What is wrong with the accounts, given the lines of the two files: nobody but root may log in, and nobody by a password."""
+    hashes, wrong = {}, []
+    for line in filter(None, shadow):
+        user, _, rest = line.partition(":")
+        hashes.setdefault(user, []).append(rest.partition(":")[0])
+    for line in filter(None, passwd):
+        field = line.split(":")
+        if len(field) != 7:
+            wrong.append("a line of /etc/passwd does not have seven fields")
+            continue
+        user, password, uid, shell = field[0], field[1], field[2], field[6]
+        if password != "x" or not all(h[:1] in ("!", "*") for h in hashes.get(user, [""])):
+            wrong.append(f"the account {user!r} is not locked")
+        if user != "root" and not uid.strip("0"):
+            wrong.append(f"the account {user!r} has root's uid")
+        if user != "root" and shell not in NO_LOGIN and (user, shell) not in NO_SHELL:
+            wrong.append(f"the account {user!r} can log in (shell {shell or 'not set, so /bin/sh'})")
+    return wrong
+
+
 def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive=()):
     wrong, accounts, files, held, compiled, inodes, database = [], {}, {}, {}, [], {}, None
     paths, rpm = set(), not (recipe / "apparmor-features").exists()
@@ -266,7 +294,7 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive
             wrong.append("'/root/.ssh' is there")
         if path.startswith("/var/log/") and mode & 0o170000 == 0o100000 and disk.raw(inode):
             wrong.append(f"{path!r} is a log with something in it")
-        if mode & 0o002 and (mode & 0o170000 == 0o100000 or mode & 0o171000 == 0o040000):
+        if open_to_all(mode):
             wrong.append(f"{path!r} can be written by everybody")
         if name.lower() in ("authorized_keys", "authorized_keys2"):
             wrong.append(f"{path!r} is an authorized-keys file")
@@ -300,23 +328,7 @@ def check(disk, recipe, expect, notices=None, licences=None, lists=None, archive
     if notices:
         wrong += check_notices(disk, notices, files) + check_licences(disk, licences, files)
 
-    hashes = {}
-    for line in filter(None, accounts["shadow"]):
-        user, _, rest = line.partition(":")
-        hashes.setdefault(user, []).append(rest.partition(":")[0])
-    for line in filter(None, accounts["passwd"]):
-        field = line.split(":")
-        if len(field) != 7:
-            wrong.append("a line of /etc/passwd does not have seven fields")
-            continue
-        user, password, uid, shell = field[0], field[1], field[2], field[6]
-        if password != "x" or not all(h[:1] in ("!", "*") for h in hashes.get(user, [""])):
-            wrong.append(f"the account {user!r} is not locked")
-        if user != "root" and not uid.strip("0"):
-            wrong.append(f"the account {user!r} has root's uid")
-        if user != "root" and shell not in NO_LOGIN and (user, shell) not in NO_SHELL:
-            wrong.append(f"the account {user!r} can log in (shell {shell or 'not set, so /bin/sh'})")
-    return wrong
+    return wrong + logins(accounts["passwd"], accounts["shadow"])
 
 
 def main():
