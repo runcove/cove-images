@@ -227,6 +227,13 @@ class Night(unittest.TestCase):
         self.assertNotIn(OLD, self.git("grep", "-h", "20261", "--", "deb-1", "ubu-1", "deb-2"))
         bundle.changed()
 
+    def test_debian_is_asked_at_the_address_that_answers(self):
+        """Without the slash before the question mark the server sends the question on to http://."""
+        asked = []
+        with mock.patch.object(versions, "get", lambda url: asked.append(url) or json.dumps({"result": {"debian": [NEW]}}).encode()):
+            versions.archive(self.root / "deb-1", {"held": []}, versions.datetime.datetime(2026, 12, 31, 20, tzinfo=versions.datetime.timezone.utc))
+        self.assertEqual([url.partition("?")[0] for url in asked], ["https://snapshot.debian.org/mr/timestamp/"])
+
     def test_an_archive_that_is_silent_goes_back_or_stands_still(self):
         def look(answer, now):
             with mock.patch.object(versions, "get", lambda url: answer.encode()):

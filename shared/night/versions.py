@@ -423,7 +423,7 @@ def archive(image, note, now):
         release = {"26.04": "resolute", "24.04": "noble"}[settings(image)["OS_VERSION"]]
         url = f"https://snapshot.ubuntu.com/ubuntu/dists/{release}-updates/Release"
     else:
-        url = f"https://snapshot.debian.org/mr/timestamp?archive=debian&after={(now - datetime.timedelta(days=7)).strftime('%Y%m%dT%H%M%SZ')}"
+        url = f"https://snapshot.debian.org/mr/timestamp/?archive=debian&after={(now - datetime.timedelta(days=7)).strftime('%Y%m%dT%H%M%SZ')}"
     try:
         if why := not_this(image.name, "*"):
             raise Meant(why)
