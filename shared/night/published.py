@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """published.py: what is in the registry already, asked without a login. An image counts only with its signature checked.
 
-Usage: published.py label <owner> slim|large              today's date label, or the next one that none of these images has yet
+Usage: published.py label <owner> slim|large              today's next date label, above all that these images have
        published.py yesterday <owner> slim|large <file>   the versions file of the newest of these images; no file if none has one
        published.py bases <owner> <file>                  "<loaded image> <digest>" each: the newest small image to build it on.
                                                           <file>.lists/<loaded image> is that small image's list of RPM packages
@@ -36,6 +36,16 @@ VERSIONS = "application/vnd.cove.versions.v1.tar"
 
 def die(why):
     sys.exit(f"published: ERROR: {why}")
+
+
+class Gone(Exception):
+    """An image's versions file is not in the registry, or not the one it names. That image is passed over, not the night."""
+
+
+def warn(why):
+    print(f"published: {why}", file=sys.stderr)
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::warning title=held::{why}", file=sys.stderr)
 
 
 def images(side):
@@ -73,14 +83,16 @@ class Registry:
             path = self.following and f"tags/list?{urllib.parse.urlsplit(self.following[1]).query}"
         return out
 
-    def labels(self, image):
-        """Its date labels, the newest first. None for an image that isn't there."""
+    def labels(self, image, versions=False):
+        """Its date labels, the newest first. None for an image that isn't there. `versions`: also those that only a versions
+        file has, of an image that failed after it."""
         try:
             tags = self.tags(image)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 404):
                 return []
             raise
+        tags = {tag.removeprefix("versions-") for tag in tags} if versions else tags
         return sorted(filter(LABEL.fullmatch, tags), key=order, reverse=True)
 
     def part(self, image, kind, digest):
@@ -129,24 +141,37 @@ def recent(registry, image):
 
 
 def free_label(registry, side, today, first=1):
-    used = {label for image in images(side) for label in registry.labels(image)}
-    return next(name for n in range(first, 1000) if (name := today if n == 1 else f"{today}.{n}") not in used)
+    """Above every label of the day, so the newest label is always on the newest image. A night has the day itself, .3, .5 and so on,
+    a push .2, .4 and so on: the two can be at work at the same time, and neither sees yet what the other will take."""
+    used = [order(label)[3:] or [1] for image in images(side) for label in registry.labels(image, versions=True) if label[:10] == today]
+    highest = max((n for n, in used), default=0)
+    number = next(n for n in range(first, highest + 3, 2) if n > highest)
+    return today if number == 1 else f"{today}.{number}"
 
 
 def versions_of(registry, image, label, record):
     """The versions file that this image names, or None for one that was made from a commit alone."""
     if not (wanted := record.get("versions_sha256")):
         return None
-    layers = json.loads(registry.ask(image, f"manifests/versions-{label}"))["layers"]
-    if [layer["digest"] for layer in layers] != [f"sha256:{wanted}"]:
-        die(f"versions-{label} of {image} is not the file its image names")
-    return registry.part(image, "blobs", f"sha256:{wanted}")
+    try:
+        layers = json.loads(registry.ask(image, f"manifests/versions-{label}"))["layers"]
+        if [layer["digest"] for layer in layers] != [f"sha256:{wanted}"]:
+            raise Gone(f"cove-{image}:versions-{label} is not the versions file that cove-{image}:{label} was made from")
+        return registry.part(image, "blobs", f"sha256:{wanted}")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        raise Gone(f"cove-{image}:{label} was made from a versions file that is not in the registry (versions-{label})") from e
 
 
 def yesterday(registry, side):
-    """The versions file that the newest image names, whichever image that is."""
-    newest = max(((order(labels[0]), image) for image in images(side) if (labels := registry.labels(image))), default=None)
-    return versions_of(registry, newest[1], *registry.record(newest[1])) if newest else None
+    """The versions file that the newest image names, whichever image that is. All images of a night have the same one."""
+    for _, image in sorted(((order(labels[0]), image) for image in images(side) if (labels := registry.labels(image))), reverse=True):
+        try:
+            return versions_of(registry, image, *registry.record(image))
+        except Gone as e:
+            warn(f"{e}. The next newest image counts for what tonight starts from")
+    return None
 
 
 def rpm_list(registry, image):
@@ -171,12 +196,16 @@ def main():
             found = {image: registry.newest(base) for image, base in images("large").items()}
             if missing := [i for i, f in found.items() if not f]:
                 die(f"no published image to build {', '.join(missing)} on")
-            pathlib.Path(path).write_text("".join(f"{i} {f[1]}\n" for i, f in found.items()))
             lists = pathlib.Path(f"{path}.lists")
             lists.mkdir()
             for image, base in images("large").items():
                 if (ROOT / base / "packages.lock").exists():
-                    (lists / image).write_bytes(rpm_list(registry, base))
+                    try:
+                        (lists / image).write_bytes(rpm_list(registry, base))
+                    except Gone as e:
+                        warn(f"{e}. So {image} is not renewed tonight")
+                        del found[image]
+            pathlib.Path(path).write_text("".join(f"{i} {f[1]}\n" for i, f in found.items()))
         case ["recent", owner, image] if image in images("large"):
             recent(Registry(owner), image)
         case ["record", owner, image, path]:

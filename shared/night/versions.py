@@ -523,6 +523,10 @@ def main():
     yesterdays(args.yesterday, args.side)
     if args.bases:
         bases = dict(line.split() for line in args.bases.read_text().splitlines())
+        # Where the small image's list of packages is not to be had, the loaded one stays on the base in the commit (published.py).
+        for image in [i for i in images if i.name not in bases]:
+            images.remove(image)
+            note["held"].append({"tool": f"the packages of {image.name}", "stays": "the list it had", "refused": "", "why": "its small image's versions file is not in the registry"})
         for image in images:
             env = image / "image.env"
             env.write_text(re.sub(r"(?m)^BASE_DIGEST=.*$", f"BASE_DIGEST={bases[image.name]}", env.read_text()))

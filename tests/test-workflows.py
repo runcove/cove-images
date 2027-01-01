@@ -225,7 +225,7 @@ class Workflows(unittest.TestCase):
 
     def test_what_is_not_from_these_versions_is_not_signed(self):
         run = next(s["run"] for s in FLOWS["publish"]["jobs"]["sign"]["steps"] if "run" in s)
-        part = run[run.index("basic="):run.index("# What is signed says")]
+        part = run[run.index("basic="):run.index("# The next night starts")]
         types = {1: "amd64", 2: "amd64+arm64"}
         sha = lambda text: "sha256:" + hashlib.sha256(text.encode()).hexdigest()
         def signs(*records, broken=False, versions="v" * 64):
@@ -257,16 +257,19 @@ class Workflows(unittest.TestCase):
 
     def test_an_image_is_signed_only_after_all_of_its_copy(self):
         """The whole steps of "publish" and then "sign", with stand-ins for curl, oras and cosign."""
-        steps = {name: next(s for s in FLOWS["publish"]["jobs"][name]["steps"] if "run" in s) for name in ("publish", "sign")}
+        steps = {name: next(s for s in FLOWS["publish"]["jobs"][name]["steps"] if "run" in s) for name in ("publish", "sign", "label")}
         self.assertEqual(steps["publish"]["id"], "copy")
         self.assertEqual(steps["sign"]["env"]["COPIED"], "${{ needs.publish.outputs[matrix.image] }}")
         for name in steps:
+            self.assertEqual(steps[name]["env"]["VERSIONS"], "${{ needs.versions.outputs.sha256 }}")
+        for name in ("publish", "sign"):
             self.assertEqual(steps[name]["env"]["LABEL"], "${{ needs.versions.outputs.label }}")
         today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         sha = lambda data: hashlib.sha256(data).hexdigest()
 
-        def walk(fails="", trust=False, night=True, **says):
-            """What oras and cosign were asked for. `fails`: an oras command that does. `trust`: "sign" is told that the copy went well."""
+        def walk(fails="", trust=False, night=True, other="", **says):
+            """What oras and cosign were asked for. `fails`: an oras command that does. `trust`: "sign" is told that the copy went well.
+            `other`: the versions file that is in the registry instead."""
             with tempfile.TemporaryDirectory() as t:
                 t = pathlib.Path(t)
                 blobs = t / "layout/blobs/sha256"
@@ -283,11 +286,17 @@ class Workflows(unittest.TestCase):
                 def program(path, text):
                     path.write_text(f"#!/bin/bash\n{text}\n")
                     path.chmod(0o755)
-                program(t / "oras", f'echo "oras $1" >> {t}/asked; [ "$1" != "{fails}" ] && [ "$1" != resolve ]')
+                program(t / "oras", f'''echo "oras $1" >> {t}/asked; [ "$1" != "{fails}" ] || exit 1
+                    case "$1" in
+                        push) [ "{fails}" = silently ] || echo '{json.dumps({"layers": [{"digest": f"sha256:{other or versions}"}]})}' > {t}/there ;;
+                        manifest) cat {t}/there ;;
+                        tag) touch {t}/tagged ;;
+                        resolve) [ -e {t}/tagged ] && echo {digest} || {{ echo "x: not found" >&2; exit 1; }} ;;
+                    esac''')
                 program(t / "cosign", f'echo "cosign $1" >> {t}/asked')
                 subprocess.run(["tar", "-czf", t / "oras.tar", "-C", t, "oras"], check=True)
                 fake = f"""curl() {{ local from out=/dev/stdout url="${{*: -1}}"; while [ $# -gt 0 ]; do [ "$1" != -o ] || out="$2"; shift; done
-                    case "$url" in https://oras) from={t}/oras.tar ;; https://cosign) from={t}/cosign ;; *token*) from={t}/token ;;
+                    case "$url" in https://oras) from={t}/oras.tar ;; https://cosign) from={t}/cosign ;; *token*) from={t}/token ;; *manifests/versions-*) from={t}/there ;;
                     *) from={blobs}/${{url##*:}} ;; esac; cat "$from" > "$out"; }}"""
                 (t / "token").write_text('{"token":"t"}')
                 (t / "asked").touch()
@@ -298,26 +307,36 @@ class Workflows(unittest.TestCase):
                 (t / "run").mkdir()
                 (t / "out").touch()
                 codes = []
-                for name in ("publish", "sign"):
+                for name in steps:
                     copied = dict(line.split("=", 1) for line in (t / "out").read_text().splitlines())
                     env["COPIED"] = digest if trust else copied.get("x-1", "")
                     codes.append(subprocess.run(["bash", "-eo", "pipefail", "-c", f"{fake}\n{steps[name]['run']}"], cwd=t, env=env,
                                                 check=False, capture_output=True).returncode == 0)
                 return codes, (t / "asked").read_text().splitlines()
 
-        copied = ["oras login", "oras resolve", "oras cp"]
+        before, copied = ["oras login", "oras resolve"], ["oras login", "oras resolve", "oras cp"]
+        both = [*before, "oras push", "oras cp"]
         signed = ["cosign login", "cosign sign", "cosign verify"]
-        self.assertEqual(walk(), ([True, True], [*copied, "oras push", *signed]))
-        self.assertEqual(walk(night=False), ([True, True], [*copied, *signed]))
-        # What failed after the copy counts as much as the copy.
-        self.assertEqual(walk("cp"), ([False, False], copied))
-        self.assertEqual(walk("push"), ([False, False], [*copied, "oras push"]))
+        ready = ["oras login", "cosign login", "cosign verify"]
+        label = ["oras resolve", "oras tag", "oras resolve"]
+        self.assertEqual(walk(), ([True] * 3, [*both, *signed, *ready, "oras manifest", *label]))
+        self.assertEqual(walk(night=False), ([True] * 3, [*copied, *signed, *ready, *label]))
+        # The versions go first: no image without them. And whatever fails, nothing is signed.
+        self.assertEqual(walk("push")[0][:2], [False, False])
+        self.assertNotIn("oras cp", walk("push")[1])
+        for how in ({"fails": "push"}, {"fails": "cp"}, {"fails": "silently"}, {"other": "0" * 64}):
+            self.assertNotIn("cosign sign", walk(**how)[1], how)
+            # "sign" and "label" look for the versions themselves. (The image they ask the registry for, under its checksum.)
+            if how != {"fails": "cp"}:
+                codes, asked = walk(trust=True, **how)
+                self.assertEqual((codes[1:], "cosign sign" in asked, "oras tag" in asked), ([False, False], False, False), how)
         # What a build says of its own image is looked at before the copy, and by "sign" for itself.
         for says in ({"VERSION": "2099-01-01"}, {"VERSION": "2026-01-01"}, {"VERSION": f"{today}.2"}, {"VERSION": "2099-01-01", "LABEL": "2099-01-01"},
                      {"VERSION": "2099-01-01", "night": False}, {"TYPES": "amd64+arm64"}):
-            self.assertEqual(walk(**says), ([False, False], []), says)
+            codes, asked = walk(**says)
+            self.assertEqual((codes[:2], [a for a in asked if a in ("oras cp", "oras push", "cosign sign")]), ([False, False], []), says)
             codes, asked = walk(trust=True, **says)
-            self.assertEqual((codes, "cosign sign" in asked), ([False, False], False), says)
+            self.assertEqual((codes[:2], "cosign sign" in asked), ([False, False], False), says)
 
     def test_only_main_publishes_and_at_night_only_with_its_switch(self):
         for name in LAST:

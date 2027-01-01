@@ -453,6 +453,8 @@ class Fake(published.Registry):
             start = every.index(last) + 1 if last else 0
             self.following = re.match("<(.*)>", f"</v2/x/tags/list?last={every[start + 1]}>") if start + 2 < len(every) else None
             return json.dumps({"tags": every[start:start + 2]}).encode()
+        if name not in self.parts and name not in self.there[image]:
+            raise published.urllib.error.HTTPError(path, 404, "", {}, None)
         return self.parts[name] if name in self.parts else self.there[image][name]
 
     def signed(self, image, label, digest):
@@ -482,14 +484,18 @@ class Published(unittest.TestCase):
         return index, parts, wanted
 
     def test_the_label(self):
-        tags = {"a": {"2027-01-02": b"", "2027-01-02.2": b"", "versions-2027-01-02.3": b"", "latest": b""}, "b": {"2027-01-02.10": b""}}
-        self.assertEqual(published.free_label(Fake(tags), "slim", "2027-01-02"), "2027-01-02.3")
-        self.assertEqual(published.free_label(Fake(tags), "slim", "2027-01-03"), "2027-01-03")
-        self.assertEqual(published.free_label(Fake({}), "slim", "2027-01-03"), "2027-01-03")
-        # A push while the night is still at work: another label than the night's, and a newer one.
-        push = published.free_label(Fake(tags), "slim", "2027-01-03", 2)
-        self.assertEqual(push, "2027-01-03.2")
-        self.assertGreater(published.order(push), published.order("2027-01-03"))
+        """Always above the day's highest, and a night and a push never take the same one."""
+        day, before = "2027-01-02", {"2027-01-01.9": b""}
+        for there, night, push in (((), day, f"{day}.2"), ([day], f"{day}.3", f"{day}.2"), ([f"{day}.2"], f"{day}.3", f"{day}.4"), ([day, f"{day}.2"], f"{day}.3", f"{day}.4"),
+                                   ([f"{day}.3"], f"{day}.5", f"{day}.4"), ([f"{day}.10", f"{day}.9"], f"{day}.11", f"{day}.12"),
+                                   # An image that failed after its versions file.
+                                   ([f"versions-{day}"], f"{day}.3", f"{day}.2"), ([f"versions-{day}.4", day], f"{day}.5", f"{day}.6")):
+            tags = {"a": before | {"latest": b""} | dict.fromkeys(there[:1], b""), "b": before | dict.fromkeys(there[1:], b"")}
+            with self.subTest(there=there):
+                self.assertEqual((published.free_label(Fake(tags), "slim", day), published.free_label(Fake(tags), "slim", day, 2)), (night, push))
+                for label in (night, push):
+                    self.assertTrue(all(published.order(label) > published.order(t.removeprefix("versions-")) for t in there))
+        self.assertEqual(published.free_label(Fake({}), "slim", day), day)
 
     def test_the_newest(self):
         tags = {"a": {"2027-01-02.9": b"x", "2027-01-02.10": b"y", "latest": b"z"}}
@@ -535,14 +541,32 @@ class Published(unittest.TestCase):
         found = published.rpm_list(Fake({name: {"2027-01-02": index, "versions-2027-01-02": layers}}, parts), name)
         self.assertEqual(found, (ROOT / name / "packages.lock").read_bytes())
 
+    def test_a_base_without_its_versions_file(self):
+        """Only the loaded image on that small one stays behind."""
+        index, parts, _ = self.image(b"x")
+        registry = Fake({"a": {"2027-01-02": index}, "b": {"2027-01-02": index}}, parts)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)), mock.patch.object(published, "Registry", lambda _: registry), \
+                mock.patch.object(published, "images", lambda side: {"a-large": "a", "b-large": "b"}), contextlib.redirect_stderr(io.StringIO()) as said:
+            (pathlib.Path(folder) / "a").mkdir()
+            (pathlib.Path(folder) / "a/packages.lock").touch() # b is of a family without such a list
+            with mock.patch.object(published.sys, "argv", ["x", "bases", "o", f"{folder}/bases"]):
+                published.main()
+            self.assertRegex((pathlib.Path(folder) / "bases").read_text(), r"\Ab-large sha256:\w+\n\Z")
+        self.assertRegex(said.getvalue(), "not in the registry.*a-large is not renewed")
+
     def test_yesterdays_file(self):
         index, parts, wanted = self.image(b"the file")
         old = {"a": {"2027-01-01": b"{}"}}
         layers = lambda digest: json.dumps({"layers": [{"digest": digest}]}).encode()
         registry = Fake(old | {"b": {"2027-01-02": index, "versions-2027-01-02": layers(wanted)}}, parts)
         self.assertEqual(published.yesterday(registry, "slim"), b"the file")
-        with self.assertRaisesRegex(SystemExit, "not the file its image names"):
-            published.yesterday(Fake(old | {"b": {"2027-01-02": index, "versions-2027-01-02": layers("sha256:" + A)}}, parts), "slim")
+        # A file that is gone or another one: the next newest image counts, and somebody is told.
+        for there in ({}, {"versions-2027-01-02": layers("sha256:" + A)}):
+            broken = {"b": {"2027-01-02": index} | there}
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                self.assertEqual(published.yesterday(Fake({"a": {"2027-01-01": index, "versions-2027-01-01": layers(wanted)}} | broken, parts), "slim"), b"the file")
+                self.assertIsNone(published.yesterday(Fake(broken, parts), "slim"))
+            self.assertRegex(said.getvalue(), "cove-b:.*2027-01-02.*next newest image counts")
         with self.assertRaisesRegex(SystemExit, "not what its digest says"):
             published.yesterday(Fake(registry.there, parts | {wanted: b"another"}), "slim")
         self.assertIsNone(published.yesterday(Fake({}), "slim"))
