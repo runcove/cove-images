@@ -10,7 +10,7 @@ besides root, which is locked: cove adds your key when it makes a VM.
 
 ## The images
 
-All are for x86-64. A build of the slim ones for ARM (arm64) is written and not published yet; [what it is for](#arm64).
+All are for x86-64. The slim ones are also for ARM (arm64), under the same address; [what that is for](#arm64).
 
 ### `cove-ubuntu-2604-slim`
 
@@ -287,20 +287,19 @@ In the loaded images also:
 
 ## arm64
 
-Every slim image can also be built for arm64, with the same recipe. That build is for cove on a Mac with Apple's processors, and
+Every slim image is also built for arm64, with the same recipe. That build is for cove on a Mac with Apple's processors, and
 only for that: cove can't start VMs on ARM servers yet. What differs is in `shared/arm64/`: the kernel's command line, the console
 (hvc0) and the pins of what comes from outside the distribution's archive. Fedora's and Rocky's packages for arm64 are in a list of
 their own, `packages.arm64.lock` (`shared/rpm/lock.sh <image> --arm64` renews it). The kernel is the distribution's, unpacked, as a
 Mac starts nothing else. Debian 12's has the console's driver as a module, so its initrd brings that along.
 
-The loaded images are prepared for it, and none is built yet: that needs a published slim image with an arm64 half, and arm64
-files of the desktop's viewer. What their stages fetch for arm64 stands in `shared/large/pins/arm64/`,
+The loaded images are prepared for it, and none is built yet: that needs arm64 files of the desktop's viewer. What their stages fetch for arm64 stands in `shared/large/pins/arm64/`,
 `shared/large/pins/agents/arm64/` and `shared/large/stages/agents/first-call/arm64/`, in the same versions as for x86-64.
 
 **Its start test is emulated.** GitHub's ARM machines may offer no virtualization, so the image is started on a processor that
 qemu imitates, on Linux. The log says so, and says it too if the machine had the real one. No build starts the image on a Mac.
 
-Once it is published, one address has both types, with one signature that names both, and a Mac finds its own by itself.
+One address has both types, with one signature that names both, and a Mac finds its own by itself.
 
 ## Check an image
 
@@ -319,7 +318,7 @@ The loaded images are signed by another file: for them, `publish-large.yml` take
 ## What isn't there yet
 
 - A cove release that fetches these images from the registry.
-- Published images for ARM, and other distributions.
+- Loaded images for ARM, and other distributions.
 - A build that gives the same bytes on every machine.
 
 ## Licence
