@@ -182,6 +182,11 @@ images are cove's; Anthropic did not make them and does not endorse them.
 It doesn't update itself. In a VM that you keep, `sudo first-call --renew claude` fetches Anthropic's current stable version for every
 user. [More about that](shared/large/AGENTS-AND-BROWSERS.md#in-the-image).
 
+**Root may use it without its questions, if you ask for that.** As published, Claude Code refuses `--dangerously-skip-permissions` for
+root, unless `IS_SANDBOX=1` says that the machine is a sandbox. These images set that in `/etc/environment`, for every login, command
+over SSH and `cove exec`. Without the option it asks as always. With it, Claude Code can do and read everything in the VM, keys
+too. To switch this off, take the line `IS_SANDBOX=1` out of `/etc/environment`: from the next login on, Claude Code refuses again.
+
 ### Not there at all
 
 - **Aider:** its newest release (0.86.2, February 2026) pins Python libraries with known weaknesses. It comes back once a

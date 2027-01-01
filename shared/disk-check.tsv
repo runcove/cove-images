@@ -62,7 +62,7 @@ changed	fedora-* rocky-*	/etc/zshrc	shared/mkosi.postinst.chroot: the lines at i
 changed	*	/usr/lib/os-release	mkosi adds IMAGE_ID
 changed	debian-13-* ubuntu-2604-*	/usr/share/terminfo/g/ghostty	shared/mkosi.extra
 changed	debian-12-* ubuntu-2404-*	/etc/systemd/zram-generator.conf	shared/mkosi.extra
-changed	fedora-* rocky-*	/etc/environment	shared/mkosi.postinst.chroot: mise's folders
+changed	fedora-* rocky-*	/etc/environment	shared/mkosi.postinst.chroot: mise's folders, IS_SANDBOX
 changed	fedora-* rocky-*	/etc/hosts	shared/mkosi.finalize
 changed	fedora-* rocky-*	/etc/ssh/sshd_config	shared/seal/sshd-enforce.sh
 changed	rocky-*	/etc/chrony.conf	the image's folder
