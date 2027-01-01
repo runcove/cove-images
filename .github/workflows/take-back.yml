@@ -1,7 +1,8 @@
 # take-back.yml: "latest" of a loaded image goes back to the newest good one, once shared/night/taken-back.tsv names the image it is on.
 # shared/night/README.md says when. Nothing is built, signed or deleted here, and a date label never moves.
 #
-# Two jobs, as in publish.yml: the one that reads this repository may not write, and the one that may write runs nothing of it.
+# As in publish.yml: the job that reads this repository may not write, and the one that may write runs nothing of it. An image with
+# nothing to go back to holds up none of the others; the last job names it and ends red.
 name: take-back
 
 on:
@@ -29,6 +30,7 @@ jobs:
       contents: read
     outputs:
       images: ${{ steps.which.outputs.images }}
+      stuck: ${{ steps.which.outputs.stuck }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,8 +40,9 @@ jobs:
           OWNER: ${{ github.repository_owner }}
         run: |
           .github/cosign.sh "$RUNNER_TEMP/cosign"
-          images="$(COSIGN="$RUNNER_TEMP/cosign" python3 shared/night/published.py latest "$OWNER")"
-          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+          found="$(COSIGN="$RUNNER_TEMP/cosign" python3 shared/night/published.py latest "$OWNER")"
+          images="$(jq -ce .move <<< "$found")" stuck="$(jq -ce .stuck <<< "$found")"
+          { echo "images=$images"; echo "stuck=$stuck"; } | tee -a "$GITHUB_OUTPUT"
 
   move:
     name: Move "latest" of ${{ matrix.to.image }} back
@@ -84,3 +87,18 @@ jobs:
           "$RUNNER_TEMP/oras" tag "$image@$DIGEST" latest
           [ "$("$RUNNER_TEMP/oras" resolve "$image:latest")" = "$DIGEST" ]
           echo "latest of \`$image\` is \`$LABEL\` again" >> "$GITHUB_STEP_SUMMARY"
+
+  stuck:
+    name: Images that could not go back
+    needs: [which, move]
+    if: ${{ !cancelled() && needs.which.result == 'success' && needs.which.outputs.stuck != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Name them
+        env:
+          STUCK: ${{ needs.which.outputs.stuck }}
+        run: |
+          jq -r '.[] | "::error::latest of \(.image) is still the one that was taken back: \(.why)"' <<< "$STUCK"
+          exit 1

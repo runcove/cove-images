@@ -199,6 +199,21 @@ class Workflows(unittest.TestCase):
         which, move = flow["jobs"]["which"], flow["jobs"]["move"]
         self.assertEqual((which["permissions"], move["permissions"], move["environment"]), ({"contents": "read"}, {"packages": "write"}, "publish"))
         self.assertFalse(any("uses" in s for s in move["steps"]), "the job that may write runs nothing of this repository")
+        # An image that can't go back does not stop the others: the first job stays green, and a last one without rights ends red.
+        last = flow["jobs"]["stuck"]
+        self.assertEqual((last["needs"], last["permissions"]), (["which", "move"], {}))
+        self.assertEqual(last["if"], "${{ !cancelled() && needs.which.result == 'success' && needs.which.outputs.stuck != '[]' }}")
+        self.assertEqual((move["needs"], "stuck" in move["if"]), ("which", False))
+        first = which["steps"][-1]["run"]
+        for stuck in ([], [{"image": "x-1-loaded", "why": "none is left"}]):
+            found = json.dumps({"move": [{"image": "x-2-loaded"}], "stuck": stuck})
+            with tempfile.TemporaryDirectory() as t:
+                ran = subprocess.run(["bash", "-eo", "pipefail", "-c", "python3() { echo '" + found + "'; }\n" + first.replace(".github/cosign.sh", "true")], check=False, capture_output=True,
+                                     env={"PATH": os.environ["PATH"], "RUNNER_TEMP": t, "GITHUB_OUTPUT": f"{t}/out", "OWNER": "o"})
+                self.assertEqual((ran.returncode, dict(line.split("=", 1) for line in pathlib.Path(t, "out").read_text().splitlines())),
+                                 (0, {"images": '[{"image":"x-2-loaded"}]', "stuck": json.dumps(stuck, separators=(",", ":"))}))
+        told = subprocess.run(["bash", "-eo", "pipefail", "-c", last["steps"][0]["run"]], check=False, capture_output=True, text=True, env={"PATH": os.environ["PATH"], "STUCK": json.dumps(stuck)})
+        self.assertEqual((told.returncode, told.stdout), (1, "::error::latest of x-1-loaded is still the one that was taken back: none is left\n"))
         label = next(s for s in FLOWS["publish-large"]["jobs"]["label"]["steps"] if s["name"] == "Label")["env"]
         env, run = move["steps"][0]["env"], move["steps"][0]["run"]
         for name in ("COSIGN", "COSIGN_SHA256", "ORAS", "ORAS_SHA256", "IDENTITY"):

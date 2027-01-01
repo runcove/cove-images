@@ -6,8 +6,8 @@ Usage: published.py label <owner> slim|large              today's next date labe
        published.py bases <owner> <file>                  "<loaded image> <digest>" each: the newest small image to build it on.
                                                           <file>.lists/<loaded image> is that small image's list of RPM packages
        published.py recent <owner> <loaded image>         stop unless it is built on one of the three newest of its small image
-       published.py latest <owner>                        a JSON list of the loaded images whose "latest" is one that was taken back,
-                                                          each with the label and digest it has to go back to
+       published.py latest <owner>                        the loaded images whose "latest" is one that was taken back, as JSON: "move", each
+                                                          with the label and digest to go back to, and "stuck", each with the reason
        published.py record <owner> <image> <file>         the record of the newest one: what is in it
 
 The newest is the one with the newest date label that taken-back.tsv doesn't name. The signature must name that label too, so an older image can't pose as it.
@@ -56,12 +56,16 @@ def images(side):
     return {n: b and b[1] for n, b in found.items() if bool(b) == (side == "large")}
 
 
-def taken_back(image):
-    """The labels of this image that nobody should use any more."""
-    rows = [line.split("\t") for line in (ROOT / "shared/night/taken-back.tsv").read_text().splitlines() if line and not line.startswith("#")]
+def rows_of(text):
+    return [line.split("\t") for line in text.splitlines() if line and not line.startswith("#")]
+
+
+def taken_back(*images_):
+    """The labels of these images that nobody should use any more."""
+    rows = rows_of((ROOT / "shared/night/taken-back.tsv").read_text())
     if bad := [r for r in rows if len(r) != 3 or not (ROOT / r[0] / "image.env").exists() or not LABEL.fullmatch(r[1]) or not r[2].strip()]:
         die(f"taken-back.tsv: not an image, a label and a reason: {bad[0]}")
-    return {r[1] for r in rows if r[0] == image}
+    return {r[1] for r in rows if r[0] in images_}
 
 
 def order(label):
@@ -119,9 +123,9 @@ class Registry:
                                   check=False, capture_output=True, env={**os.environ, "DOCKER_CONFIG": empty})
         return done.returncode == 0
 
-    def newest(self, image):
-        """(label, digest) of the newest one, or None when there is none. One without a good signature stops everything."""
-        labels = self.labels(image)
+    def newest(self, image, label=None):
+        """(label, digest) of the newest one, or of that one, or None when there is none. One without a good signature stops everything."""
+        labels = [label] if label else self.labels(image)
         if not labels:
             return None
         digest = f"sha256:{hashlib.sha256(self.ask(image, f'manifests/{labels[0]}')).hexdigest()}"
@@ -129,9 +133,9 @@ class Registry:
             die(f"cove-{image}:{labels[0]} ({digest}) is not signed by our workflow under that label")
         return labels[0], digest
 
-    def record(self, image):
-        """(label, record of its half for ARCH, amd64 unless set)"""
-        if not (found := self.newest(image)):
+    def record(self, image, label=None):
+        """(label, record of its half for ARCH, amd64 unless set), of the newest one or of that one"""
+        if not (found := self.newest(image, label)):
             return None, {}
         halves = json.loads(self.part(image, "manifests", found[1]))["manifests"]
         half = next((m["digest"] for m in halves if m["platform"]["architecture"] == os.environ.get("ARCH", "amd64")), None)
@@ -142,19 +146,24 @@ class Registry:
 
 
 def go_back(registry):
-    """Where "latest" has to go back to. Only from an image that was taken back: another one is not touched."""
-    out = []
+    """Where "latest" has to go back to. Only from an image that was taken back: another one is not touched. An image that has no good
+    one left, or gives no answer, holds up none of the others."""
+    move, stuck = [], []
     digest = lambda image, label: f"sha256:{hashlib.sha256(registry.ask(image, f'manifests/{label}')).hexdigest()}"
     for image in images("large"):
         if not (back := taken_back(image)):
             continue
-        tags = set(registry.tags(image))
-        if "latest" not in tags or digest(image, "latest") not in {digest(image, label) for label in back & tags}:
-            continue
-        if not (found := registry.newest(image)):
-            die(f"{image}: no image is left that latest could go back to")
-        out.append({"image": image, "label": found[0], "digest": found[1]})
-    return out
+        try:
+            tags = set(registry.tags(image))
+            if "latest" not in tags or digest(image, "latest") not in {digest(image, label) for label in back & tags}:
+                continue
+            if found := registry.newest(image):
+                move.append({"image": image, "label": found[0], "digest": found[1]})
+            else:
+                stuck.append({"image": image, "why": "no good image is left that latest could go back to"})
+        except (SystemExit, OSError, ValueError, LookupError) as e:
+            stuck.append({"image": image, "why": " ".join(str(e).split())[:300]})
+    return {"move": move, "stuck": stuck}
 
 
 def recent(registry, image):
@@ -190,11 +199,26 @@ def versions_of(registry, image, label, record):
         raise Gone(f"cove-{image}:{label} was made from a versions file that is not in the registry (versions-{label})") from e
 
 
+def knew(commit, side, label):
+    """Did this commit know all that is taken back on this side from before that label? If not, what was made from it can have started from it."""
+    done = subprocess.run(["git", "-C", ROOT, "show", f"{commit}:shared/night/taken-back.tsv"], check=False, capture_output=True, text=True)
+    then = {r[1] for r in rows_of(done.stdout) if r[0] in images(side)} if done.returncode == 0 else set()
+    return not {old for old in taken_back(*images(side)) if order(old) < order(label)} - then
+
+
 def yesterday(registry, side):
-    """The versions file that the newest image names, whichever image that is. All images of a night have the same one."""
-    for _, image in sorted(((order(labels[0]), image) for image in images(side) if (labels := registry.labels(image))), reverse=True):
+    """The versions file of the newest night or push that is not taken back. All its images have the same label and the same file,
+    so one image that is taken back is enough to pass over it, and so is a start from such a file: what was published after the
+    bad one and before somebody took it back."""
+    back = taken_back(*images(side))
+    there = sorted({(tuple(order(label)), label, image) for image in images(side) for label in registry.labels(image) if label not in back}, reverse=True)
+    for _, label, image in there:
         try:
-            return versions_of(registry, image, *registry.record(image))
+            label, record = registry.record(image, label)
+            if record.get("versions_sha256") and not knew(record["recipe_commit"], side, label):
+                print(f"published: cove-{image}:{label} was made before one that it can have started from was taken back: passed over", file=sys.stderr)
+                continue
+            return versions_of(registry, image, label, record)
         except Gone as e:
             warn(f"{e}. The next newest image counts for what tonight starts from")
     return None

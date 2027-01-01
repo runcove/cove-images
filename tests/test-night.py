@@ -542,8 +542,8 @@ class Published(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "none of the newest"):
                         published.recent(registry, "a-large")
 
-    def back(self, folder, *rows):
-        for image in ("a", "b", "a-large"):
+    def back(self, folder, *rows, images=("a", "b", "a-large")):
+        for image in images:
             (pathlib.Path(folder) / image).mkdir(exist_ok=True)
             (pathlib.Path(folder) / image / "image.env").touch()
         (pathlib.Path(folder) / "shared/night").mkdir(parents=True, exist_ok=True)
@@ -559,21 +559,88 @@ class Published(unittest.TestCase):
         registry = Fake({"a": there, "a-large": there | {"latest": b"bad"}}, parts)
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
             self.back(folder)
-            self.assertEqual((registry.newest("a")[0], published.go_back(registry)), (day, []))
+            self.assertEqual((registry.newest("a")[0], published.go_back(registry)), (day, {"move": [], "stuck": []}))
             self.back(folder, ("a", day, "why"), ("a-large", day, "why"))
             self.assertEqual(registry.newest("a"), ("2027-01-01", digest(index)))
             self.assertEqual(published.yesterday(registry, "slim"), b"the good file")
             self.assertEqual(published.free_label(registry, "slim", day), f"{day}.3")
-            self.assertEqual(published.go_back(registry), [{"image": "a-large", "label": "2027-01-01", "digest": digest(index)}])
+            self.assertEqual(published.go_back(registry), {"move": [{"image": "a-large", "label": "2027-01-01", "digest": digest(index)}], "stuck": []})
             registry.there["a-large"] = there | {"latest": index}
-            self.assertEqual(published.go_back(registry), [])
-            registry.there["a-large"] = {day: b"bad", "latest": b"bad"}
-            with self.assertRaisesRegex(SystemExit, "no image is left"):
-                published.go_back(registry)
+            self.assertEqual(published.go_back(registry), {"move": [], "stuck": []})
             for row in (("a", day), ("c", day, "why"), ("a", "latest", "why"), ("a", day, " ")):
                 self.back(folder, row)
                 with self.assertRaisesRegex(SystemExit, "taken-back.tsv"):
                     registry.newest("a")
+
+    def test_an_image_with_nothing_to_go_back_to_holds_up_no_other(self):
+        bad, good = {"2027-01-02": b"bad", "latest": b"bad"}, {"2027-01-01": b"good"}
+        every = {"none": "a", "ok": "a", "unsigned": "a", "silent": "a", "ok-2": "a"}
+        registry = Fake({"none": bad, "ok": bad | good, "unsigned": bad | {"2027-01-01.3": b"?"}, "ok-2": bad | good}, unsigned=["2027-01-01.3"]) # "silent" is not there
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)), mock.patch.object(published, "images", lambda side: every):
+            self.back(folder, *((image, "2027-01-02", "why") for image in every), images=every)
+            found = published.go_back(registry)
+        self.assertEqual([m["image"] for m in found["move"]], ["ok", "ok-2"])
+        self.assertEqual({s["image"]: re.search("no good image|not signed|404", s["why"])[0] for s in found["stuck"]}, {"none": "no good image", "unsigned": "not signed", "silent": "404"})
+
+    def test_a_bad_night_does_not_come_back_through_another_image(self):
+        """All images of a night have one file. So one line in the list passes over it, and over what started from it."""
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
+            git = lambda *args: subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t", *args], check=True, capture_output=True, text=True).stdout.strip()
+            def commit(*rows):
+                self.back(folder, *rows)
+                git("add", "-A")
+                git("commit", "-qm", "x", "--allow-empty")
+                return git("rev-parse", "HEAD")
+            git("init", "-q")
+            before, parts, there = commit(), {}, {"a": {}, "b": {}, "a-large": {}}
+            def publish(label, file, commit_, *images):
+                index, more, wanted = self.image(file, commit_)
+                parts.update(more)
+                for image in images:
+                    there[image] |= {label: index, f"versions-{label}": json.dumps({"layers": [{"digest": wanted}]}).encode()}
+            def start(side="slim"):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    return published.yesterday(Fake(there, parts), side)
+            publish("2027-01-01", b"good", before, "a", "b")
+            publish("2027-01-01", b"large", before, "a-large")
+            publish("2027-01-02", b"bad", before, "a", "b")
+            publish("2027-01-02", b"large 2", before, "a-large") # the same label, another night's file
+            self.assertEqual((start(), start("large")), (b"bad", b"large 2"))
+            row = ("a", "2027-01-02", "why")
+            commit(row)
+            self.assertEqual((start(), start("large")), (b"good", b"large 2"))
+            # A push and a night from the bad file, before anybody knew: each with a label of its own.
+            publish("2027-01-02.2", b"bad, after a push", before, "b")
+            publish("2027-01-03", b"bad, a night later", before, "a", "b")
+            self.assertEqual(start(), b"good")
+            # The first one made with the line in the list counts again, also once another line comes that is newer than it.
+            after = git("rev-parse", "HEAD")
+            publish("2027-01-04", b"repaired", after, "b")
+            self.assertEqual(start(), b"repaired")
+            commit(row, ("b", "2027-01-05", "why"))
+            publish("2027-01-05", b"bad again", after, "a", "b")
+            self.assertEqual(start(), b"repaired")
+            # And the other way round: a line for a loaded image changes nothing for the small ones.
+            commit(row, ("b", "2027-01-05", "why"), ("a-large", "2027-01-02", "why"), ("a-large", "2027-01-04", "why"))
+            self.assertEqual((start(), start("large")), (b"repaired", b"large"))
+
+    def test_a_file_of_the_other_side_brings_nothing_in(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = pathlib.Path(folder.name) / "repo"
+        for name, text in {"x-slim/image.env": f"FAMILY=ubuntu\nSNAPSHOT={OLD}\n", "x-loaded/image.env": f"FAMILY=ubuntu\nBASE=x-slim\nSNAPSHOT={OLD}\n"}.items():
+            (root / name).parent.mkdir(parents=True)
+            (root / name).write_text(text)
+        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t", "commit", "-qm", "x"]):
+            subprocess.run(["git", "-C", root, *args], check=True)
+        with mock.patch.object(bundle, "ROOT", root), mock.patch.object(versions, "ROOT", root):
+            old = {n: (root / n).read_bytes() for n in ("x-slim/image.env", "x-loaded/image.env")}
+            note = {"label": "2027-01-02", "epoch": 1798848000, "commit": bundle.git("rev-parse", "HEAD").decode().strip()}
+            (root.parent / "night.tar").write_bytes(bundle.packed({bundle.NOTE: json.dumps(note).encode(), **{n: d.replace(OLD.encode(), b"20261231T000000Z") for n, d in old.items()}}))
+            for side, ours in (("slim", "x-slim/image.env"), ("large", "x-loaded/image.env")):
+                versions.yesterdays(root.parent / "night.tar", side)
+                self.assertEqual({n for n, d in old.items() if (root / n).read_bytes() != d}, {ours})
+                bundle.git("checkout", "-q", ".")
 
     def test_more_labels_than_the_registry_gives_at_once(self):
         days = [f"2027-01-{d:02}" for d in range(1, 30)]

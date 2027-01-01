@@ -289,7 +289,8 @@ def yesterdays(path, side):
         image = (ROOT / name).parent
         while image != ROOT and not (image / "image.env").exists():
             image = image.parent
-        if pins if name.startswith(folders) else image != ROOT and unchanged(commit, name):
+        ours = image != ROOT and ("BASE" in settings(image)) == (side == "large") # a file of the other side brings nothing in here
+        if pins if name.startswith(folders) else ours and unchanged(commit, name):
             if why := bundle.why_not(name, data):
                 say(f"last night's {name} is not taken: {why}")
             else:
