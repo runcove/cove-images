@@ -1,5 +1,5 @@
-# Written by shared/rpm/lock.sh. The newest packages of 20261230T091458Z
-aa14b4673af6ebde638e372747fb7874f0c161fa1e9a71f481502a3bbd2e3123  7zip-26.06-1.fc44.x86_64.rpm  7zip-26.06-1.fc44.src.rpm
+# Written by shared/rpm/lock.sh. The newest packages of 20270101T075908Z
+26a6c07047f8f7fe4848649923a16662cb9598e03449682e4c9385f0b4742905  7zip-26.07-1.fc44.x86_64.rpm  7zip-26.07-1.fc44.src.rpm
 983b9f4d0dc685e10be53b62bc1d35c1a7cd083596e556c7553fd35fc890b9aa  Judy-1.0.5-42.fc44.x86_64.rpm  Judy-1.0.5-42.fc44.src.rpm
 a4336386c7b995b3ba3c602c343887c46cf547f290e17dd3b0b47ee855594f67  NetworkManager-1.56.1-3.fc44.x86_64.rpm  NetworkManager-1.56.1-3.fc44.src.rpm
 efff786c458bea2f75b59702532647ddfb99f20b0a7b19b5275fd1b9da63691a  NetworkManager-libnm-1.56.1-3.fc44.x86_64.rpm  NetworkManager-1.56.1-3.fc44.src.rpm
@@ -170,7 +170,7 @@ e71e9bb6308be5a693c69f4fac0460e58b5ed58b8fe164e162a6d959a9085f36  libfido2-1.16.
 b1731e96863e1f8a145e2052acf8a63091dc561354aef4c68251d69a221d6577  libfsverity-1.6-4.fc44.x86_64.rpm  fsverity-utils-1.6-4.fc44.src.rpm
 f758a0dca05c651a4309e3e607b554486f8eb6b223387d31c240cc9799992358  libgcc-16.2.1-3.fc44.x86_64.rpm  gcc-16.2.1-3.fc44.src.rpm
 9b34c995e8feab6f9623917ee907052aca214d33656015d506ae73a0c5c07ac5  libgcrypt-1.12.2-1.fc44.x86_64.rpm  libgcrypt-1.12.2-1.fc44.src.rpm
-e0ff92caf95a03392aaedfab955b81d2632370a611ff16deda2d822085ac5399  libgit2-1.9.7-1.fc44.x86_64.rpm  libgit2-1.9.7-1.fc44.src.rpm
+2462aba4128823125cf33dc1f3eb3202ee285c23da0c98f72514e18e4d785f60  libgit2-1.9.8-1.fc44.x86_64.rpm  libgit2-1.9.8-1.fc44.src.rpm
 39e0eb80271fea7f6fc54b3795438d09d1fc9a21fa4cb88498b084ba96b3b5af  libgomp-16.2.1-3.fc44.x86_64.rpm  gcc-16.2.1-3.fc44.src.rpm
 15d74f36f267a823f578697f5cac1ea5c7ebf0a765a6768d039f9b333447007d  libgpg-error-1.58-2.fc44.x86_64.rpm  libgpg-error-1.58-2.fc44.src.rpm
 a3a1cdee53ba598da0542de855fdac5c75ae3a45d41d9bdb7a6080f70fc98871  libibverbs-61.1^20260812git975bdaf-1.fc44.x86_64.rpm  rdma-core-61.1^20260812git975bdaf-1.fc44.src.rpm
@@ -474,7 +474,7 @@ f4b300a2d3d15dc79e2d5f3950855024cdd3b9aba0e2d156e71f2c75d40e8da7  xxhash-libs-0.
 96632b3a01e7a122a275d47f49c2c78c5c36737c8293bbd351e42f298d95f165  xz-5.8.2-2.fc44.x86_64.rpm  xz-5.8.2-2.fc44.src.rpm
 dfe774d950f79fd04deb36c3ff3863c6b8072a41ba578de1c20d33b8e2c2aa45  xz-libs-5.8.2-2.fc44.x86_64.rpm  xz-5.8.2-2.fc44.src.rpm
 e550e616341679754fbaf3a19d6a0b834b49b137ea3750cd4f0541939f7d9bf9  zchunk-libs-1.5.4-1.fc44.x86_64.rpm  zchunk-1.5.4-1.fc44.src.rpm
-53ee3cd7082b1a34e4901f13079b1840648113c809effb5b78e7725235a7d939  zlib-ng-compat-2.3.3-3.fc44.x86_64.rpm  zlib-ng-2.3.3-3.fc44.src.rpm
+5a29ec452d314f431856509842a265b3a629f1d00368197b82205f0d8724a614  zlib-ng-compat-2.3.3-4.fc44.x86_64.rpm  zlib-ng-2.3.3-4.fc44.src.rpm
 e8a6dfafefaf906414c6df1439097e57c28d76b6e913583c8335db8d0ce3aa19  zram-generator-1.2.1-5.fc44.x86_64.rpm  zram-generator-1.2.1-5.fc44.src.rpm
 4f4fd0d2eb9f722f61821b24ee73607004d8619c16c548ff4fab348c9e30597c  zsh-5.9-21.fc44.x86_64.rpm  zsh-5.9-21.fc44.src.rpm
 1b6e27cb2dc7ba2e9b13fb933a861f597071fe88ee9a2aa980c4e1a60e9fd36c  zstd-1.6.0-1.fc44.x86_64.rpm  zstd-1.6.0-1.fc44.src.rpm
