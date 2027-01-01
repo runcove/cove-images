@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A night's versions: what may move, what stays behind, and that the file can carry nothing else. No network."""
 import argparse
+import concurrent.futures
 import contextlib
 import importlib.util
 import io
@@ -10,6 +11,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -547,8 +549,8 @@ class Night(unittest.TestCase):
 class Fake(published.Registry):
     """A registry in memory: {image: {label: manifest or index}}, and the parts by their digest."""
 
-    def __init__(self, tags, parts=(), unsigned=()):
-        super().__init__("Owner")
+    def __init__(self, tags, parts=(), unsigned=(), keep=None):
+        super().__init__("Owner", keep)
         self.there, self.parts, self.unsigned = tags, dict(parts), unsigned
 
     def ask(self, image, path):
@@ -753,6 +755,32 @@ class Published(unittest.TestCase):
             self.assertEqual(look("bat", "9"), ([], []))
             found, silent = look("bat", "1.1.0", unsigned=["2027-01-02.2"])
             self.assertEqual((len(found), len(silent)), (2, 1))
+            # What was read once isn't asked for again, and a kept file that isn't what its name says doesn't count.
+            keep = pathlib.Path(folder, "kept")
+            keep.mkdir()
+            wanted = look("bat", "1.1.0", keep=keep)
+            kept = {p.name: p.read_bytes() for p in keep.iterdir()}
+            self.assertTrue(kept)
+            for n, d in kept.items():
+                self.assertEqual(digest(d), f"sha256:{n}")
+            with mock.patch.dict(parts, clear=True):
+                self.assertEqual(look("bat", "1.1.0", keep=keep), wanted)
+            for p in keep.iterdir():
+                p.write_bytes(b"{}")
+            self.assertEqual(look("bat", "1.1.0", keep=keep), wanted)
+            self.assertEqual(look("bat", "1.1.0", keep=keep / "missing"), wanted)
+
+    def test_questions_at_the_same_time(self):
+        """Each gets its own list to the end, though the registry gives it in pieces."""
+        there = {image: {f"{image}-{n}": b"" for n in range(40)} for image in "abcdefgh"}
+        meet = threading.Barrier(8, timeout=20)
+        class Together(Fake):
+            def ask(self, image, path):
+                data = super().ask(image, path)
+                meet.wait()
+                return data
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            self.assertEqual(list(pool.map(Together(there).tags, there)), [list(tags) for tags in there.values()])
 
     def test_more_labels_than_the_registry_gives_at_once(self):
         days = [f"2027-01-{d:02}" for d in range(1, 30)]
