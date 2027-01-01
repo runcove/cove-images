@@ -242,6 +242,17 @@ class AgentPins(unittest.TestCase):
             self.assertEqual(subprocess.run(["bash", STAGE / "valopts-check.sh", tool, file], input=good, capture_output=True, text=True, check=False).returncode, 1)
         self.assertIn('valopts-check.sh" "$name"', (STAGE / "check.sh").read_text())
 
+    def test_the_record(self):
+        """What published.py with looks through, and what not-these.tsv may name."""
+        for processor in pins.PROCESSORS:
+            found = {e["name"]: e for e in json.loads(subprocess.run([STAGE / "pins.py", "record", PINS, processor], check=True, capture_output=True, text=True).stdout)}
+            self.assertEqual({n: e["version"] for n, e in found.items()}, {n: p["version"] for n, p in REAL.items() if n != "firefox"} | {n: pins.versions(PINS)[n] for n in pins.NPM})
+            for name, e in found.items():
+                self.assertEqual(set(e), {"name", "version", "url", "sha512" if name in (*pins.NPM, "agent-browser") else "sha256"})
+        pack = (LARGE / "pack.sh").read_text()
+        self.assertIn('record "$HERE/pins/agents" "$(uname -m)"', pack)
+        self.assertIn('old["downloads"] + new + json.loads(agents)', pack)
+
     def test_no_version_stands_anywhere_else(self):
         """Otherwise a night that moves the pins leaves it behind. Two scripts say in a comment which version somebody looked at."""
         every = {p["version"] for p in REAL.values()} | set(pins.versions(PINS).values())

@@ -405,6 +405,18 @@ class Night(unittest.TestCase):
                 self.refuses("not-these.tsv", bundle.not_these)
                 self.refuses("not-these.tsv", bundle.why_not, "shared/slim/pins/mise.lock", b"x")
 
+    def test_the_agents_names_are_known(self):
+        folder = self.root / bundle.AGENTS
+        folder.mkdir(parents=True)
+        (folder / "pins.json").write_text(json.dumps({"goose": {"version": "1.61.1"}, "firefox": {"version": "162.0"}}))
+        (folder / "package.json").write_text(json.dumps({"dependencies": {p: "0.180.0" for p in bundle.agent_pins.NPM.values()}}))
+        self.not_these("goose\t1.62.0\tbad\ncodex\t0.180.0\tbad\n")
+        self.assertEqual(bundle.still_there([]), [["codex", "0.180.0", "bad"]])
+        self.assertEqual(bundle.still_there(["shared/large/pins", "shared/large/pins/arm64"]), [["codex", "0.180.0", "bad"]])
+        self.assertEqual(bundle.still_there(["shared/slim/pins"]), [])
+        self.not_these("gose\t1.62.0\tbad\n")
+        self.refuses("no tool and no image", bundle.not_these)
+
     def test_what_is_withdrawn_is_told_first(self):
         held = [{"tool": f"t{n}", "stays": "1", "refused": "2", "why": "no text"} for n in range(12)] + [{"tool": "gone", "stays": "2", "refused": "1", "why": "older\n::x", "withdrawn": True}]
         with mock.patch.dict(versions.os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(io.StringIO()) as said:

@@ -2,6 +2,7 @@
 """pins.py: the versions of the coding agents and of the first-call programs, from the one folder that names them.
 
 Usage: pins.py versions <pins>                      "<name> <version>" of each agent in the image
+       pins.py record <pins> <processor>            all of them for the image's record, as JSON
        pins.py file <pins> <name> <processor>       "<version> <address> <checksum>" of its file
        pins.py lock <pins>                          is each package of npm's lock file npm's own file of that name and version?
        pins.py fill <pins> <processor> <from> <to>  the first-call programs' files, with what the pins say put in
@@ -122,6 +123,16 @@ def file(folder, name, processor):
     return pin["version"], part["url"], part.get("sha256") or part["sha512"]
 
 
+def record(folder, processor):
+    """What went into the image, and what its first-call commands fetch. Firefox isn't here: it takes the current one."""
+    found, packages = [], json.loads((pathlib.Path(folder) / "package-lock.json").read_text())["packages"]
+    for name, version in versions(folder).items():
+        if name in NPM:
+            package = packages[f"node_modules/{NPM[name]}"]
+            found.append({"name": name, "version": version, "url": package["resolved"], "sha512": package["integrity"].removeprefix("sha512-")})
+    return found + [{"name": n, "version": p["version"], **p[processor]} for n, p in read(folder).items() if processor in p]
+
+
 def filled(folder, processor, texts):
     """{name: text} of the first-call files. For arm64, <from>/arm64/<name>.env ends the file: what differs there and is no pin."""
     pins, out = read(folder), {}
@@ -142,6 +153,8 @@ def main():
     match sys.argv[1:]:
         case ["versions", folder]:
             print("".join(f"{n} {v}\n" for n, v in versions(folder).items()), end="")
+        case ["record", folder, ("x86_64" | "aarch64") as processor]:
+            print(json.dumps(record(folder, processor)))
         case ["lock", folder]:
             lock(folder)
         case ["file", folder, name, ("x86_64" | "aarch64") as processor]:

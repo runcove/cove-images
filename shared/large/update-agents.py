@@ -78,15 +78,20 @@ def limit():
     return datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=COOLDOWN_HOURS)
 
 
-def choose(old, offered, asked, say, majors=True):
+def choose(name, old, offered, asked, say, majors=True):
     """The version to take out of {version: when it came out}: the one asked for, or the highest that is old enough.
     Without majors the first number has no meaning of its own."""
+    bad = not_these()
     offered = {v: t for v, t in offered.items() if re.fullmatch(agent_pins.VERSION, v)}
+    if why := bad.get((name, asked)):
+        raise Stays(f"not-these.tsv names {asked}: {why}")
     if asked:
         if asked not in offered:
             raise Stays(f"its maker offers no {asked}")
         return asked
-    ready = [v for v, t in offered.items() if when(t) <= limit() and number(v) >= number(old)]
+    if (name, "*") in bad:
+        return old
+    ready = [v for v, t in offered.items() if (name, v) not in bad and when(t) <= limit() and number(v) >= number(old)]
     if more := [v for v in ready if majors and number(v)[0] != number(old)[0]]:
         v = max(more, key=number)
         say(f"{v} is a new major version: read what changes, then ask for it by name and version")
@@ -95,6 +100,12 @@ def choose(old, offered, asked, say, majors=True):
 
 def address(name, processor, version):
     return agent_pins.ADDRESSES[name][agent_pins.PROCESSORS.index(processor)].replace("{}", version)
+
+
+def not_these():
+    """{(program, version or *): reason}: shared/night/not-these.tsv counts for a person's pull request too."""
+    lines = (HERE.parent / "night/not-these.tsv").read_text().splitlines()
+    return {tuple(row[:2]): row[2] for row in (line.split("\t") for line in lines if line and not line.startswith("#"))}
 
 
 def megabytes(size):
@@ -118,7 +129,7 @@ def from_github(name, pin, asked, say):
             offered[version], files[version] = max([r["published_at"]] + [a["updated_at"] for a in mine.values()]), mine
     if old not in offered and not offered:
         raise Stays(f"no release of {repo} has its two files")
-    version = choose(old, offered, asked, say, majors=repo != "JetBrains/junie") # whose numbers are 4171.6: a build
+    version = choose(name, old, offered, asked, say, majors=repo != "JetBrains/junie") # whose numbers are 4171.6: a build
     if version == old:
         return pin
     new = pin | {"version": version, "size": megabytes(files[version]["x86_64"]["size"])}
@@ -140,7 +151,7 @@ def npm_versions(name):
 
 def agent_browser(pin, asked, say):
     offered, entries = npm_versions("agent-browser")
-    version = choose(pin["version"], offered, asked, say)
+    version = choose("agent-browser", pin["version"], offered, asked, say)
     if version == pin["version"]:
         return pin
     file = {"url": address("agent-browser", "x86_64", version), "sha512": entries[version]["dist"]["integrity"].removeprefix("sha512-")}
@@ -150,7 +161,7 @@ def agent_browser(pin, asked, say):
 def claude(pin, asked, say, work):
     """npm says when a version came out; the files and the signed list of them are at Anthropic's."""
     offered, _ = npm_versions("@anthropic-ai/claude-code")
-    version = choose(pin["version"], offered, asked, say)
+    version = choose("claude", pin["version"], offered, asked, say)
     if version == pin["version"]:
         return pin
     env = (STAGE / "first-call/claude.env").read_text()
@@ -197,8 +208,10 @@ def chromium(pins, asked, say):
     out = {}
     for name in CHROMIUM:
         pin, version = pins[name], asked or named[name]
-        if version == pin["version"]:
+        if version == pin["version"] or not asked and (name, "*") in not_these():
             continue
+        if why := not_these().get((name, version)):
+            raise Stays(f"not-these.tsv names {version}: {why}")
         if not asked and number(version) < number(pin["version"]):
             raise Stays(f"Playwright {newest} names the older {version}")
         day = when(offered[newest])
@@ -233,7 +246,7 @@ def from_npm(names, asked, staged, work, say):
     wanted, held = {}, {}
     for name in names:
         try:
-            v = choose(have[name], npm_versions(agent_pins.NPM[name])[0], asked.get(name), lambda text, name=name: say(f"{name}: {text}"))
+            v = choose(name, have[name], npm_versions(agent_pins.NPM[name])[0], asked.get(name), lambda text, name=name: say(f"{name}: {text}"))
             if v != have[name]:
                 wanted[name] = v
         except (Stays, OSError, ValueError, LookupError) as e:

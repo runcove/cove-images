@@ -34,14 +34,15 @@ pins="$(python3 "$HERE/../night/bundle.py" pins large)"
 case "$(uname -m)" in
     x86_64) arch=amd64 lock="$HERE/pins/mise.lock" ;; aarch64) arch=arm64 lock="$HERE/pins/arm64/mise.lock" ;; *) die "x86_64 and aarch64 only" ;;
 esac
+agents="$(python3 -I "$HERE/stages/agents/pins.py" record "$HERE/pins/agents" "$(uname -m)")"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 start="$(sfdisk -J "$DISK/golden.raw" | python3 -c 'import json, sys; p = json.load(sys.stdin)["partitiontable"]["partitions"]; assert len(p) == 1, "one partition expected"; print(p[0]["start"] * 512)')"
 debugfs -R "dump /usr/share/doc/cove-box/packages.tsv $T/packages.tsv" "$DISK/golden.raw?offset=$start" 2> /dev/null
 [[ -s "$T/packages.tsv" ]] || die "the image has no list of its packages"
 python3 -I - "$BASEDIR/config.json" "$DISK" "$T/packages.tsv" "$lock" "$IMAGE" "$("${g[@]}" rev-parse HEAD)" \
-    "$BASE@$BASE_DIGEST" "$SNAPSHOT" "$arch" "$pins" "$versions" > "$DISK/sources.json" <<'P'
+    "$BASE@$BASE_DIGEST" "$SNAPSHOT" "$arch" "$pins" "$versions" "$agents" > "$DISK/sources.json" <<'P'
 import csv, hashlib, json, pathlib, sys, tomllib
-config, disk, packages, lock, recipe, commit, base, snapshot, arch, pins, versions = sys.argv[1:]
+config, disk, packages, lock, recipe, commit, base, snapshot, arch, pins, versions, agents = sys.argv[1:]
 key = "platforms.linux-" + {"amd64": "x64", "arm64": "arm64"}[arch]
 old, disk = json.loads(pathlib.Path(config).read_text())["sources"], pathlib.Path(disk)
 def sha(name):
@@ -55,7 +56,7 @@ with open(packages, newline="") as f:
 json.dump({"recipe": recipe, "recipe_commit": commit, "pins_sha256": pins, **({"versions_sha256": versions} if versions else {}), "base": base, "base_recipe_commit": old["recipe_commit"], "archive_snapshot": snapshot,
            "agent_version": old["agent_version"], "agent_sha256": old["agent_sha256"], "kernel": old["kernel"],
            "kernel_sha256": sha("vmlinuz"), "initrd_sha256": sha("initrd.img"), "rootfs_sha256": sha("golden.raw"),
-           "downloads": old["downloads"] + new, "packages": rows}, sys.stdout)
+           "downloads": old["downloads"] + new + json.loads(agents), "packages": rows}, sys.stdout)
 P
 digest="$(python3 "$HERE/../tools/pack.py" --image "$DISK" --out "$OUT" --arch "$arch" --name "$IMAGE_NAME" --version "$label" --os-version "$OS_VERSION" \
     --description "$IMAGE_DESCRIPTION" --licences "$IMAGE_LICENCES" --source "$IMAGE_SOURCE" --created "$created")"

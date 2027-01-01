@@ -126,6 +126,18 @@ class UpdateAgents(unittest.TestCase):
         self.assertIn("no release", self.update(crush="")[1]["crush"])
         self.assertEqual(self.checked, [])
 
+    def test_a_version_that_nobody_should_take(self):
+        old = REAL["crush"]["version"]
+        new, newer = raised(old), raised(old, by=2)
+        self.releases("crush", *(self.release("crush", v) for v in (old, new, newer)))
+        with mock.patch.object(agents, "not_these", lambda: {("crush", newer): "bad", ("bat", new): "x"}):
+            self.assertEqual(self.update(crush="")[0]["crush"]["version"], new)
+            self.assertIn("not-these.tsv names", self.update(crush=newer)[1]["crush"])
+        with mock.patch.object(agents, "not_these", lambda: {("crush", "*"): "wait"}):
+            self.assertEqual(self.update(crush="")[0]["crush"]["version"], new) # where it is by now
+            self.assertEqual(self.update(crush=newer)[0]["crush"]["version"], newer)
+        self.assertEqual(agents.not_these(), {})
+
     def test_junies_first_number_is_a_build(self):
         new = raised(REAL["junie"]["version"], 0)
         self.releases("junie", self.release("junie", new, tag=""), self.release("junie", REAL["junie"]["version"], tag=""))
