@@ -142,7 +142,9 @@ class Workflows(unittest.TestCase):
         # A pull request, a person, or publish-large.yml. Only for the last one, after a push or a night, the image is kept.
         self.assertEqual(set(flow[True]), {"pull_request", "workflow_dispatch", "workflow_call"})
         for step in flow["jobs"]["build"]["steps"]:
-            if "upload-artifact" in step.get("uses", "") or step.get("id") == "result":
+            if step.get("name") in ("List its files, to compare two builds", "Keep the list"):
+                self.assertEqual(step["if"], """contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)""")
+            elif "upload-artifact" in step.get("uses", "") or step.get("id") == "result":
                 self.assertEqual(step["if"], """contains(fromJSON('["push", "workflow_run"]'), github.event_name)""")
         self.assertEqual(flow[True]["workflow_dispatch"]["inputs"]["image"]["options"], LARGE)
         text = (ROOT / ".github/workflows/build-large.yml").read_text()
@@ -181,6 +183,14 @@ class Workflows(unittest.TestCase):
             leaves = [n for n, s in enumerate(steps) if "upload-artifact" in s.get("uses", "") or "cache/save" in s.get("uses", "") or s.get("id") == "result"]
             self.assertTrue(leaves and at < min(leaves), name)
         self.assertIn(f"--hostname {FLOWS['build-large']['jobs']['build']['env']['BUILD_CONTAINER']} ", (ROOT / "shared/large/layer.sh").read_text())
+
+    def test_updates_are_tried_in_a_vm(self):
+        """The start test has no network, so this step is the only one that sees a package manager at work."""
+        for name in ("build", "build-large"):
+            [step] = [s for s in FLOWS[name]["jobs"]["build"]["steps"] if "boot-test.sh --updates" in s.get("run", "")]
+            self.assertNotIn("continue-on-error", step)
+            self.assertNotIn("--network none", step["run"])
+            self.assertEqual(step.get("if", "env.TYPE != 'arm64'"), "env.TYPE != 'arm64'")
 
     def test_who_can_start_what(self):
         """Never workflow_call: any repository could then sign with these files' names."""

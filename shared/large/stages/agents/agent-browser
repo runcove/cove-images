@@ -1,6 +1,6 @@
 #!/bin/sh
 # agent-browser with the browser that first-call fetches. As root the browser runs as cove-browser, with its sandbox.
-real=/usr/local/lib/agent-browser/0.41.1/bin/agent-browser lib=/usr/local/libexec/cove
+real=/usr/local/lib/agent-browser/bin/agent-browser lib=/usr/local/libexec/cove
 case ${1:-} in
   '' | --version | -V | --help | -h | help | skills) exec "$real" "$@" ;;
   install | upgrade) echo "agent-browser: a new image brings a new version, and the browser comes by itself" >&2; exit 1 ;;

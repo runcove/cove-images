@@ -19,4 +19,6 @@ for who in real root; do
     done
 done
 v="$(basename "$(find "$SHARED/firefox" -mindepth 1 -maxdepth 1 -type d)")"
-[[ "$(printf '162.0\n%s\n' "$v" | sort -V | head -1)" = 162.0 ]] || fail "Firefox $v is below 162.0"
+# shellcheck source=/dev/null
+lowest="$(. "$F/pins/firefox.env"; echo "$VERSION")"
+[[ -n "$lowest" && "$(printf '%s\n' "$lowest" "$v" | sort -V | head -1)" = "$lowest" ]] || fail "Firefox $v is below $lowest"

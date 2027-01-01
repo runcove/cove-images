@@ -239,6 +239,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `shared/mkosi.conf`, `mkosi.extra/`, `mkosi.postinst.chroot`, `mkosi.finalize` | configuration, on top of the packages |
 | `shared/seal/` | the last steps: sshd's configuration, no keys, nothing of whoever built it |
 | `shared/tools/image-check.py` | reads the finished disk and refuses one with a key, a password, a login besides root or a changed console |
+| `shared/tools/file-times.py` | gives what a build made a time from its content, so the same file looks the same in every image, and a changed one doesn't. What comes out of a package keeps the package's time |
 | `shared/tools/disk-check.py` | searches the finished disk of every image, block by block, for keys, traces of the build, what each VM must have of its own, and files that differ from their packages. The builds stop at a find that `shared/disk-check.tsv` or, for the loaded images, `shared/large/disk-check.tsv` doesn't name with its reason. It also runs by hand on a published disk: `shared/tools/disk-check.py --image <image> golden.raw` |
 | `<image>/apparmor-features` | what the image's kernel offers AppArmor, so its profiles are compiled during the build. After a kernel change, start a VM and copy `/var/cache/apparmor/*/.features` when it differs |
 | `<image>/image.env` | what the shared scripts need to know about the image: its name, which is also the folder's, its system, its kernel package, and the description, licences and source that a registry shows |
@@ -295,7 +296,7 @@ Mac starts nothing else. Debian 12's has the console's driver as a module, so it
 
 The loaded images are prepared for it, and none is built yet: that needs a published slim image with an arm64 half, and arm64
 files of the desktop's viewer. What their stages fetch for arm64 stands in `shared/large/pins/arm64/`,
-`shared/large/pins/agents/arm64/` and `shared/large/stages/agents/first-call/arm64/`, in the same versions as for x86-64.
+`shared/large/pins/agents/arm64/` and, beside x86-64's, in `shared/large/pins/agents/pins.json`, in the same versions as for x86-64.
 
 **Its start test is emulated.** GitHub's ARM machines may offer no virtualization, so the image is started on a processor that
 qemu imitates, on Linux. The log says so, and says it too if the machine had the real one. No build starts the image on a Mac.

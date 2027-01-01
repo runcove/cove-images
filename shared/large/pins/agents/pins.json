@@ -1,0 +1,113 @@
+{
+ "goose": {
+  "version": "1.61.1",
+  "x86_64": {
+   "url": "https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-x86_64-unknown-linux-gnu.tar.bz2",
+   "sha256": "34cd9a484a15564d3f462843359d24e4964ae328be3625024003d29f318e586c"
+  },
+  "aarch64": {
+   "url": "https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-aarch64-unknown-linux-gnu.tar.bz2",
+   "sha256": "57a5480c7d71c49fb1e1153bb24f08511c2b58cb467babd7659b7020967a4067"
+  }
+ },
+ "agent-desktop": {
+  "version": "1.2.0",
+  "x86_64": {
+   "url": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.2.0/agent-desktop-v1.2.0-x86_64-unknown-linux-gnu.tar.gz",
+   "sha256": "591ae7f4a38479dc045df97e27447c0c8b530441730ab6b990e27c813162af44"
+  },
+  "aarch64": {
+   "url": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.2.0/agent-desktop-v1.2.0-aarch64-unknown-linux-gnu.tar.gz",
+   "sha256": "68e8ebbb4f80e44485d2f1cf972943a38ee43108e2e0ce56bdfa641fd1599f68"
+  }
+ },
+ "agent-browser": {
+  "version": "0.41.1",
+  "x86_64": {
+   "url": "https://registry.npmjs.org/agent-browser/-/agent-browser-0.41.1.tgz",
+   "sha512": "9DhCeIhcpxu3Mj+f25Bolk6N+BT5SpOttRSZw0Ytz5MZ8zpKeVp2bv9Zxo1gajlvZE3l//rOoiRdq+qTYHBg1Q=="
+  },
+  "aarch64": {
+   "url": "https://registry.npmjs.org/agent-browser/-/agent-browser-0.41.1.tgz",
+   "sha512": "9DhCeIhcpxu3Mj+f25Bolk6N+BT5SpOttRSZw0Ytz5MZ8zpKeVp2bv9Zxo1gajlvZE3l//rOoiRdq+qTYHBg1Q=="
+  }
+ },
+ "claude": {
+  "version": "2.1.352",
+  "size": "about 305 MB",
+  "x86_64": {
+   "url": "https://downloads.claude.ai/claude-code-releases/2.1.352/linux-x64/claude",
+   "sha256": "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa"
+  },
+  "aarch64": {
+   "url": "https://downloads.claude.ai/claude-code-releases/2.1.352/linux-arm64/claude",
+   "sha256": "c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588"
+  }
+ },
+ "chromium": {
+  "version": "161.0.8219.4",
+  "size": "218 MB",
+  "date": "15 December 2026",
+  "x86_64": {
+   "url": "https://cdn.playwright.dev/chrome-for-testing-public/161.0.8219.4/linux64/chrome-linux64.zip",
+   "sha256": "bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859"
+  },
+  "aarch64": {
+   "url": "https://cdn.playwright.dev/chrome-for-testing-public/161.0.8219.4/linux-arm64/chrome-linux-arm64.zip",
+   "sha256": "bf01cb7c4e50570e919d53017cd5f546c65879fe7c68ff84698ef836b2944174"
+  }
+ },
+ "chromium-headless-shell": {
+  "version": "161.0.8219.4",
+  "size": "138 MB",
+  "date": "15 December 2026",
+  "x86_64": {
+   "url": "https://cdn.playwright.dev/chrome-for-testing-public/161.0.8219.4/linux64/chrome-headless-shell-linux64.zip",
+   "sha256": "5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430"
+  },
+  "aarch64": {
+   "url": "https://cdn.playwright.dev/chrome-for-testing-public/161.0.8219.4/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+   "sha256": "92677b97e77ff53aea4b4711b03521179adb880d199b90ba0b838e17273ec5e9"
+  }
+ },
+ "crush": {
+  "version": "1.2.1",
+  "size": "32 MB",
+  "x86_64": {
+   "url": "https://github.com/charmbracelet/crush/releases/download/v1.2.1/crush_1.2.1_Linux_x86_64.tar.gz",
+   "sha256": "08ce8cb885c354d0a6585b48e6cfc188229b192efe31547581cd55a3827908f3"
+  },
+  "aarch64": {
+   "url": "https://github.com/charmbracelet/crush/releases/download/v1.2.1/crush_1.2.1_Linux_arm64.tar.gz",
+   "sha256": "988af6b6c4919405dd599a90b8c7abe51bfc1466cb4cc2fa5589dc43d1055207"
+  }
+ },
+ "firefox": {
+  "version": "162.0",
+  "size": "about 90 MB"
+ },
+ "junie": {
+  "version": "4171.6",
+  "size": "127 MB",
+  "x86_64": {
+   "url": "https://github.com/JetBrains/junie/releases/download/4171.6/junie-release-4171.6-linux-amd64.zip",
+   "sha256": "57b15c990a9f7f350e40ff1d1967fbd3470ea6f966e4296a11eda511c298ea52"
+  },
+  "aarch64": {
+   "url": "https://github.com/JetBrains/junie/releases/download/4171.6/junie-release-4171.6-linux-aarch64.zip",
+   "sha256": "80e862327d687801c3234da775f09858229cb80228c2da2e69f21e706eb61cf3"
+  }
+ },
+ "opencode": {
+  "version": "1.19.6",
+  "size": "80 MB",
+  "x86_64": {
+   "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-linux-x64-baseline.tar.gz",
+   "sha256": "8443113b3f3dfebf8b0fa91c4377e5519a62b9231732d9344a5df001e4a852b3"
+  },
+  "aarch64": {
+   "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-linux-arm64.tar.gz",
+   "sha256": "5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac"
+  }
+ }
+}

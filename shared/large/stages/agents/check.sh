@@ -2,21 +2,15 @@
 # Every agent in the image says its pinned version, to root and to an ordinary user, and none of the others is here.
 set -euo pipefail
 user=agents-check; useradd --create-home "$user"; trap 'pkill -KILL -u "$user" || true; userdel -r "$user" 2>/dev/null' EXIT
-while read -r name version; do
+for name in codex gemini goose pi agent-browser agent-desktop claude; do
+    version="$(sed -n "s/^$name //p" /usr/share/doc/cove-agents/versions.txt)"
+    [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "versions.txt says no version of $name" >&2; exit 1; }
     for who in root "$user"; do
         out="$(cd / && timeout 120 runuser -u "$who" -- env -i HOME="$(getent passwd "$who" | cut -d: -f6)" PATH=/usr/local/bin:/usr/bin:/bin "$name" --version 2>&1 < /dev/null)" || { echo "$name as $who: $out" >&2; exit 1; }
         grep -qwF "$version" <<< "$out" || { echo "$name as $who says $out, not $version" >&2; exit 1; }
     done
     echo "$name $version"
-done <<'V'
-codex 0.180.0
-gemini 0.74.1
-goose 1.61.1
-pi 1.12.0
-agent-browser 0.41.1
-agent-desktop 1.2.0
-claude 2.1.352
-V
+done
 for name in claude junie crush opencode chromium chromium-headless-shell firefox; do
     [[ "$(readlink -e "/usr/local/bin/$name")" = /usr/local/libexec/cove/first-call/first-call ]] || { echo "$name is not the first-call command" >&2; exit 1; }
 done

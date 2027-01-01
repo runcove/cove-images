@@ -74,18 +74,20 @@ if [[ -d "$IMAGE/mkosi.sandbox" ]] && other="$(grep -rh '^URIs:' "$IMAGE/mkosi.s
     die "mkosi.sandbox in $NAME has a source that is not the archive of $snapshot: $other"
 fi
 
-# File times come from the night's versions or else the commit, unless given.
+# The image's date comes from the night's versions or else the commit, unless given.
 versions="" epoch="" night=""
 if [[ -n "$VERSIONS" ]]; then
     said="$(python3 "$HERE/night/bundle.py" check "$VERSIONS")" || die "this checkout is not the commit with $VERSIONS"
     read -r versions epoch night <<< "$said"
 fi
 g=(git -c safe.directory="*" -C "$HERE")
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-${epoch:-$("${g[@]}" log -1 --format=%ct)}}"
-day="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%d)"
+created="${SOURCE_DATE_EPOCH:-${epoch:-$("${g[@]}" log -1 --format=%ct)}}"
+day="$(date -u -d "@$created" +%Y-%m-%d)"
+# What the build makes has nothing of that date: for mkosi it is the moment the packages are from, and tools/file-times.py gives its files their time.
+SOURCE_DATE_EPOCH="$(date -u -d "${snapshot:0:8} ${snapshot:9:2}:${snapshot:11:2}:${snapshot:13:2}" +%s)"; export SOURCE_DATE_EPOCH
 commit="$("${g[@]}" rev-parse HEAD)"
 # The label: the day, and from the second commit of main on that day also a number: 2027-01-31.2
-number="$("${g[@]}" log --first-parent --format=%ct | awk -v d="$((SOURCE_DATE_EPOCH / 86400))" 'int($1 / 86400) == d { n++ } END { print n + 0 }')"
+number="$("${g[@]}" log --first-parent --format=%ct | awk -v d="$((created / 86400))" 'int($1 / 86400) == d { n++ } END { print n + 0 }')"
 label="$day"; [[ "$number" -le 1 ]] || label+=".$number"
 if [[ -n "$VERSIONS" ]]; then label="$night"
 elif [[ -n "$("${g[@]}" status --porcelain -- "$HERE" "$IMAGE")" ]]; then commit+="+changes"; fi
@@ -119,9 +121,11 @@ install -m 0644 "$NOTICES"/{NOTICE,LICENSE,THIRD-PARTY-NOTICES} "$STATE/in/notic
 "${in_ns[@]}" mkosi -C "$IMAGE" --output-directory="$OUT" \
     --cache-directory="$STATE/cache" --package-cache-directory="$STATE/pkgcache" \
     --workspace-directory="$STATE/ws" --build-sources="$STATE/in/notices:notices" \
-    --environment="COVE_VERSION=$COVE_VERSION" --environment="COVE_BUILD_DATE=$day" \
+    --environment="COVE_VERSION=$COVE_VERSION" --environment="COVE_BUILD_DATE=$day" --environment="COVE_SNAPSHOT=$snapshot" \
     --extra-tree="$STATE/in/cove-agent:/usr/local/bin/cove-agent" "${MKOSI[@]}" "${EXTRA[@]}" "${force[@]}" build
 echo "$inputs" > "$STATE/inputs"
+
+python3 -I "$HERE/tools/file-times.py" disk "$OUT/$IMG.raw" "$snapshot"
 
 # The disk as it will ship, whatever put it together: no key, no password, no other login.
 [[ "$FAMILY" == redhat ]] && lists="$IMAGE/$RPM_LOCK" || lists="$(echo "$STATE"/cache/*.metadata.cache/lib/apt/lists)"
@@ -148,5 +152,5 @@ log "image: $G"; ls -ls "$G"
 rm -rf "$STATE/layout"
 python3 "$HERE/tools/pack.py" --image "$G" --out "$STATE/layout" --arch "$ARCH" --name "$IMAGE_NAME" --version "$label" --os-version "$OS_VERSION" \
     --description "$IMAGE_DESCRIPTION" --licences "$IMAGE_LICENCES" --source "$IMAGE_SOURCE" \
-    --created "$SOURCE_DATE_EPOCH" > "$STATE/digest"
+    --created "$created" > "$STATE/digest"
 log "layout, unsigned: $STATE/layout $(cat "$STATE/digest")"
