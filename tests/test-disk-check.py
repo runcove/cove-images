@@ -82,6 +82,7 @@ class DiskCheck(unittest.TestCase):
         self.tree = self.tmp / "tree"
         self.packages = {"/usr/bin/tool": "a program\n", "/lib/tool/part": "a part of it\n"}
         self.conffiles = {"/etc/tool.conf": "a setting\n"}
+        self.others = {}
         self.initrd = {"init": "start"}
         self.machine = {"/etc/passwd": "root:x:0:0:root:/root:/bin/bash\n", "/etc/shadow": "root:*:1::::::\n", "/etc/machine-id": ""}
         self.lines = []
@@ -101,7 +102,8 @@ class DiskCheck(unittest.TestCase):
         md5 = {p: hashlib.md5(t.encode()).hexdigest() for p, t in {**self.packages, **self.conffiles}.items()}
         self.write("/var/lib/dpkg/info/tool:amd64.list", "".join(f"{p}\n" for p in ("/.", "/usr", "/usr/bin", *self.machine, *md5)))
         self.write("/var/lib/dpkg/info/tool:amd64.md5sums", "".join(f"{md5[p]}  {p[1:]}\n" for p in self.packages))
-        self.write("/var/lib/dpkg/status", "Package: tool\nConffiles:\n" + "".join(f" {p} {md5[p]}\n" for p in self.conffiles)
+        self.write("/var/lib/dpkg/status", "".join(f"Package: {p}\nStatus: {s}\n\n" for p, s in self.others.items())
+                   + "Package: tool\nStatus: install ok installed\nConffiles:\n" + "".join(f" {p} {md5[p]}\n" for p in self.conffiles)
                    + " /etc/gone.conf 0 obsolete\nDescription: x\n")
         if not (self.tree / "var/lib/dpkg/diversions").exists():
             self.write("/var/lib/dpkg/diversions", "")
@@ -276,7 +278,13 @@ class DiskCheck(unittest.TestCase):
         self.write("/var/lib/dpkg/info/other.list", "/usr/bin/tool\n")
         self.write("/var/lib/dpkg/info/other.md5sums", hashlib.md5(b"of the other package\n").hexdigest() + "  usr/bin/tool\n")
         self.write("/var/lib/dpkg/diversions", "/usr/bin/tool\n/usr/bin/tool.real\nother\n")
+        self.others = {"other": "install ok installed"}
         self.allowed()
+        moved = "dpkg-divert moved a file, and not for a package that is installed: '/usr/bin/tool /usr/bin/tool.real'"
+        for others in ({}, {"another": "install ok installed"}, {"other": "deinstall ok config-files"}, {"other": "install ok half-installed"}):
+            self.others = others
+            self.refused(moved)
+        self.allowed(("moved", "*", "/usr/bin/tool /usr/bin/tool.real", "x"))
 
     def test_a_diverted_configuration_file(self):
         """As the recipe moves PackageKit's file for apt: not for another package, but for the machine, which dpkg writes as ":"."""
@@ -290,7 +298,7 @@ class DiskCheck(unittest.TestCase):
         self.refused("'/etc/tool.conf.off' is missing, a package brought it")
 
     def test_a_diversion_that_no_line_names(self):
-        moved = "dpkg-divert moved a file, and not for a package: '/etc/tool.conf /etc/elsewhere'"
+        moved = "dpkg-divert moved a file, and not for a package that is installed: '/etc/tool.conf /etc/elsewhere'"
         (self.tree / "etc/tool.conf").rename(self.tree / "etc/elsewhere")
         self.write("/var/lib/dpkg/diversions", "/etc/tool.conf\n/etc/elsewhere\n:\n")
         self.refused(moved)

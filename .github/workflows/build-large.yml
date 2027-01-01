@@ -276,6 +276,7 @@ jobs:
           "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/every.yaml" \
             --config "$RUNNER_TEMP/large.yaml" \
             --only-fixed -o json > "$RUNNER_TEMP/findings.json"
+          python3 shared/night/exceptions.py --unused "$IMAGE" "$RUNNER_TEMP/findings.json" .grype.yaml shared/large/grype.yaml
           python3 .github/large/judge-findings.py "$STATE/tree" "$RUNNER_TEMP/findings.json"
       - name: Look up Debian's kernel, and whether grype knows the others
         timeout-minutes: 5

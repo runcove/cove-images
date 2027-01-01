@@ -50,7 +50,33 @@ if [ "$updates" = yes ]; then
         want "apt fetches the archive's lists" yes "$(thrice fetch >&2 && grep -H -m1 ^Date: /var/lib/apt/lists/*Release >&2 && echo yes || echo no)"
         want "apt can plan an upgrade from them" yes "$(apt-get -s dist-upgrade >/dev/null && echo yes || echo no)"
     else
-        want "dnf fetches the archive's lists" yes "$(thrice dnf -y --refresh makecache >&2 && echo yes || echo no)"
+        # Rocky: dnf asks one server of the distribution's which mirrors there are, and stands still when that one is down. That is no fault
+        # of the image. Then, and only then, its own files are used the way they say themselves: without the list, with the address they
+        # name. The packages' signatures and https stay as they are. Only this VM's files change, not the image's.
+        repos=/etc/yum.repos.d
+        list_is_down() { # yes only if an address that the image names is Rocky's own, and no answer comes from it or a server's error (5xx)
+            # Three times: a server in trouble gives a good answer now and then.
+            for repo in baseos appstream baseos appstream baseos appstream; do
+                url="$(sed -nE "/^\[$repo\]/,/^\$/s/^(metalink|mirrorlist)=//p" "$repos/rocky.repo" | sed -e "s/[$]basearch/$(uname -m)/" \
+                    -e "s/[$]releasever/$(rpm -E %rhel)/" -e "s/[$]rltype/$(cat /etc/dnf/vars/rltype)/")"
+                case "$url" in https://mirrors.rockylinux.org/*) ;; *) echo "$repo: no list of Rocky's: '$url'"; return 1 ;; esac
+                code="$(curl -s -o /dev/null -m 30 -w '%{http_code}' "$url")"; rc=$?
+                echo "$url: curl ended with $rc, answer $code"
+                case "$rc $code" in "7 "* | "28 "* | "0 5"??) return 0 ;; esac
+            done
+            return 1
+        }
+        second_source() {
+            sed -i -E 's/^(metalink|mirrorlist)=/#&/; s/^#(baseurl=https:\/\/dl\.rockylinux\.org\/)/\1/' "$repos"/rocky*.repo
+        }
+        lists() { timeout 150 dnf -y --refresh makecache; }
+        fetched=no
+        if thrice lists >&2; then fetched=yes
+        elif list_is_down >&2 && second_source && lists >&2; then
+            echo "check NOTE: Rocky's server with the list of mirrors is down; the lists came from dl.rockylinux.org, the address in the image's own files"
+            fetched=yes
+        fi
+        want "dnf fetches the archive's lists" yes "$fetched"
         # 100: there are updates. -C: from what it has just fetched, without asking again.
         dnf -y -C check-update >/dev/null; code=$?
         want "dnf takes them" yes "$([ "$code" = 0 ] || [ "$code" = 100 ] && echo yes || echo "no, it ended with $code")"

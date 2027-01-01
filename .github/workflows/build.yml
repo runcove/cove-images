@@ -92,6 +92,7 @@ jobs:
           python3 tests/test-arm64.py
           tests/test-image-check.sh
           tests/test-few-programs.sh
+          tests/test-second-source.sh
           tests/test-sandbox-variable.sh
           tests/test-base-lacks.sh
           python3 tests/test-both-families.py
@@ -283,7 +284,9 @@ jobs:
           # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
           # One whose day has come doesn't count any more.
           python3 shared/night/exceptions.py .grype.yaml "$RUNNER_TEMP/exceptions.yaml"
-          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high -o table
+          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high \
+            -o table -o "json=$RUNNER_TEMP/findings.json"
+          python3 shared/night/exceptions.py --unused "$IMAGE" "$RUNNER_TEMP/findings.json" .grype.yaml
       - name: Look up Debian's kernel, and whether grype knows the others
         run: .github/scan-kernel.sh "$RUNNER_TEMP/bin/grype" "$STATE/tree"
       - name: Scan for secrets
@@ -470,7 +473,9 @@ jobs:
           # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
           # One whose day has come doesn't count any more.
           python3 shared/night/exceptions.py .grype.yaml "$RUNNER_TEMP/exceptions.yaml"
-          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high -o table
+          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high \
+            -o table -o "json=$RUNNER_TEMP/findings.json"
+          python3 shared/night/exceptions.py --unused "$IMAGE" "$RUNNER_TEMP/findings.json" .grype.yaml
       - name: Look up Debian's kernel, and whether grype knows the others
         run: .github/scan-kernel.sh "$RUNNER_TEMP/bin/grype" "$STATE/tree"
       - name: Scan for secrets
