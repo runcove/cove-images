@@ -81,6 +81,7 @@ want "sshd, signing in by GSSAPI" "gssapiauthentication no" "$(/usr/sbin/sshd -T
 want "resolvers of a VM that is given none" "1.1.1.1 1.0.0.1 " "$(awk '$1 == "nameserver" {print $2}' /etc/resolv.conf | tr '\n' ' ')"
 want "the file cove's container builds need" "root:root 644" "$(stat -c '%U:%G %a' /etc/ssh/sshd_config.d/00-cove-hardening.conf)"
 if [ $ssh = ssh ]; then
+    want "calls of apt to the masked PackageKit" 0 "$(apt-config dump | grep -c org.freedesktop.PackageKit)"
     want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"
     # The image brings them compiled. One that AppArmor takes for older than its source is compiled anew and written there.
     compiled="$(find /var/cache/apparmor -type f ! -name .features | wc -l)"

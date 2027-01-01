@@ -67,6 +67,13 @@ locale-gen >/dev/null
 update-locale LANG=en_US.UTF-8
 fi
 
+# --- apt ---------------------------------------------------------------------------------
+# PackageKit comes with add-apt-repository on Ubuntu, and its service is masked. This file has apt tell it of every change,
+# so each one ended in "Error: ... Unit packagekit.service is masked". Moved and not deleted: dpkg then renews it in its new
+# place, and never stops an upgrade to ask about it.
+hook=/etc/apt/apt.conf.d/20packagekit
+[[ ! -e $hook ]] || dpkg-divert --quiet --local --rename --divert /etc/apt/20packagekit.off --add $hook
+
 # --- accounts ----------------------------------------------------------------------------
 passwd -l root >/dev/null
 # There is no other login: cove adds the user's key for root when it makes a VM.
