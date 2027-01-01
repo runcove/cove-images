@@ -101,7 +101,7 @@ die() { echo "$tool: $*" >&2; exit 1; }
 # The options of each tool that take a separate value, from its pinned --help (0.41.1 /
 # 1.2.0). The subcommand finder below skips such an option's value so a value after it (a URL
 # after --proxy, a selector after -w) is not mistaken for the command. An image-build check
-# (provision-*.yml, via desktop-valopts-check.sh) refuses to build if a tool's --help gains a
+# (check.sh, via valopts-check.sh) refuses to build if a tool's --help gains a
 # value-option not listed here, so a new version cannot drift past this. Over-listing (a
 # subcommand option appears here too) is harmless: these matter only before the subcommand.
 case $tool in

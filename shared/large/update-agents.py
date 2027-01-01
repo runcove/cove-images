@@ -378,7 +378,7 @@ def main():
     if scripts:
         print(f"LOOK: these npm packages have an install script now. It doesn't run, so do they work without it? {', '.join(scripts)}")
     if {"agent-browser", "agent-desktop"} & set(moved):
-        print("LOOK: stages/agents/desktop-step-in and browser-run know this tool's options and settings by heart. Compare its new --help with them.")
+        print("LOOK: stages/agents/browser-run knows this tool's settings by heart. The image's build stops only at an option with a value that desktop-step-in doesn't know.")
     if not moved:
         print("nothing moves")
     if texts and set(moved) & {"codex", "gemini", "pi", "goose", "agent-browser", "agent-desktop"}:

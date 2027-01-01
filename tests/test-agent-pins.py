@@ -227,6 +227,21 @@ class AgentPins(unittest.TestCase):
             code, through, _ = run(f"{self.tmp}/{name}")
             self.assertEqual((code, through), (1, False))
 
+    def test_the_options_that_desktop_step_in_knows(self):
+        """valopts-check.sh reads a tool's --help: a new option with a value would be taken for the command."""
+        step_in = STAGE / "desktop-step-in"
+        good = ("  -d, --depth <n>   Limit\n  --profile <name|path>  Chrome\n  --restore [name]  Auto\n  --session <name>  One\n  --json   Plain\n"
+                "      --frame <frame-id>, --detach, and --timeout <ms>\n  find [<text>] [--tags <t>]\n  -p, --provider <name>  Its maker\n")
+        for text, why in ((good, None), (good + "  --fresh <path>   New\n", "--fresh"), (good + "  -x, --tags <t>   Known, and -x is not\n", "-x"), (good + "  --fresh [name]   New\n", "--fresh"),
+                          (good + "  look [--fresh <path>]\n", "--fresh"), (good + "  --fresh=<path>\n", "--fresh"), ("", "nothing can be read"), ("error: no display\n", "nothing can be read")):
+            with self.subTest(text[-40:]):
+                done = subprocess.run(["bash", STAGE / "valopts-check.sh", "agent-browser", step_in], input=text, capture_output=True, text=True, check=False)
+                self.assertEqual(done.returncode, 1 if why else 0, done.stderr)
+                self.assertIn(why or "", done.stderr)
+        for tool, file in (("agent-browser", STAGE / "sudoers"), ("other", step_in)):
+            self.assertEqual(subprocess.run(["bash", STAGE / "valopts-check.sh", tool, file], input=good, capture_output=True, text=True, check=False).returncode, 1)
+        self.assertIn('valopts-check.sh" "$name"', (STAGE / "check.sh").read_text())
+
     def test_no_version_stands_anywhere_else(self):
         """Otherwise a night that moves the pins leaves it behind. Two scripts say in a comment which version somebody looked at."""
         every = {p["version"] for p in REAL.values()} | set(pins.versions(PINS).values())
