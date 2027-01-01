@@ -10,8 +10,8 @@ Linux, needs the network, npm and gpg. It writes pins/agents: pins.json, package
 statements (signed/) and the licence texts. The newest version is the highest one that is out for COOLDOWN_HOURS, without
 a change of the major number: such a one is only named, since somebody should read first what changes.
 
-Each program goes alone. Where a file, a checksum or the maker's signature is missing or wrong, that one stays as it is, is named
-at the end, and the exit code is 1. The signatures are checked by the same lines as in the build (stages/agents).
+Each program goes alone. Where a file, a checksum or the maker's signature is missing or wrong, or the licence is another one, that one
+stays as it is, is named at the end, and the exit code is 1. The signatures are checked by the same lines as in the build (stages/agents).
 Firefox isn't here: its first call takes the current one. Nothing of what is fetched is run.
 """
 import base64
@@ -37,6 +37,9 @@ PINS, STAGE = HERE / "pins/agents", HERE / "stages/agents"
 _spec = importlib.util.spec_from_file_location("agent_pins", STAGE / "pins.py")
 agent_pins = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(agent_pins)
+_spec = importlib.util.spec_from_file_location("libraries", HERE.parent.parent / "licences/libraries.py")
+libraries = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(libraries)
 COOLDOWN_HOURS = 72
 NPM = "https://registry.npmjs.org/"
 CLAUDE = "https://downloads.claude.ai/claude-code-releases"
@@ -46,6 +49,12 @@ CHROMIUM = ("chromium", "chromium-headless-shell")
 # What install.sh takes out of each archive
 HOLDS = {"goose": ["./goose"], "agent-desktop": ["agent-desktop", "agent-desktop-linux-clipboard-owner"],
          "agent-browser": ["package/bin/agent-browser-linux-x64", "package/bin/agent-browser-linux-arm64"]}
+# Each one's own licence in its source: repository, tag, file. Claude Code's is in its npm package; Chromium has Google's terms on
+# a web page, which no version names.
+LICENCES = {"goose": ("aaif-goose/goose", "v{}", "LICENSE"), "agent-desktop": ("vercel-labs/agent-desktop", "v{}", "LICENSE"),
+            "agent-browser": ("vercel-labs/agent-browser", "v{}", "LICENSE"), "crush": ("charmbracelet/crush", "v{}", "LICENSE.md"),
+            "opencode": ("anomalyco/opencode", "v{}", "LICENSE"), "junie": ("JetBrains/junie", "{}", "LICENSE.md"),
+            "codex": ("openai/codex", "rust-v{}", "LICENSE"), "gemini": ("google-gemini/gemini-cli", "v{}", "LICENSE"), "pi": ("earendil-works/pi", "v{}", "LICENSE")}
 PROGRAMS = (*agent_pins.NPM, *GITHUB, "agent-browser", "claude", *CHROMIUM)
 
 
@@ -106,6 +115,32 @@ def not_these():
     """{(program, version or *): reason}: shared/night/not-these.tsv counts for a person's pull request too."""
     lines = (HERE.parent / "night/not-these.tsv").read_text().splitlines()
     return {tuple(row[:2]): row[2] for row in (line.split("\t") for line in lines if line and not line.startswith("#"))}
+
+
+def licence(name, version):
+    if name == "claude":
+        with tarfile.open(fileobj=io.BytesIO(get(f"{NPM}@anthropic-ai/claude-code/-/claude-code-{version}.tgz"))) as tar:
+            return tar.extractfile("package/LICENSE.md").read()
+    repo, tag, file = LICENCES[name]
+    return get(f"https://raw.githubusercontent.com/{repo}/{tag.format(version)}/{file}")
+
+
+def same_licence(name, old, new, asked, say):
+    """Another kind of licence, or other words where the kind isn't known, holds a version until somebody asks for it by name."""
+    if name in CHROMIUM:
+        return
+    try:
+        was, now = licence(name, old), licence(name, new)
+    except (OSError, LookupError, tarfile.TarError) as e:
+        raise Stays(f"{new}: its licence is not where it was: {e}") from e
+    # A new year, or a new version in an address, is no change.
+    words = [re.sub(r"[\d\W_]+", " ", text.decode(errors="replace")).strip() for text in (was, now)]
+    if words[0] == words[1]:
+        return
+    a, b = libraries.kinds(was), libraries.kinds(now)
+    if (a != b or not a) and not asked:
+        raise Stays(f"{new} has another licence: {' and '.join(sorted(a)) or 'its own'} before, {' and '.join(sorted(b)) or 'its own'} now. Read it, then ask for this version by name")
+    say(f"LOOK: {new} has other words in its licence. stages/agents/licences may need the new text")
 
 
 def megabytes(size):
@@ -248,6 +283,7 @@ def from_npm(names, asked, staged, work, say):
         try:
             v = choose(name, have[name], npm_versions(agent_pins.NPM[name])[0], asked.get(name), lambda text, name=name: say(f"{name}: {text}"))
             if v != have[name]:
+                same_licence(name, have[name], v, asked.get(name), lambda text, name=name: say(f"{name}: {text}"))
                 wanted[name] = v
         except (Stays, OSError, ValueError, LookupError) as e:
             held[name] = reason(e)
@@ -344,6 +380,7 @@ def update(asked, staged, work, say):
                 new = agent_browser(was, asked[name], tell) if name == "agent-browser" else from_github(name, was, asked[name], tell)
             if new == was:
                 continue
+            same_licence(name, was["version"], new["version"], asked[name], tell)
             if name in built_by():
                 statement(name, new, staged)
             if name in built_by() or name == "crush":

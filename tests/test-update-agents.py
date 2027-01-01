@@ -55,7 +55,10 @@ class UpdateAgents(unittest.TestCase):
             self.checked.append((name, pin["version"]))
             if name == self.refuse:
                 raise agents.Stays("not its maker's")
+        self.licences = {}
         def get(url):
+            if url.startswith("https://raw.githubusercontent.com/"):
+                return self.licences.get(url.split("/")[5].lstrip("rust-v"), b"Copyright 2026 Somebody\nApache License, Version 2.0 TERMS AND CONDITIONS FOR USE")
             if url not in self.web:
                 raise OSError(f"404 {url}")
             return self.web[url] if isinstance(self.web[url], bytes) else json.dumps(self.web[url]).encode()
@@ -126,6 +129,23 @@ class UpdateAgents(unittest.TestCase):
         self.assertIn("no release", self.update(crush="")[1]["crush"])
         self.assertEqual(self.checked, [])
 
+    def test_the_licence(self):
+        old = REAL["crush"]["version"]
+        new, apache = raised(old), b"Apache License, Version 2.0 TERMS AND CONDITIONS FOR USE"
+        mit, own = b"Permission is hereby granted, free of charge, to", b"Our own terms of 2026, with two years"
+        self.releases("crush", self.release("crush", new), self.release("crush", old))
+        for was, now, moves, look in ((mit, mit, 1, 0), (own, own.replace(b"2026", b"2027"), 1, 0), (apache, b"Copyright (c) us\n" + apache, 1, 1),
+                                      (mit, own, 0, 0), (own, mit, 0, 0), (own, own + b", and a fee", 0, 0), (apache, mit, 0, 0), (apache, apache + mit, 0, 0)):
+            with self.subTest(now):
+                self.licences, self.said[:] = {old: was, new: now}, []
+                got, held = self.update(crush="")
+                self.assertEqual((got["crush"]["version"], "crush" in held, "LOOK" in " ".join(self.said)), (new if moves else old, not moves, bool(look)))
+                (self.pins / "pins.json").write_text(json.dumps(REAL, indent=1) + "\n")
+                # Somebody has read it.
+                self.assertEqual(self.update(crush=new)[0]["crush"]["version"], new)
+                (self.pins / "pins.json").write_text(json.dumps(REAL, indent=1) + "\n")
+        self.assertEqual(set(agents.LICENCES) | {"claude", *agents.CHROMIUM}, set(agents.PROGRAMS))
+
     def test_a_version_that_nobody_should_take(self):
         old = REAL["crush"]["version"]
         new, newer = raised(old), raised(old, by=2)
@@ -187,6 +207,13 @@ class UpdateAgents(unittest.TestCase):
             self.web[f"{agents.CLAUDE}/{new}/manifest.json"] = {"version": version, "buildDate": ago(days), "platforms": {
                 "linux-x64": {"checksum": "1" * 64, "size": 326_000_000}, "linux-arm64": {"checksum": "2" * 64}}}
             self.web[f"{agents.CLAUDE}/{new}/manifest.json.sig"] = b"signature"
+        for v in (old, new):
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w:gz") as tar:
+                info = tarfile.TarInfo("package/LICENSE.md")
+                info.size = 5
+                tar.addfile(info, io.BytesIO(b"terms"))
+            self.web[f"{NPM}@anthropic-ai/claude-code/-/claude-code-{v}.tgz"] = data.getvalue()
         offer()
         self.assertIn("is not signed by", self.update(claude="")[1]["claude"]) # by the real gpg
         with mock.patch.object(agents, "signed_by") as signed:
