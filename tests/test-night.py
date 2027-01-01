@@ -23,6 +23,7 @@ exceptions = versions.load("exceptions", ROOT / "shared/night/exceptions.py")
 
 A, B, C = "a" * 64, "b" * 64, "c" * 64
 OLD, NEW = "20261230T060000Z", "20261231T105906Z"
+TONIGHT = versions.datetime.datetime(2027, 1, 2, 1, tzinfo=versions.datetime.timezone.utc)
 
 
 def lock(**tools):
@@ -50,17 +51,21 @@ class Night(unittest.TestCase):
                 "deb-1/image.env": 'SNAPSHOT_HOST=snapshot.debian.org\nOS_VERSION=13\n',
                 "deb-1/mkosi.sandbox/etc/apt/sources.list.d/more.sources": f"Types: deb\nURIs: https://snapshot.debian.org/archive/debian/{OLD}\n",
                 "ubu-1/mkosi.conf": f"Snapshot={OLD}\n", "ubu-1/image.env": "SNAPSHOT_HOST=snapshot.ubuntu.com\nOS_VERSION=26.04\n",
-                "rpm-1/image.env": "FAMILY=redhat\n", "rpm-1/packages.lock": f"# Written by lock.sh. The newest packages of {OLD}\n{A}  one.rpm  one.src.rpm\n",
+                "rpm-1/image.env": "FAMILY=redhat\n", "rpm-1/packages.lock": f"# Written by shared/rpm/lock.sh. The newest packages of {OLD}\n{A}  one-1-1.noarch.rpm  one-1-1.src.rpm\n",
                 "deb-2/image.env": f"BASE=deb-1\nBASE_DIGEST=sha256:{A}\nSNAPSHOT_HOST=snapshot.debian.org\nSNAPSHOT={OLD}\n",
                 "shared/slim/pins/mise.lock": lock(bat=("1.0.0", A), fzf=("0.76.0", A), tokei=("12.1.2", A)),
                 "shared/slim/pins/downloads.env": env("2026.12.14", "2.2.3"),
-                "licences/library-exceptions.tsv": "library\tversion\n", "licences/program-sources.tsv": "x\n", "run.sh": "echo\n"}.items():
+                "licences/library-exceptions.tsv": "library\tversion\n", "shared/large/library-exceptions.tsv": "library\tversion\n", "licences/program-sources.tsv": "x\n", "run.sh": "echo\n"}.items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text)
         self.git("init", "-q", "-b", "main")
         self.commit()
         for target in (bundle, versions):
             patch = mock.patch.object(target, "ROOT", self.root)
+            patch.start()
+            self.addCleanup(patch.stop)
+        for target, what, value in ((bundle, "now", lambda: TONIGHT), (bundle, "AHEAD", 86400 * 365)): # the test's commit is of today
+            patch = mock.patch.object(target, what, value)
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -126,34 +131,68 @@ class Night(unittest.TestCase):
                                ("deb-1/mkosi.conf", "[Content]\n", "[Content]\nX=1\n")):
             with self.subTest(name=name, new=new):
                 self.write(name, old, new)
-                self.refuses("may (not )?change|another number of lines", bundle.pack, self.out)
+                self.refuses("not change this line|another number of lines|not a file|older than|would be of", bundle.pack, self.out)
                 self.git("checkout", "-q", ".")
         (self.root / "shared/slim/pins/new.sh").write_text("x")
         self.refuses("not a file that a night may change", bundle.pack, self.out)
 
     def tar(self, *entries):
-        with tarfile.open(self.out, "w") as tar:
-            for name, data, kind in entries:
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for name, data, kind in sorted(entries):
                 entry = tarfile.TarInfo(name)
                 entry.size, entry.type, entry.linkname = len(data), kind, "/etc/passwd" if kind == tarfile.SYMTYPE else ""
                 tar.addfile(entry, io.BytesIO(data))
+        self.out.write_bytes(out.getvalue())
 
     def test_a_made_up_file(self):
         note, plain = json.dumps(self.note()).encode(), tarfile.REGTYPE
         self.clean()
         pins = "shared/slim/pins/mise.lock"
-        for reason, entries in {
-                "a night may change": [("run.sh", b"x", plain)], "a night may change ": [("../x", b"x", plain)], "a night may change  ": [("/etc/x", b"x", plain)],
-                "a night may change   ": [("shared/slim/pins/../../../run.sh", b"x", plain)], "only plain files": [(pins, b"", tarfile.SYMTYPE)],
-                "each once": [(pins, b"x", plain), (pins, b"y", plain)]}.items():
+        for reason, entries in (
+                *(("a night may change", [(name, b"x", plain)]) for name in ("run.sh", "../x", "/etc/x", "shared/slim/pins/../../../run.sh", "shared/slim/pins/pip.txt",
+                                                                            "shared/new/pins/mise.lock", "deb-1/packages.lock", "deb-1/packages.lock\n", ".git/config", "deb-1//image.env")),
+                ("only plain files", [(pins, b"", tarfile.SYMTYPE)]), ("only plain files", [(pins, b"", tarfile.LNKTYPE)]), ("each once", [(pins, b"x", plain), (pins, b"y", plain)])):
             with self.subTest(entries=entries):
                 self.tar((bundle.NOTE, note, plain), *entries)
-                self.refuses(reason.strip(), bundle.take, self.out)
+                self.refuses(reason, bundle.take, self.out)
                 self.assertEqual(self.git("status", "--porcelain"), "")
         self.tar((pins, b"x", plain))
         self.refuses("not for this commit", bundle.take, self.out)
-        self.tar((bundle.NOTE, note.replace(b"2027-01-02", b"2027-01-02;x"), plain))
-        self.refuses("right form", bundle.take, self.out)
+        for form, changes in {"right form": ({"label": "2027-01-02;x"}, {"label": "2027-01-02\n"}, {"epoch": "1798848000"}, {"epoch": True}, {"commit": "main"}),
+                              "another day": ({"label": "2099-01-01"}, {"label": "2026-12-31"}, {"epoch": 4070908800, "label": "2099-01-01"}, {"epoch": 0, "label": "1970-01-01"})}.items():
+            for change in changes:
+                with self.subTest(change=change):
+                    self.tar((bundle.NOTE, json.dumps(json.loads(note) | change).encode(), plain))
+                    self.refuses(form, bundle.take, self.out)
+        for text in (b"[]", b"x", b"\xff"):
+            self.tar((bundle.NOTE, text, plain))
+            self.refuses("cannot be read|right form", bundle.take, self.out)
+        # The day can change between the label and the time.
+        self.tar((bundle.NOTE, json.dumps(json.loads(note) | {"label": "2027-01-01.2"}).encode(), plain))
+        bundle.take(self.out)
+
+    def test_a_file_that_others_could_read_differently(self):
+        self.packed()
+        good = self.out.read_bytes()
+        def other(**how):
+            out = io.BytesIO()
+            with tarfile.open(fileobj=io.BytesIO(good)) as old, tarfile.open(fileobj=out, mode="w", format=how.pop("format", tarfile.USTAR_FORMAT), **how) as new:
+                for entry in old:
+                    if "pax_headers" in how or how.get("format") == tarfile.PAX_FORMAT:
+                        entry.pax_headers = {"comment": "x"}
+                    new.addfile(entry, old.extractfile(entry))
+            return out.getvalue()
+        gnu = tarfile.TarInfo("shared/slim/pins/mise.lock") # a small file that says it is very large
+        gnu.type, gnu.size = tarfile.GNUTYPE_SPARSE, 0
+        for name, data in {"more behind the end": good + b"x" * 512, "another record": other(format=tarfile.PAX_FORMAT, pax_headers={"a": "b"}), "cut off": good[:700],
+                           "sparse": gnu.tobuf(tarfile.GNU_FORMAT) + good, "packed": versions.zipfile.zlib.compress(good), "nothing": b""}.items():
+            with self.subTest(name):
+                self.out.write_bytes(data)
+                self.refuses("as this program writes it|cannot be read|each once|only plain|not for this commit|too large", bundle.take, self.out)
+                self.assertEqual(self.git("status", "--porcelain"), "")
+        self.out.write_bytes(good + bytes(bundle.MOST))
+        self.refuses("too large", bundle.take, self.out)
 
     def test_another_commit(self):
         self.packed()
@@ -220,10 +259,13 @@ class Night(unittest.TestCase):
         return held, path.read_text() != before
 
     def test_the_list_of_rpm_packages(self):
-        head = f"# Written by lock.sh. The newest packages of {NEW}\n"
-        self.assertEqual(self.rpm(f"{head}{A}  one.rpm  one.src.rpm\n"), ([], False))
-        self.assertEqual(self.rpm(f"{head}{B}  two.rpm  two.src.rpm\n"), ([], True))
+        head = f"# Written by shared/rpm/lock.sh. The newest packages of {NEW}\n"
+        self.assertEqual(self.rpm(f"{head}{A}  one-1-1.noarch.rpm  one-1-1.src.rpm\n"), ([], False))
+        self.assertEqual(self.rpm(f"{head}{B}  one-1-2.noarch.rpm  one-1-2.src.rpm\n"), ([], True))
         self.git("checkout", "-q", ".")
+        # Another package is for a person to look at.
+        held, changed = self.rpm(f"{head}{A}  one-1-1.noarch.rpm  one-1-1.src.rpm\n{B}  two-1-1.noarch.rpm  two-1-1.src.rpm\n")
+        self.assertEqual((held[0]["why"], changed), ("ValueError: other packages than in the commit: two noarch of two", False))
         for broken in (None, "", head):
             held, changed = self.rpm(broken)
             self.assertEqual((len(held), changed), (1, False), broken)
@@ -236,7 +278,7 @@ class Night(unittest.TestCase):
                            ("x-1.0-3.el10_1.x86_64", "x-1.0-3.el10_1.2.x86_64", []), ("x-1.0-1.x86_64", "x-1.0a-1.x86_64", []), ("x-2-1.x86_64", "y-1-1.x86_64", []),
                            ("perl-NDBM_File-1.17-515.el10.x86_64", "perl-NDBM_File-1.17-514.el10.x86_64", ["perl-NDBM_File"])):
             self.assertEqual(versions.older(packages(a), packages(b)), back, (a, b))
-        head = f"# Written by lock.sh. The newest packages of {NEW}\n"
+        head = f"# Written by shared/rpm/lock.sh. The newest packages of {NEW}\n"
         (self.root / "rpm-1/packages.lock").write_text(head + packages("x-2-1.x86_64"))
         held, changed = self.rpm(head + packages("x-1-1.x86_64"))
         self.assertEqual((held[0]["why"], changed), ("ValueError: older than before: x", False))
@@ -318,7 +360,9 @@ class Night(unittest.TestCase):
                     files[1].write_text(files[0].read_text().replace(B, C))
                 else:
                     files[0].write_text(lock(bat=("1.1.0", B), fzf=("0.77.0", B)))
-            def licences(command, **_):
+            def licences(command, real=subprocess.run, **how):
+                if command[0] == "git":
+                    return real(command, **how)
                 self.assertIn("--arm64", command)
                 here = [g for g in gaps if g[1] in files[0].read_text()]
                 return argparse.Namespace(returncode=int(bool(here)), stderr="".join(f"libraries:   {g[0]}: no text\n" for g in here))
@@ -351,7 +395,7 @@ class Night(unittest.TestCase):
         main = {n: (self.root / n).read_text() for n in (pins, conf, rpms)}
         self.write(pins, "1.0.0", "1.1.0")
         self.write(conf, OLD, NEW)
-        self.write(rpms, "one", "two")
+        self.write(rpms, "1-1", "1-2")
         night = {n: (self.root / n).read_text() for n in main}
         self.note()
         bundle.pack(self.out)
@@ -375,7 +419,7 @@ class Night(unittest.TestCase):
         self.commit()
         self.assertEqual(start(), {conf, rpms})
         self.clean()
-        self.write(rpms, "one", "three")
+        self.write(rpms, "1-1", "1-3")
         self.commit()
         self.assertEqual(start(), {conf})
 
@@ -453,6 +497,20 @@ class Published(unittest.TestCase):
         self.assertIsNone(Fake(tags).newest("b"))
         with self.assertRaisesRegex(SystemExit, "not signed"):
             Fake(tags, unsigned=["2027-01-02.10"]).newest("a")
+
+    def test_a_loaded_image_is_built_on_a_new_one(self):
+        """An old small image has a good signature too."""
+        digest = lambda data: f"sha256:{bundle.hashlib.sha256(data).hexdigest()}"
+        registry = Fake({"a": {"2027-01-01": b"1", "2027-01-02": b"2", "2027-01-02.2": b"3", "2027-01-03": b"4", "latest": b"1", "versions-2027-01-04": b"5"}})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
+            (pathlib.Path(folder) / "a-large").mkdir()
+            for data, good in ((b"1", False), (b"2", True), (b"3", True), (b"4", True), (b"5", False), (b"x", False)):
+                (pathlib.Path(folder) / "a-large/image.env").write_text(f"FAMILY=debian\nBASE=a\nBASE_DIGEST={digest(data)}\n")
+                if good:
+                    published.recent(registry, "a-large")
+                else:
+                    with self.assertRaisesRegex(SystemExit, "none of the newest"):
+                        published.recent(registry, "a-large")
 
     def test_more_labels_than_the_registry_gives_at_once(self):
         days = [f"2027-01-{d:02}" for d in range(1, 30)]

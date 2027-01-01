@@ -9,11 +9,12 @@ Usage: bundle.py pack <file>             what differs here from the commit, and 
        bundle.py same <record> <record>  exit 0 when two images' records name the same content, 1 when not
 
 The commit is never changed: an image names the commit and this file's checksum, and the two together are its recipe.
-A night moves versions and nothing else. So the file may hold only the pins and lists below, and of a settings file
-only the lines with a date or the base's checksum may differ. No script, no workflow, no new setting.
+A night moves versions and nothing else: rules.py says what it may change in which file. No new file, no script, no setting.
 night.json has the date label, the time for the files' dates, the commit, and the tools that stayed behind, with the reason.
 """
+import datetime
 import hashlib
+import importlib.util
 import io
 import json
 import pathlib
@@ -24,18 +25,13 @@ import tarfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 NOTE = "night.json"
-# Written by a script as a whole.
-WHOLE = re.compile(r"shared/[a-z0-9]+/pins/([a-z0-9]+/)?(mise\.lock|downloads\.env|rust\.env|licences\.tsv|pip\.txt|uv-tools\.txt|keyring\.txt|libraries\.txt\.xz)"
-                   r"|licences/(program-sources|library-exceptions)\.tsv|shared/large/library-exceptions\.tsv"
-                   r"|[a-z0-9-]+/packages(\.arm64)?\.lock")
-# Written by people: only these lines may change, and only into this.
-LINES = {
-    re.compile(r"[a-z0-9-]+/mkosi\.conf"): r"Snapshot=\d{8}T\d{6}Z",
-    re.compile(r"[a-z0-9-]+/image\.env"): r"SNAPSHOT=\d{8}T\d{6}Z|BASE_DIGEST=sha256:[0-9a-f]{64}",
-    re.compile(r"[a-z0-9-]+/mkosi\.sandbox/etc/apt/sources\.list\.d/[a-z-]+\.sources"): r"URIs: https://snapshot\.debian\.org/archive/debian(-security)?/\d{8}T\d{6}Z",
-}
 FORMS = {"label": r"\d{4}-\d\d-\d\d(\.\d+)?", "commit": r"[0-9a-f]{40}"}
-MOST = 50_000_000
+MOST = 20_000_000
+# The time of the files' dates can be a little ahead of another machine's clock.
+AHEAD = 3600
+spec = importlib.util.spec_from_file_location("rules", pathlib.Path(__file__).resolve().parent / "rules.py")
+rules = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rules)
 
 
 def die(why):
@@ -46,19 +42,28 @@ def git(*args):
     return subprocess.run(["git", "-c", "safe.directory=*", "-C", ROOT, *args], check=True, capture_output=True).stdout
 
 
+def now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def committed(name):
+    """A file's content in the commit, or None when it is no plain file there."""
+    if not re.match(r"100(644|755) blob ", git("ls-tree", "HEAD", "--", f":(literal){name}").decode()):
+        return None
+    return git("show", f"HEAD:{name}")
+
+
+def why_not(name, new):
+    """Why a night may not give this file this content, or None."""
+    if not rules.may_change(name) or (old := committed(name)) is None:
+        return "it is not a file that a night may change"
+    return rules.why_not(name, old, new, (now() + datetime.timedelta(seconds=AHEAD)).strftime("%Y%m%dT%H%M%SZ"))
+
+
 def allowed(name, new):
     """Stop unless a night may give this file this content."""
-    if WHOLE.fullmatch(name):
-        return
-    form = next((f for path, f in LINES.items() if path.fullmatch(name)), None)
-    if not form:
-        die(f"{name} is not a file that a night may change")
-    old, new = git("show", f"HEAD:{name}").decode().split("\n"), new.decode().split("\n")
-    if len(old) != len(new):
-        die(f"{name} has another number of lines")
-    for a, b in zip(old, new):
-        if a != b and not (re.fullmatch(form, a) and re.fullmatch(form, b) and re.split("[=:]", a)[0] == re.split("[=:]", b)[0]):
-            die(f"{name}: a night may not change this line: {a}")
+    if why := why_not(name, new):
+        die(f"{name}: {why}")
 
 
 def changed():
@@ -75,38 +80,61 @@ def changed():
 
 
 def note_of(data):
-    note = json.loads(data)
-    if not isinstance(note.get("epoch"), int) or any(not re.fullmatch(f, str(note.get(k))) for k, f in FORMS.items()):
+    try:
+        note = json.loads(data)
+    except ValueError:
+        die(f"{NOTE} cannot be read")
+    if not isinstance(note, dict) or type(note.get("epoch")) is not int or any(not re.fullmatch(f, str(note.get(k)), re.A) for k, f in FORMS.items()):
         die(f"{NOTE} lacks a label, a time or a commit of the right form")
     return note
+
+
+def tonight(note):
+    """Stop unless its time is of after the commit and not to come, and the label is that day's. The label is given out first, and
+    midnight can come in between."""
+    days = [datetime.datetime.fromtimestamp(note["epoch"] - ago, datetime.timezone.utc).strftime("%Y-%m-%d") for ago in (0, 86400)] \
+        if int(git("log", "-1", "--format=%ct")) - AHEAD <= note["epoch"] <= now().timestamp() + AHEAD else []
+    if note["label"][:10] not in days:
+        die(f"{NOTE} has a time or a label of another day")
+
+
+def packed(files):
+    """These files as one. The same content gives the same bytes: no owner, no time."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, data in sorted(files.items()):
+            entry = tarfile.TarInfo(name)
+            entry.size, entry.mode = len(data), 0o644
+            tar.addfile(entry, io.BytesIO(data))
+    return out.getvalue()
 
 
 def pack(path):
     note = (ROOT / NOTE).read_bytes()
     if note_of(note)["commit"] != git("rev-parse", "HEAD").decode().strip():
         die(f"{NOTE} names another commit")
-    out = io.BytesIO()
-    # The same content gives the same bytes: no owner, no time.
-    with tarfile.open(fileobj=out, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-        for name, data in sorted({NOTE: note, **changed()}.items()):
-            entry = tarfile.TarInfo(name)
-            entry.size, entry.mode = len(data), 0o644
-            tar.addfile(entry, io.BytesIO(data))
-    path.write_bytes(out.getvalue())
+    path.write_bytes(packed({NOTE: note, **changed()}))
 
 
 def read(path):
     """{file: content} of such a file, each looked at."""
     if path.stat().st_size > MOST:
         die(f"{path.name} is too large")
-    out = {}
-    with tarfile.open(path, mode="r:") as tar:
-        for entry in tar:
-            if not entry.isreg() or entry.name in out:
-                die(f"{entry.name}: only plain files, each once")
-            out[entry.name] = tar.extractfile(entry).read()
-    if NOTE not in out or note_of(out[NOTE])["commit"] != git("rev-parse", "HEAD").decode().strip():
+    whole, out = path.read_bytes(), {}
+    try:
+        with tarfile.open(fileobj=io.BytesIO(whole), mode="r:") as tar:
+            for entry in tar:
+                if not entry.isreg() or entry.size > MOST or entry.name in out:
+                    die(f"{entry.name}: only plain files, each once")
+                out[entry.name] = tar.extractfile(entry).read()
+        # So nothing is in it that another reader of such files would see and this one doesn't.
+        if packed(out) != whole:
+            die("it is not as this program writes it")
+    except (tarfile.TarError, ValueError, UnicodeError):
+        die("it cannot be read")
+    if NOTE not in out or (note := note_of(out[NOTE]))["commit"] != git("rev-parse", "HEAD").decode().strip():
         die("it is not for this commit")
+    tonight(note)
     for name, data in out.items():
         if name != NOTE:
             allowed(name, data)

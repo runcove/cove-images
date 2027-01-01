@@ -154,7 +154,7 @@ jobs:
         run: |
           # Another job could have replaced the file on its way. The checksum came as an output of the job that made it.
           echo "$VERSIONS  $RUNNER_TEMP/versions/versions.tar" | sha256sum -c -
-          # bundle.py lets nothing in but dates, pins and package lists.
+          # It lets in the same tools and packages, each from the same place and none older, and nothing else.
           python3 shared/night/bundle.py take "$RUNNER_TEMP/versions/versions.tar"
       - name: Build machine
         timeout-minutes: 20
@@ -186,7 +186,13 @@ jobs:
           echo "time: $((SECONDS - before))s for the builder image, ${SECONDS}s in all"
       - name: The published image it is built on
         timeout-minutes: 20
-        run: shared/large/fetch-base.sh "$IMAGE" "$STATE/base"
+        env:
+          VERSIONS: ${{ inputs.versions }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          # Only a night's versions could name an old one of ours, which has a good signature too. In the commit a person read it.
+          [ -z "$VERSIONS" ] || python3 shared/night/published.py recent "$OWNER" "$IMAGE"
+          shared/large/fetch-base.sh "$IMAGE" "$STATE/base"
       - name: The packages of packages.lock
         timeout-minutes: 30
         run: |

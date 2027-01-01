@@ -5,6 +5,7 @@ Usage: published.py label <owner> slim|large              today's date label, or
        published.py yesterday <owner> slim|large <file>   the versions file of the newest of these images; no file if none has one
        published.py bases <owner> <file>                  "<loaded image> <digest>" each: the newest small image to build it on.
                                                           <file>.lists/<loaded image> is that small image's list of RPM packages
+       published.py recent <owner> <loaded image>         stop unless it is built on one of the three newest of its small image
        published.py record <owner> <image> <file>         the record of the newest one: what is in it
 
 The newest is the one with the newest date label. The signature must name that label too, so an older image can't pose as it.
@@ -118,6 +119,15 @@ class Registry:
         return found[0], json.loads(self.part(image, "blobs", config))["sources"]
 
 
+def recent(registry, image):
+    """A night's versions say which small image a loaded one is built on. The signature shows that it is ours, not how old it is.
+    Three, because a night or a push can have added one since the versions were written."""
+    env = dict(re.findall(r"(?m)^(BASE|BASE_DIGEST)=(\S+)$", (ROOT / image / "image.env").read_text()))
+    labels = registry.labels(env["BASE"])[:3]
+    if env["BASE_DIGEST"] not in {f"sha256:{hashlib.sha256(registry.ask(env['BASE'], f'manifests/{label}')).hexdigest()}" for label in labels}:
+        die(f"{env['BASE_DIGEST']} is none of the newest of cove-{env['BASE']} ({', '.join(labels)})")
+
+
 def free_label(registry, side, today, first=1):
     used = {label for image in images(side) for label in registry.labels(image)}
     return next(name for n in range(first, 1000) if (name := today if n == 1 else f"{today}.{n}") not in used)
@@ -167,6 +177,8 @@ def main():
             for image, base in images("large").items():
                 if (ROOT / base / "packages.lock").exists():
                     (lists / image).write_bytes(rpm_list(registry, base))
+        case ["recent", owner, image] if image in images("large"):
+            recent(Registry(owner), image)
         case ["record", owner, image, path]:
             pathlib.Path(path).write_text(json.dumps(Registry(owner).record(image)[1]))
         case _: sys.exit(__doc__)

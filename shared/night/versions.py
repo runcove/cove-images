@@ -266,13 +266,18 @@ def yesterdays(path, side):
     folders = (f"{folder}/", f"{SIDES[side]['arm64']}/")
     if not (pins := unchanged(commit, folder)):
         say("main's pins have changed since the last published image, so they count")
+    elif why := next((f"{n}: {w}" for n, data in files.items() if n.startswith(folders) and (w := bundle.why_not(n, data))), None):
+        pins = False # all of them fit each other, or none
+        say(f"last night's pins are not taken: {why}")
     for name, data in files.items():
         image = (ROOT / name).parent
         while image != ROOT and not (image / "image.env").exists():
             image = image.parent
         if pins if name.startswith(folders) else image != ROOT and unchanged(commit, name):
-            bundle.allowed(name, data)
-            (ROOT / name).write_bytes(data)
+            if why := bundle.why_not(name, data):
+                say(f"last night's {name} is not taken: {why}")
+            else:
+                (ROOT / name).write_bytes(data)
 
 
 def tools(side, args, note):
@@ -292,7 +297,7 @@ def tools(side, args, note):
         changed = {t: (was[t], now[t]) for t in sorted(now) if version(was[t]) != version(now[t])}
         found = weaknesses(changed, side, args.grype, args.work) if args.grype else {}
         for tool in sorted(t for t in now if was[t] != now[t]):
-            if why := refused(tool, was[tool], now[tool], module, found, args.work):
+            if why := refused(tool, was[tool], now[tool], module, found, args.work) or not_the_same(folder, old, new, tool):
                 held[tool] = why
         while True:
             write_pins(folder, old, new, held)
@@ -306,6 +311,10 @@ def tools(side, args, note):
                 if side == "slim":
                     sources(folder, module)
                     run(sys.executable, ROOT / s["update"], "--check")
+                # Found here, it costs the night's tools and not the whole night.
+                for path in (*before, ROOT / s["exceptions"], ROOT / "licences/program-sources.tsv"):
+                    if bundle.rules.may_change(name := str(path.relative_to(ROOT))) and (why := bundle.why_not(name, path.read_bytes())):
+                        raise RuntimeError(f"{name}: {why}")
                 break
             held |= more
     except Exception as e: # pylint: disable=broad-except
@@ -320,6 +329,15 @@ def tools(side, args, note):
             note["held"].append({"tool": tool, "stays": a, "refused": b, "why": held[tool]})
         elif was[tool] != now[tool]:
             note["moved"].append({"tool": tool, "from": a, "to": b})
+
+
+def not_the_same(folder, old, new, tool):
+    """Why this tool's new version is not the same tool from the same place (rules.py), or None."""
+    for file, (head, parts) in new.items():
+        text = old[file][0] + "".join(parts.get(t, part) if t == tool else part for t, part in old[file][1].items())
+        if why := bundle.why_not(str((folder / file).relative_to(ROOT)), text.encode()):
+            return why
+    return None
 
 
 def arm64(side, work, moved):
@@ -429,9 +447,7 @@ def archive(image, note, now):
         f.write_text(pattern.sub(rf"\g<1>{moment}", f.read_text()))
 
 
-def parts_of(text):
-    """A version in the pieces that rpm compares: numbers above letters, and "~" below everything, also below the end."""
-    return [(-1, 0, "") if p == "~" else (0, 1, "") if p == "^" else (2, int(p), "") if p.isdigit() else (1, 0, p) for p in re.findall(r"\d+|[A-Za-z]+|[~^]", text)] + [(0, 0, "")]
+parts_of = bundle.rules.parts_of
 
 
 def older(old, new):
@@ -471,6 +487,8 @@ def rpm_list(image, side, args, note):
                 raise ValueError("the new list is not whole")
             if back := older(old, new):
                 raise ValueError(f"older than before: {', '.join(back[:5])}")
+            if why := bundle.why_not(str(lock.relative_to(ROOT)), lock.read_bytes()):
+                raise ValueError(why)
         except Exception as e: # pylint: disable=broad-except
             lock.write_text(old)
             note["held"].append({"tool": f"the packages of {image.name}{' (arm64)' if 'arm64' in lock.name else ''}", "stays": "the list it had", "refused": "", "why": f"{type(e).__name__}: {str(e)[:300]}"})

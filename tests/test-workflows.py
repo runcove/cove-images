@@ -210,6 +210,9 @@ class Workflows(unittest.TestCase):
                     self.assertEqual(steps[at]["env"], {"VERSIONS": "${{ inputs.versions }}"})
                     self.assertLess(steps[at]["run"].index("sha256sum -c"), steps[at]["run"].index("bundle.py take"))
                     self.assertEqual([s.get("uses", "").split("@")[0] for s in steps[:at]], ["actions/checkout", "actions/download-artifact"])
+        base = next(s for s in FLOWS["build-large"]["jobs"]["build"]["steps"] if "fetch-base.sh" in s.get("run", ""))
+        self.assertEqual(base["env"]["VERSIONS"], "${{ inputs.versions }}")
+        self.assertRegex(base["run"], r'(?m)^\[ -z "\$VERSIONS" \] \|\| python3 shared/night/published.py recent "\$OWNER" "\$IMAGE"\n.*fetch-base.sh')
         for name in ("publish", "publish-large"):
             jobs = FLOWS[name]["jobs"]
             self.assertEqual(jobs["versions"]["permissions"], {"contents": "read"})
