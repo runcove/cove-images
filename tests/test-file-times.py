@@ -111,7 +111,7 @@ class FileTimes(unittest.TestCase):
         stale.write_bytes(b"abcd" + bytes(4) + struct.pack("<II", MOMENT + 5, 6))
         (tree / "usr/lib/new/alone.pyc").write_bytes(b"abcd" + bytes(4) + struct.pack("<II", MOMENT + DAY, 6))
         before = {f: f.read_bytes() for f in (pathlib.Path(unchecked), stale, tree / "usr/lib/new/alone.pyc")}
-        self.assertIn("1 compiled Python files, 0 compiled profiles, 2 folders", self.step("tree", tree))
+        self.assertIn("1 compiled Python files, 0 compiled profiles, 3 folders", self.step("tree", tree))
         self.assertEqual(self.compiled(tree, "usr/lib/old").read_bytes(), old)
         self.assertEqual({f: f.read_bytes() for f in before}, before, "another kind, a wrong one and one without source stay")
         # Python itself takes it, once the source has its time.
@@ -159,6 +159,23 @@ class FileTimes(unittest.TestCase):
         tree = self.tree("t", MOMENT + DAY)
         self.step("tree", tree)
         self.assertEqual([int((tree / "usr/share/fonts" / d).stat().st_mtime) for d in ("", "a", "b")], [MADE, MADE, PACKAGED])
+
+    def test_folders_of_fonts_behind_links(self):
+        """fontconfig goes by the time of the folder a link leads to, which may be outside the fonts' own."""
+        tree, outside = self.tree("t", MOMENT + DAY), self.top / "outside"
+        absolute = pathlib.Path(f"{tree}{outside}")
+        for folder in (tree / "usr/share/poppler/relative", absolute, outside):
+            folder.mkdir(parents=True)
+            os.utime(folder, (MOMENT + DAY, MOMENT + DAY))
+        fonts = tree / "usr/share/fonts"
+        for name, to in (("relative", "../poppler/relative"), ("absolute", str(outside)), ("circle", "."), ("self", "self"), ("nowhere", "/no/such/folder")):
+            (fonts / name).symlink_to(to)
+        os.utime(fonts / "b", ns=(PACKAGED * 10**9 + 5, PACKAGED * 10**9 + 5))
+        self.step("tree", tree)
+        when = lambda folder: folder.stat().st_mtime_ns / 10**9
+        self.assertEqual((when(fonts), when(tree / "usr/share/poppler/relative"), when(absolute)), (MADE, MADE, MADE))
+        self.assertEqual(when(outside), MOMENT + DAY, "the same path of this machine is left alone")
+        self.assertEqual((fonts / "b").stat().st_mtime_ns, PACKAGED * 10**9)
 
     def test_profiles_are_not_older_than_their_sources(self):
         tree = self.tree("t", MOMENT + DAY)

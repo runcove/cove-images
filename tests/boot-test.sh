@@ -32,16 +32,14 @@ if [ "$updates" = yes ]; then
     echo nameserver 198.51.100.3 > /etc/resolv.conf
     thrice() { for i in 1 2 3; do "$@" && return; sleep 20; done; echo "failed three times: $*"; return 1; }
     if command -v apt-get >/dev/null; then
+        # An old list or cache of the image's own could pass for today's, by a wrong time. So it has none: what is there is from after
+        # the start. Two fetches are not compared: the archive changes, and its mirrors not all in the same moment.
+        want "lists and caches of apt that came with the image" "" \
+            "$(find /var/lib/apt/lists /var/cache/apt -type f -size +0 ! -newerct "@$(awk '/^btime/ {print $2}' /proc/stat)" -printf '%p ' || echo "can't be read")"
         # Its own timer would hold the lock.
         systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service 2>/dev/null
         fetch() { apt-get -q -o APT::Update::Error-Mode=any update; }
-        releases() { (cd /var/lib/apt/lists && sha256sum *Release); }
-        # A list of the image's own with a wrong time could pass for today's: with none there, the same has to come. Twice, as
-        # the archive may have changed in between.
-        same() {
-            thrice fetch && first="$(releases)" && rm -rf /var/lib/apt/lists/* && thrice fetch && [ "$first" = "$(releases)" ]
-        }
-        want "apt fetches the archive's lists, and the same with none there before" yes "$( (same || same) >&2 && echo yes || echo no)"
+        want "apt fetches the archive's lists" yes "$(thrice fetch >&2 && grep -H -m1 ^Date: /var/lib/apt/lists/*Release >&2 && echo yes || echo no)"
         want "apt can plan an upgrade from them" yes "$(apt-get -s dist-upgrade >/dev/null && echo yes || echo no)"
     else
         want "dnf fetches the archive's lists" yes "$(thrice dnf -y --refresh makecache >&2 && echo yes || echo no)"
