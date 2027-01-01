@@ -17,19 +17,12 @@ work="$(mktemp -d)" && [ -e "$work" ] || { echo "no temporary folder" >&2; exit 
 trap 'rm -rf "$work"' EXIT
 emulated=1; [[ ! -w /dev/kvm ]] || emulated=0
 [[ "$updates" = yes ]] || : "${COVE_VERSION:?set it to the version the image was built with}"
-# For a loaded image: what its base doesn't have yet (base-lacks.sh). Only those checks are left out, and the log says so.
-for name in ${BASE_LACKS:-}; do
-    case "$name" in is-sandbox | few-programs | packagekit-quiet) ;; *) echo "no check can be left out by the name '$name'" >&2; exit 1 ;; esac
-done
-{ echo "updates=$updates gib=$gib emulated=$emulated cove_version=${COVE_VERSION:-} base_lacks='${BASE_LACKS:-}'"; cat <<'CHECK'; } > "$work/check.sh"
+{ echo "updates=$updates gib=$gib emulated=$emulated cove_version=${COVE_VERSION:-}"; cat <<'CHECK'; } > "$work/check.sh"
 tty=ttyS0; [ "$(uname -m)" != aarch64 ] || tty=hvc0
 set -u
 bad=0
 want() { # <what> <expected> <actual>
     if [ "$2" = "$3" ]; then echo "check ok: $1 = $3"; else echo "check FAIL: $1 = $3, expected $2"; bad=1; fi
-}
-asked() { # <name in base-lacks.sh>
-    case " $base_lacks " in *" $1 "*) echo "check left out: $1, which the published image below this one doesn't have yet"; return 1 ;; esac
 }
 ended() { systemd-analyze time; [ "$bad" = 0 ] && echo "BOOT-TEST: PASS" || echo "BOOT-TEST: FAIL"; }
 systemctl is-system-running --wait >/dev/null
@@ -101,7 +94,7 @@ want "read-ahead of the disk" 256 "$(cat /sys/block/vda/queue/read_ahead_kb)"
 want "udev rules that failed" 0 "$(journalctl -b --no-pager -o cat | grep -c 'cove.*\.rules.*\(Could not\|Failed\)')"
 want "version" "$cove_version" "$(cat /etc/cove/version)"
 # The system's own files start up to four. On Fedora and Rocky they would start some twenty: shared/few-programs.sh.
-asked few-programs && want "programs a command over SSH and a login start" "at most 4" "$(n=$(for how in "SSH_CLIENT=x bash -c" "A=1 bash -lc"; do
+want "programs a command over SSH and a login start" "at most 4" "$(n=$(for how in "SSH_CLIENT=x bash -c" "A=1 bash -lc"; do
     env -i HOME=/root USER=root TERM=xterm-256color PATH=/usr/sbin:/usr/bin strace -f -qq -e trace=execve -e signal=none -o /run/started env $how true > /dev/null 2>&1
     echo $(($(grep -c "execve.* = 0$" /run/started) - 2)); done | sort -n | tr "\n" " "); set -- $n; [ $1 -ge 0 ] && [ $2 -le 4 ] && echo "at most 4" || echo "$n")"
 # What sshd and PAM give a command, before any shell reads a file of its own. SELinux lets a service's ssh-keygen write to .ssh, and not
@@ -109,7 +102,7 @@ asked few-programs && want "programs a command over SSH and a login start" "at m
 key=/root/.ssh/boot-test-key; mkdir -p -m 700 /root/.ssh; restorecon -R /root/.ssh 2>/dev/null
 ssh-keygen -q -t ed25519 -N "" -f $key; cat $key.pub >> /root/.ssh/authorized_keys
 chmod 600 /root/.ssh/authorized_keys; restorecon -R /root/.ssh 2>/dev/null
-asked is-sandbox && want "IS_SANDBOX for a command over SSH" "IS_SANDBOX=1" "$(env -u IS_SANDBOX ssh -F none -i $key -o BatchMode=yes -o StrictHostKeyChecking=no \
+want "IS_SANDBOX for a command over SSH" "IS_SANDBOX=1" "$(env -u IS_SANDBOX ssh -F none -i $key -o BatchMode=yes -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 'tr "\0" "\n" < /proc/$$/environ | grep ^IS_SANDBOX=' 2>&1)"
 rm -f $key $key.pub /root/.ssh/authorized_keys
 want "swap" /dev/zram0 "$(swapon --noheadings --show=NAME)"
@@ -120,7 +113,7 @@ want "sshd, signing in by GSSAPI" "gssapiauthentication no" "$(/usr/sbin/sshd -T
 want "resolvers of a VM that is given none" "1.1.1.1 1.0.0.1 " "$(awk '$1 == "nameserver" {print $2}' /etc/resolv.conf | tr '\n' ' ')"
 want "the file cove's container builds need" "root:root 644" "$(stat -c '%U:%G %a' /etc/ssh/sshd_config.d/00-cove-hardening.conf)"
 if [ $ssh = ssh ]; then
-    asked packagekit-quiet && want "calls of apt to the masked PackageKit" 0 "$(apt-config dump | grep -c org.freedesktop.PackageKit)"
+    want "calls of apt to the masked PackageKit" 0 "$(apt-config dump | grep -c org.freedesktop.PackageKit)"
     want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"
     # The image brings them compiled. One that AppArmor takes for older than its source is compiled anew and written there,
     # with its source's time: when the file itself was changed tells it.
