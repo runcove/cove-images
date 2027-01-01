@@ -4,15 +4,21 @@
 # that is not allowed either (a rootless build), with --no-devices: an empty file stands in for /dev/null then.
 #
 #   seal-folder.sh --image <image folder> --base <dir> --base-tree <folder> --tree <folder> --out <dir> [--no-devices]
+#                  [--allow <list.tsv>]... [--trace <word>]...
 #
 # <base> is what fetch-base.sh wrote, <base-tree> its disk as unpack-disk.sh unpacked it, and <tree> the same with
 # the build's own steps on top. THE TREE IS CHANGED: cleaned and sealed as layer.sh does it. <out> gets the disk, the
 # base's kernel, initrd and boot line. It is refused if the kernel or its modules differ from the base's.
-# Not checked here, unlike in layer.sh: whether a secret is left in the tree.
+#
+# Last, disk-check.py searches the finished disk as it does ours: for keys and tokens, folders that everybody may write to,
+# programs with more rights than who starts them, changed files of packages and so on. What it refuses gives no <out>.
+# Something of your own that it has to let pass stands in a list of yours (--allow), a line each with the reason, in the form
+# of ../disk-check.tsv; "images" there is the name of <image folder>. --trace: a word that must not be on the disk, such as the
+# build machine's name. It needs python3 (3.11 or newer) and debugfs.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 die() { echo "seal-folder: ERROR: $*" >&2; exit 1; }
-IMAGE="" BASE="" BASE_TREE="" TREE="" OUT="" MODE=plain
+IMAGE="" BASE="" BASE_TREE="" TREE="" OUT="" MODE=plain CHECK=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-devices) MODE=plain-no-devices; shift; continue ;;
@@ -20,6 +26,8 @@ while [[ $# -gt 0 ]]; do
         --base) BASE="$(realpath -e "${2:?}")" ;;
         --base-tree) BASE_TREE="$(realpath -e "${2:?}")" ;;
         --tree) TREE="$(realpath -e "${2:?}")" ;;
+        --allow) CHECK+=(--list "$(realpath -e "${2:?}")") ;;
+        --trace) CHECK+=(--trace "${2:?}") ;;
         --out) OUT="$(realpath -m "${2:?}")" ;;
         *) die "unknown option $1" ;;
     esac
@@ -37,5 +45,7 @@ mkdir "$run/disk"
 diff <(kernel_of "$BASE_TREE") <(kernel_of "$TREE") >&2 || die "the kernel or its modules differ from the base's; they have to stay"
 bash "$HERE/seal.sh" "$TREE" "$MODE" "$run" "$BASE/golden.raw" "$BASE_TREE" "$HERE/.." "$IMAGE"
 for f in vmlinuz initrd.img boot_cmdline; do cp "$BASE/$f" "$run/disk/$f"; done
+python3 "$HERE/../tools/disk-check.py" --image "${IMAGE##*/}" --initrd "$run/disk/initrd.img" --list "$HERE/../disk-check.tsv" --list "$HERE/disk-check.tsv" \
+    "${CHECK[@]}" "$run/disk/golden.raw" || die "the finished disk was refused, or could not be searched: see above"
 mv "$run/disk" "$OUT"
 ls -ls "$OUT"
