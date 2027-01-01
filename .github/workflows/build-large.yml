@@ -79,6 +79,7 @@ jobs:
           tests/test-seal-folder.sh
           python3 tests/test-judge-findings.py
           python3 tests/test-disk-check.py
+          python3 tests/test-file-times.py
           python3 tests/test-large-libraries.py
           python3 shared/large/libraries.py --check
           python3 shared/large/libraries.py --arm64 --check
@@ -272,6 +273,23 @@ jobs:
           # Redacted: this log is public.
           "$RUNNER_TEMP/bin/gitleaks" dir "$STATE/tree" --config shared/large/gitleaks.toml --redact=100 --no-banner --exit-code 1
           rm -rf "$STATE/tree"
+      - name: List its files, to compare two builds
+        if: contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
+        timeout-minutes: 10
+        run: |
+          # Only paths, sizes, times and checksums: of a loaded image nothing else is kept here.
+          mkdir "$RUNNER_TEMP/files"
+          docker run --rm --network none -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            python3 /repo/shared/tools/file-times.py list /image/golden.raw > "$RUNNER_TEMP/files/files.tsv"
+          (cd "$STATE/image" && sha256sum golden.raw vmlinuz initrd.img) | tee "$RUNNER_TEMP/files/sums"
+      - name: Keep the list
+        if: contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-${{ env.TYPE }}-${{ matrix.image }}
+          path: ${{ runner.temp }}/files
+          retention-days: 5
+          if-no-files-found: error
       - name: Pack
         id: result
         if: contains(fromJSON('["push", "workflow_run"]'), github.event_name)

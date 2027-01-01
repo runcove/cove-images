@@ -46,9 +46,24 @@ refused "a folder of its own" --image "$ROOT/ubuntu-2604-loaded" "${all[@]}" --t
 refused "a folder of its own" --image "$ROOT/ubuntu-2604-loaded" "${all[@]}" --tree /
 refused "not a system's tree" --image "$ROOT/ubuntu-2604-loaded" "${all[@]}" --tree "$T/b"
 refused "only for Debian and Ubuntu" --image "$ROOT/fedora-44-loaded" "${all[@]}"
+mkdir "$T/own"; sed '/^SNAPSHOT=/d' "$ROOT/ubuntu-2604-loaded/image.env" > "$T/own/image.env"
+refused "has no SNAPSHOT" --image "$T/own" "${all[@]}"
+echo SNAPSHOT=yesterday >> "$T/own/image.env"; refused "has no SNAPSHOT" --image "$T/own" "${all[@]}"
 refused "the kernel or its modules differ" --image "$ROOT/ubuntu-2604-loaded" "${all[@]}"
 [[ "$(find "$T" -maxdepth 1 -name 'seal.*')" = "" && "$(cat "$T/t/boot/vmlinuz-1")" = 2 ]] || fail "a refusal left something"
 ok "refused: missing and unknown options, a wrong tree, SELinux's systems, another kernel"
+
+# What the stages' checks left: seal.sh's own lines, on a small tree
+R="$T/left" esm=var/lib/ubuntu-advantage/apt-esm
+mkdir -p "$R"/root/{.config/{go/telemetry/local,uv},.codex/tmp/a,.local/state/goose/logs/cli} "$R/$esm"/{etc/apt,var/{lib/{dpkg,apt/lists/partial},cache/apt/archives/partial}}
+touch "$R"/root/{.config/{go/telemetry/local/x,uv/uv.toml},.codex/tmp/a/.lock,.codex/own,.local/state/goose/logs/cli/1.log} "$R/$esm"/{etc/apt/sources.list,var/{lib/{dpkg/status,apt/lists/{lock,x_InRelease}},cache/apt/pkgcache.bin}}
+sed -n "/^# What the stages' own checks left/,/^# Leftovers: end/p" "$LARGE/seal.sh" > "$T/lines"; [[ -s "$T/lines" ]] || fail "seal.sh has no such lines"
+R="$R" bash -euo pipefail "$T/lines"; mkdir "$T/empty"; R="$T/empty" bash -euo pipefail "$T/lines" || fail "a tree without them"
+want=".codex/own .config/uv/uv.toml"; [[ "$(cd "$R/root" && find . -type f | sed 's|^./||' | sort | xargs)" = "$want" ]] || fail "other files in /root than $want"
+[[ ! -e "$R/root/.config/go" && ! -e "$R/root/.local/state/goose" ]] || fail "an empty folder is left"
+[[ "$(cd "$R/$esm" && find . -type f | sort | xargs)" = "./etc/apt/sources.list ./var/lib/dpkg/status" && -d "$R/$esm/var/lib/apt/lists/partial" && -d "$R/$esm/var/cache/apt/archives/partial" ]] \
+    || fail "Ubuntu Pro's folder"
+ok "the leftovers of the build's checks and Ubuntu Pro's lists go, and nothing beside them"
 
 # The search at the end: the real one on a small disk, with stand-ins for the sealing and the base's files
 cp -r "$ROOT/shared" "$T/shared"

@@ -17,4 +17,6 @@ debugfs -R "rdump / $dest" "$disk?offset=$start" 2> "$dest.log" || { tail -5 "$d
 if grep -v -e '^debugfs [0-9]' -e '^$' "$dest.log" >&2; then echo "unpack-disk: the disk was not read completely" >&2; exit 1; fi
 rm "$dest.log"
 python3 "$HERE/restore-bits.py" "$disk?offset=$start" "$dest"
+# rdump makes links anew, with the time of this moment. They get one that is the same every day, ../tools/file-times.py's.
+find "$dest" -type l -exec touch -h -d @1767225600 {} +
 [[ -s "$dest/etc/passwd" && ( -s "$dest/var/lib/dpkg/status" || -s "$dest/usr/lib/sysimage/rpm/rpmdb.sqlite" ) ]] || { echo "unpack-disk: $dest is incomplete" >&2; exit 1; }

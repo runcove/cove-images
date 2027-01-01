@@ -91,6 +91,7 @@ jobs:
           python3 tests/test-arm64.py
           tests/test-image-check.sh
           python3 tests/test-disk-check.py
+          python3 tests/test-file-times.py
           tests/test-drop-package-files.sh
           tests/test-agent.sh
           python3 tests/test-sources.py
@@ -287,6 +288,23 @@ jobs:
           if grep -rlF -e "$RUNNER_TEMP" -e "$(hostname)" -e "$BUILD_CONTAINER" "$STATE/tree" "$STATE/image/sources.json"; then
             echo "::error::the image names the machine it was built on"; exit 1
           fi
+      - name: List its files, to compare two builds
+        if: contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
+        timeout-minutes: 10
+        run: |
+          # Only paths, sizes, times and checksums: of a loaded image nothing else is kept here.
+          mkdir "$RUNNER_TEMP/files"
+          docker run --rm --network none -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            python3 /repo/shared/tools/file-times.py list /image/golden.raw > "$RUNNER_TEMP/files/files.tsv"
+          (cd "$STATE/image" && sha256sum golden.raw vmlinuz initrd.img) | tee "$RUNNER_TEMP/files/sums"
+      - name: Keep the list
+        if: contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-amd64-${{ matrix.image }}
+          path: ${{ runner.temp }}/files
+          retention-days: 5
+          if-no-files-found: error
       - name: Is anything in it new
         id: same
         if: inputs.compare
@@ -457,6 +475,23 @@ jobs:
           if grep -rlF -e "$RUNNER_TEMP" -e "$(hostname)" -e "$BUILD_CONTAINER" "$STATE/tree" "$STATE/image/sources.json"; then
             echo "::error::the image names the machine it was built on"; exit 1
           fi
+      - name: List its files, to compare two builds
+        if: contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
+        timeout-minutes: 10
+        run: |
+          # Only paths, sizes, times and checksums: of a loaded image nothing else is kept here.
+          mkdir "$RUNNER_TEMP/files"
+          docker run --rm --network none -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            python3 /repo/shared/tools/file-times.py list /image/golden.raw > "$RUNNER_TEMP/files/files.tsv"
+          (cd "$STATE/image" && sha256sum golden.raw vmlinuz initrd.img) | tee "$RUNNER_TEMP/files/sums"
+      - name: Keep the list
+        if: contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-arm64-${{ matrix.image }}
+          path: ${{ runner.temp }}/files
+          retention-days: 5
+          if-no-files-found: error
       - name: Is anything in it new
         id: same
         if: inputs.compare
