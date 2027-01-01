@@ -43,6 +43,17 @@ class Pack(unittest.TestCase):
         self.addCleanup(setattr, pack, "BLOCK", block)
         self.assertEqual([len(c) for c in pack.chunks(io.BytesIO(data))], whole)
 
+    def test_marks(self):
+        """Hashing in small parts, and not hashing zeros, finds the same marks as the hash over everything at once."""
+        self.assertGreaterEqual(int(pack.hashes(pack.numpy.zeros(64, dtype=pack.numpy.uint8))[-1]), 1 << (64 - pack.LATE))
+        noise = splitmix(1 << 20)
+        for data in (noise, noise[:pack.SPAN + 1], noise[:70], noise[:5], b"", bytes(1 << 18), bytes(pack.SPAN * 3 - 40) + noise[:99999] + bytes(200000) + noise[:7]):
+            data = pack.numpy.frombuffer(data, dtype=pack.numpy.uint8)
+            h = [int(x) for x in pack.hashes(data)] if len(data) > 64 else []
+            wanted = [(i, x >> (64 - pack.EARLY) == 0) for i, x in enumerate(h) if i >= 63 and x >> (64 - pack.LATE) == 0]
+            marks, early = pack.marks_in(data)
+            self.assertEqual([(int(m), bool(e)) for m, e in zip(marks, early, strict=True) if m >= 63], wanted)
+
     def test_layout(self):
         with tempfile.TemporaryDirectory() as t:
             image, out = pathlib.Path(t, "image"), pathlib.Path(t, "layout")

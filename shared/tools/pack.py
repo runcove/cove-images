@@ -36,6 +36,8 @@ TYPES = {"amd64": ("cloud-hypervisor", "x86_64-unknown-linux-musl"), "arm64": ("
 GEAR = numpy.array([int.from_bytes(hashlib.sha256(b"cove-box-gear-v1" + bytes([i])).digest()[:8], "little") for i in range(256)], dtype=numpy.uint64)
 # How many of the hash's top bits must be zero for a cut: up to the average length, and past it.
 EARLY, LATE = 18, 14
+# How many bytes are hashed at once: with eight bytes for each, they stay in the processor's cache.
+SPAN = 1 << 14
 
 
 def hashes(data):
@@ -47,13 +49,24 @@ def hashes(data):
     return h
 
 
+def marks_in(data):
+    """Where the hash's top LATE bits are zero, and which of these have the top EARLY bits zero too."""
+    marks, early = [], []
+    for at in range(0, len(data), SPAN):
+        before = min(at, 63)
+        part = data[at - before:at + SPAN]
+        if not part.any():
+            continue  # A hash over zeros alone is no mark, and a disk has many of them.
+        h = hashes(part)[before:]
+        found = numpy.flatnonzero(h < numpy.uint64(1 << (64 - LATE)))
+        marks.append(found + at)
+        early.append(h[found] < numpy.uint64(1 << (64 - EARLY)))
+    return (numpy.concatenate(marks), numpy.concatenate(early)) if marks else ([], [])
+
+
 def cut(data, last):
     """The lengths of the chunks at the start of the bytes; with `last`, up to their end."""
-    marks = []
-    if len(data) > 64:
-        h = hashes(data)
-        marks = numpy.flatnonzero(h >> numpy.uint64(64 - LATE) == 0)
-        early = (h[marks] >> numpy.uint64(64 - EARLY)) == 0
+    marks, early = marks_in(data)
     start = 0
     while len(data) - start > (0 if last else MOST):
         left = len(data) - start

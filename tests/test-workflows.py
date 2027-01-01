@@ -98,8 +98,14 @@ class Workflows(unittest.TestCase):
         self.assertTrue(all("timeout-minutes" in s for s in steps if "run" in s))
         # The room is looked at after the clean-up and before the first download, and too little of it ends the job.
         first = next(s["run"] for s in steps if "run" in s)
-        self.assertLess(first.index("sudo rm -rf"), first.index("df --output"))
-        self.assertLess(first.index("df --output"), first.index("pip"))
+        self.assertLess(first.index("sudo rm -rf"), first.index("free="))
+        self.assertLess(first.index("free="), first.index("pip"))
+        # Room is made only where there is too little, on either disk.
+        make = re.search(r"avail\(\).*?\nfi\n", first, re.S)[0]
+        for state, top, cleaned in ((45, 15, False), (44, 90, True), (90, 14, True)):
+            done = subprocess.run(["bash", "-ec", f"df() {{ [ $1 != -h ] || return 0; echo ' Avail'; [ $3 = / ] && echo ' {top}G' || echo ' {state}G'; }}; sudo() {{ echo cleaned; }}; {make}"],
+                                  check=True, capture_output=True, text=True, env={"PATH": os.environ["PATH"], "STATE": "/state"})
+            self.assertEqual("cleaned" in done.stdout, cleaned, (state, top))
         check = "\n".join(l for l in first.splitlines() if l.startswith(("free=", '[ "$free"')))
         for room, code in ((29, 1), (30, 0)):
             done = subprocess.run(["bash", "-ec", f"df() {{ echo ' Avail'; echo ' {room}G'; }}; {check}"], check=False,
