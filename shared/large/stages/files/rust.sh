@@ -54,8 +54,9 @@ esac
 SH
 } > /etc/profile.d/09-cove-rust.sh
 # /tmp is in memory on most of the systems, and small: a large build (`cargo install`, a wheel with C in it) fills it while
-# the disk is empty. Compilers and installers go by TMPDIR. /etc/environment reaches PAM's logins, sudo and `cove exec`, the
-# other file a login shell without PAM. /tmp itself stays as the system makes it.
+# the disk is empty. Compilers and installers go by TMPDIR. /etc/environment reaches PAM's logins, `cove exec` and sudo, the
+# other file a login shell without PAM. Only Debian's sudo doesn't read it: there `sudo -i` has it, `sudo <command>` hasn't.
+# /tmp itself stays as the system makes it.
 echo 'TMPDIR="/var/tmp"' >> /etc/environment
 printf '%s\n' '# shellcheck shell=sh' '# Temporary files go to the disk: /tmp is small and in memory on most systems.' \
     ': "${TMPDIR:=/var/tmp}"' 'export TMPDIR' > /etc/profile.d/09-cove-tmpdir.sh
