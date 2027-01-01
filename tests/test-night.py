@@ -285,20 +285,35 @@ class Night(unittest.TestCase):
 
     def test_a_loaded_image_adds_to_the_published_small_one(self):
         """Its list is worked out from the list of the small image it is built on, not from main's."""
-        for name, text in {"rpm-2/image.env": "FAMILY=redhat\nBASE=rpm-1\n", "rpm-2/packages.lock": f"# x {OLD}\n{A}  one.rpm  one.src.rpm\n"}.items():
+        old = f"# Written by shared/large/lock-rpm.sh. The newest packages of {OLD}\n{A}  one-1-1.noarch.rpm  one-1-1.src.rpm\n"
+        for name, text in {"rpm-2/image.env": f"FAMILY=redhat\nBASE=rpm-1\nSNAPSHOT={OLD}\nARM64_SNAPSHOT={OLD}\n", "rpm-2/packages.lock": old,
+                           "rpm-2/packages.arm64.lock": old, "rpm-1/packages.arm64.lock": "main's\n"}.items():
             (self.root / name).parent.mkdir(exist_ok=True)
             (self.root / name).write_text(text)
         self.commit()
         bases = self.root.parent / "bases"
         (self.root.parent / "bases.lists").mkdir()
         (self.root.parent / "bases.lists/rpm-2").write_text("the published one's\n")
+        (self.root.parent / "bases.lists/rpm-2.arm64").write_text("the published one's for arm64\n")
         seen = []
-        def fake(*_command):
-            seen.append((self.root / "rpm-1/packages.lock").read_text())
+        def fake(*command):
+            lock = "packages.arm64.lock" if command[-1] == "--arm64" else "packages.lock"
+            seen.append((lock, (self.root / "rpm-1" / lock).read_text()))
+            if new:
+                (self.root / "rpm-2" / lock).write_text(old.replace(OLD, new[lock]).replace("one-1-1", "one-1-2"))
+        new, note = {}, {"held": []}
+        renew = lambda: versions.rpm_list(self.root / "rpm-2", "large", argparse.Namespace(builder="b", work=self.root.parent, bases=bases), note)
         with mock.patch.object(versions, "run", fake):
-            versions.rpm_list(self.root / "rpm-2", "large", argparse.Namespace(builder="b", work=self.root.parent, bases=bases), {"held": []})
-        self.assertEqual(seen, ["the published one's\n"])
-        self.assertEqual(self.git("status", "--porcelain"), "")
+            renew()
+            self.assertEqual(seen, [("packages.arm64.lock", "the published one's for arm64\n"), ("packages.lock", "the published one's\n")])
+            self.assertEqual(self.git("status", "--porcelain"), "")
+            # Each list's moment goes to its own line, and the rules let both through.
+            new = {"packages.arm64.lock": "20261231T010000Z", "packages.lock": "20261231T020000Z"}
+            renew()
+        self.assertEqual(note["held"], [])
+        env = (self.root / "rpm-2/image.env").read_bytes()
+        self.assertIn(b"\nSNAPSHOT=20261231T020000Z\nARM64_SNAPSHOT=20261231T010000Z\n", env)
+        self.assertIsNone(bundle.why_not("rpm-2/image.env", env))
 
     # Tools
 
@@ -722,6 +737,8 @@ class Published(unittest.TestCase):
         name = "fedora-44-slim"
         found = published.rpm_list(Fake({name: {"2027-01-02": index, "versions-2027-01-02": layers}}, parts), name)
         self.assertEqual(found, (ROOT / name / "packages.lock").read_bytes())
+        found = published.rpm_list(Fake({name: {"2027-01-02": index, "versions-2027-01-02": layers}}, parts), name, "packages.arm64.lock")
+        self.assertEqual(found, (ROOT / name / "packages.arm64.lock").read_bytes())
 
     def test_a_base_without_its_versions_file(self):
         """Only the loaded image on that small one stays behind."""

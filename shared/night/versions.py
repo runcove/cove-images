@@ -456,9 +456,10 @@ def older(old, new):
 def rpm_list(image, side, args, note):
     """Write an image's list of RPM packages anew. A list with the same packages stays as it is, its date too."""
     # A loaded image's list is what it adds to its small image. So the small one's list has to be that of the published one.
-    base = args.bases and args.bases.with_name(f"{args.bases.name}.lists") / image.name
-    below = base and ROOT / settings(image)["BASE"] / "packages.lock"
+    lists = args.bases and args.bases.with_name(f"{args.bases.name}.lists")
     for lock in sorted(image.glob("packages*.lock")):
+        base = lists and lists / (image.name + (".arm64" if "arm64" in lock.name else ""))
+        below = base and ROOT / settings(image)["BASE"] / lock.name
         old = lock.read_text()
         script = "shared/rpm/lock.sh" if side == "slim" else "shared/large/lock-rpm.sh"
         more = [] if side == "slim" else ["/cache"]
@@ -468,8 +469,6 @@ def rpm_list(image, side, args, note):
                 raise ValueError(why)
             if not args.builder:
                 raise RuntimeError("no --builder to work it out in")
-            if side == "large" and "arm64" in lock.name:
-                raise RuntimeError("nobody has written yet how the night renews an arm64 list on top of the published small image")
             (args.work / "rpm").mkdir(exist_ok=True)
             if base:
                 below.write_bytes(base.read_bytes())
@@ -494,7 +493,8 @@ def rpm_list(image, side, args, note):
         elif side == "large":
             moment = re.search(STAMP, new.split("\n", 1)[0])[0]
             env = image / "image.env"
-            env.write_text(re.sub(rf"(?m)^SNAPSHOT={STAMP}$", f"SNAPSHOT={moment}", env.read_text()))
+            which = "ARM64_SNAPSHOT" if "arm64" in lock.name else "SNAPSHOT"
+            env.write_text(re.sub(rf"(?m)^{which}={STAMP}$", f"{which}={moment}", env.read_text()))
 
 
 def main():

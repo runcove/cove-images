@@ -247,7 +247,7 @@ def rpm(old, new, now):
 
 def lines(old, new, now):
     """A file that people write: only the lines with the archive's moment or the base may be others."""
-    form = re.compile(rf"(Snapshot=|SNAPSHOT=|URIs: https://snapshot\.debian\.org/archive/debian(?:-security)?/)({STAMP})|(BASE_DIGEST=)(sha256:{SHA})", re.A)
+    form = re.compile(rf"(Snapshot=|(?:ARM64_)?SNAPSHOT=|URIs: https://snapshot\.debian\.org/archive/debian(?:-security)?/)({STAMP})|(BASE_DIGEST=)(sha256:{SHA})", re.A)
     a, b = old.split("\n"), new.split("\n")
     need(len(a) == len(b), "another number of lines")
     for x, y in zip(a, b):

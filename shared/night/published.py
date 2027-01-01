@@ -4,7 +4,8 @@
 Usage: published.py label <owner> slim|large              today's next date label, above all that these images have
        published.py yesterday <owner> slim|large <file>   the versions file of the newest of these images; no file if none has one
        published.py bases <owner> <file>                  "<loaded image> <digest>" each: the newest small image to build it on.
-                                                          <file>.lists/<loaded image> is that small image's list of RPM packages
+                                                          <file>.lists/<loaded image> is that small image's list of RPM packages, and
+                                                          <loaded image>.arm64 beside it the one for arm64
        published.py recent <owner> <loaded image>         stop unless it is built on one of the three newest of its small image
        published.py latest <owner>                        the loaded images whose "latest" is one that was taken back, as JSON: "move", each
                                                           with the label and digest to go back to and the digest it is on, and "stuck", each with the reason
@@ -224,9 +225,9 @@ def yesterday(registry, side):
     return None
 
 
-def rpm_list(registry, image):
+def rpm_list(registry, image, lock="packages.lock"):
     """The list of RPM packages that the newest one was made from: in its versions file, or else in its commit."""
-    name, (label, record) = f"{image}/packages.lock", registry.record(image)
+    name, (label, record) = f"{image}/{lock}", registry.record(image)
     if data := versions_of(registry, image, label, record):
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
             if name in tar.getnames():
@@ -249,12 +250,13 @@ def main():
             lists = pathlib.Path(f"{path}.lists")
             lists.mkdir()
             for image, base in images("large").items():
-                if (ROOT / base / "packages.lock").exists():
-                    try:
-                        (lists / image).write_bytes(rpm_list(registry, base))
-                    except Gone as e:
-                        warn(f"{e}. So {image} is not renewed tonight")
-                        del found[image]
+                try:
+                    for lock, name in (("packages.lock", image), ("packages.arm64.lock", f"{image}.arm64")):
+                        if (ROOT / base / lock).exists():
+                            (lists / name).write_bytes(rpm_list(registry, base, lock))
+                except Gone as e:
+                    warn(f"{e}. So {image} is not renewed tonight")
+                    del found[image]
             pathlib.Path(path).write_text("".join(f"{i} {f[1]}\n" for i, f in found.items()))
         case ["recent", owner, image] if image in images("large"):
             recent(Registry(owner), image)
