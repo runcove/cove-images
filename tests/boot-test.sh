@@ -12,7 +12,8 @@ set -euo pipefail
 G="$(cd "${1:?usage: boot-test.sh <image folder> [<seconds> [<GiB>]]}" && pwd)" limit="${2:-900}" gib="${3:-0}"
 work="$(mktemp -d)" && [ -e "$work" ] || { echo "no temporary folder" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT
-{ echo "gib=$gib cove_version=${COVE_VERSION:?set it to the version the image was built with}"; cat <<'CHECK'; } > "$work/check.sh"
+emulated=1; [[ ! -w /dev/kvm ]] || emulated=0
+{ echo "gib=$gib emulated=$emulated cove_version=${COVE_VERSION:?set it to the version the image was built with}"; cat <<'CHECK'; } > "$work/check.sh"
 tty=ttyS0; [ "$(uname -m)" != aarch64 ] || tty=hvc0
 set -u
 bad=0
@@ -52,6 +53,8 @@ if [ $ssh = ssh ]; then want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/sha
     want "what SELinux refused" "" "$(journalctl -b --no-pager -o cat | grep -a 'avc: *denied' | sort -u | head -20)"
     want "files without a right SELinux label" "" "$(restorecon -Rnv /etc /usr /var /root /boot 2>&1 | head -20)"
     want "types of the agent and of sshd" "unconfined_service_t sshd_t " "$(for u in cove-agent sshd; do ps -o label= -p "$(systemctl show -p MainPID --value $u)" | cut -d: -f3; done | tr '\n' ' ')"
+    # That makes an initrd. Up to half of the work is packing it, which nothing here looks at: emulated, it stays unpacked.
+    [ "$emulated" = 0 ] || echo 'compress="cat"' > /etc/dracut.conf.d/zz-boot-test.conf
     want "a kernel put in place by the system" yes "$(k=$(uname -r); mv /boot/vmlinuz-$k /boot/k && kernel-install add $k /usr/lib/modules/$k/vmlinuz && cmp -s /boot/k /boot/vmlinuz-$k && echo yes || echo no)"
 fi
 if [ "$gib" -gt 0 ]; then
