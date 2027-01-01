@@ -235,6 +235,11 @@ class Withdrawn(ValueError):
     """What we have is not what its maker offers any more. We keep it, and a person has to hear of it the same morning."""
 
 
+class Meant(ValueError):
+    """Packages that stay because somebody wrote it so. Any other reason is a fault, and told as an error: an image whose packages are not
+    renewed gets no repairs, and looks the same as one for which there are none."""
+
+
 def unchanged(commit, *paths):
     return not subprocess.run(["git", "-C", ROOT, "diff", "--quiet", commit, "HEAD", "--", *paths], check=False, capture_output=True).returncode
 
@@ -421,7 +426,7 @@ def archive(image, note, now):
         url = f"https://snapshot.debian.org/mr/timestamp?archive=debian&after={(now - datetime.timedelta(days=7)).strftime('%Y%m%dT%H%M%SZ')}"
     try:
         if why := not_this(image.name, "*"):
-            raise ValueError(why)
+            raise Meant(why)
         ago = lambda hours: (now - datetime.timedelta(hours=hours)).strftime("%Y%m%dT%H%M%SZ")
         # A copy of Debian's archive can still be on its way for a while after it is listed.
         moment = newest(get(url).decode(), "ubuntu" if ubuntu else "debian", ago(3))
@@ -431,7 +436,8 @@ def archive(image, note, now):
         if moment < ago(24 * STALE):
             raise ValueError(f"the archive has nothing newer than {moment}")
     except Exception as e: # pylint: disable=broad-except
-        note["held"].append({"tool": f"the packages of {image.name}", "stays": max(at, default="?"), "refused": "", "why": f"{type(e).__name__}: {str(e)[:300]}"})
+        note["held"].append({"tool": f"the packages of {image.name}", "stays": max(at, default="?"), "refused": "", "why": f"{type(e).__name__}: {str(e)[:300]}",
+                             **({} if isinstance(e, Meant) else {"failed": True})})
         return
     for f in files:
         f.write_text(pattern.sub(rf"\g<1>{moment}", f.read_text()))
@@ -465,7 +471,7 @@ def rpm_list(image, side, args, note):
         more += ["--arm64"] if "arm64" in lock.name else []
         try:
             if why := not_this(image.name, "*"):
-                raise ValueError(why)
+                raise Meant(why)
             if not args.builder:
                 raise RuntimeError("no --builder to work it out in")
             if side == "large" and "arm64" in lock.name:
@@ -484,7 +490,7 @@ def rpm_list(image, side, args, note):
         except Exception as e: # pylint: disable=broad-except
             lock.write_text(old)
             note["held"].append({"tool": f"the packages of {image.name}{' (arm64)' if 'arm64' in lock.name else ''}", "stays": "the list it had", "refused": "",
-                                 "why": f"{type(e).__name__}: {str(e)[:300]}", **({"withdrawn": True} if isinstance(e, Withdrawn) else {})})
+                                 "why": f"{type(e).__name__}: {str(e)[:300]}", **({} if isinstance(e, Meant) else {"withdrawn": True} if isinstance(e, Withdrawn) else {"failed": True})})
             continue
         finally:
             if base:
@@ -538,14 +544,15 @@ def main():
 
 def tell(held):
     """To the log, and where the office's watch reads it without a login: as annotations, which GitHub shows ten of for a step. What a
-    maker has withdrawn comes first and has a title of its own. All of them are in the versions file too."""
-    held = sorted(held, key=lambda h: not h.get("withdrawn"))
+    maker has withdrawn comes first, then packages that could not be renewed, as an error. All of them are in the versions file too."""
+    held = sorted(held, key=lambda h: (not h.get("withdrawn"), not h.get("failed")))
     for n, h in enumerate(held):
         text = f"{h['tool']} stays at {h['stays']}, not {h['refused'] or 'renewed'}: {h['why']}".replace("\n", " ")
         if n == 9 and len(held) > 10:
             text = f"{len(held) - 9} more: " + ", ".join(x["tool"] for x in held[9:])
         if os.environ.get("GITHUB_ACTIONS") and n < 10:
-            print(f"::warning title={'withdrawn' if h.get('withdrawn') else 'held'}::{text}")
+            kind = "warning title=withdrawn" if h.get("withdrawn") else "error title=packages not renewed" if h.get("failed") else "warning title=held"
+            print(f"::{kind}::{text}")
         say(f"HELD: {h['tool']}: {h['why']}")
 
 
