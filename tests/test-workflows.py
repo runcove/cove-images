@@ -171,6 +171,14 @@ class Workflows(unittest.TestCase):
                                   capture_output=True, env={"PATH": os.environ["PATH"], "STATE": "/"})
             self.assertEqual(done.returncode, code, room)
 
+    def test_each_test_has_a_limit(self):
+        """One that hangs is stopped and named, and doesn't take the job with it."""
+        for name, step in (("build", "Tests"), ("build-large", "Tests that need no image")):
+            [run] = [s["run"] for j in FLOWS[name]["jobs"].values() for s in j.get("steps", ()) if s.get("name") == step]
+            tests = [line for line in run.splitlines() if re.search(r"tests/|--check", line) and not line.startswith("#")]
+            self.assertGreater(len(tests), 15)
+            self.assertEqual([t for t in tests if not re.match(r"tests/limit\.sh 120 \S", t)], ["tests/test-limit.sh"] * (name == "build"))
+
     def test_the_disk_is_searched_before_the_image_leaves_the_machine(self):
         for name, job in (("build", "build"), ("build", "build-arm64"), ("build-large", "build"), ("build-large", "build-arm64")):
             build = FLOWS[name]["jobs"][job]

@@ -13,6 +13,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.dont_write_bytecode = True
@@ -344,6 +345,33 @@ class DiskCheck(unittest.TestCase):
             self.assertEqual(self.check(*change)[0], 2, change)
         subprocess.run(["rm", "-r", self.tree / "var/lib/dpkg"], check=True)
         self.assertEqual(self.check()[0], 2)
+
+    def broken(self, change, *more):
+        """Exit code, output and seconds of a search of the clean disk in which this Python has changed something first."""
+        self.assertEqual(self.check()[0], 0)
+        code = (f"import importlib.util, os, signal, sys, time\nspec = importlib.util.spec_from_file_location('search', {str(TOOL)!r})\n"
+                f"tool = sys.modules['search'] = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(tool)\n{change}\nsys.exit(tool.main())\n")
+        begun = time.monotonic()
+        done = subprocess.run([sys.executable, "-c", code, "--image", "test-1-slim", "--initrd", self.tmp / "initrd.img", "--list", self.tmp / "list.tsv", *more, self.tmp / "disk"],
+                              capture_output=True, text=True, check=False, timeout=60)
+        return done.returncode, done.stdout + done.stderr, time.monotonic() - begun
+
+    def test_a_process_of_the_search_that_is_killed(self):
+        code, out, _ = self.broken("def killed(*_): os.kill(os.getpid(), signal.SIGKILL)\ntool.read_piece = killed")
+        self.assertEqual((code, out), (2, "disk-check: ERROR: one of the processes of the search was killed\n"))
+
+    def test_an_error_while_others_are_at_work(self):
+        """multiprocessing.Pool hung in about one of three such rounds."""
+        change = ("def unread(*_): raise tool.Unreadable('this part')\ntool.read_files = unread\n"
+                  "def much(*_): return b'x' * 300000\ntool.pieces = lambda _: [(0, 1)] * 30\ntool.read_piece = much")
+        for _ in range(8):
+            self.assertEqual(self.broken(change)[:2], (2, "disk-check: ERROR: this part\n"))
+
+    def test_a_search_that_hangs_ends_as_an_error(self):
+        for where in ("read_piece", "packaged"): # in one of its processes, and in itself
+            code, out, took = self.broken(f"def slow(*_): time.sleep(300)\ntool.{where} = slow", "--minutes", "0.1")
+            self.assertEqual((code, out), (2, "disk-check: ERROR: not done after 0.1 minutes, so the disk was not searched\n"))
+            self.assertLess(took, 50)
 
     def test_what_every_vm_must_have_of_its_own(self):
         value, number = "$y$" + some(40), some(32)
