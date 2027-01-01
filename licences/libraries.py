@@ -71,6 +71,8 @@ KNOWN = {
     "CDLA-Permissive-2.0": r"Community Data License Agreement.*Permissive", "EUPL": r"European Union Public Licen[cs]e.*Definitions",
     "Unicode": r"UNICODE, INC\. LICENSE AGREEMENT|UNICODE LICENSE V3|COPYRIGHT AND PERMISSION NOTICE.*Unicode",
     "WTFPL": r"DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE.*TERMS AND CONDITIONS",
+    # Terms that are not open source. Some have the words of MIT or Apache in them too, for a later day.
+    "not open source": r"Functional Source License|Business Source License|Server Side Public License|Elastic License|Commons Clause|PolyForm [A-Z]|Sustainable Use License",
 }
 KNOWN = {name: re.compile(pattern.replace(" ", r"\s+"), re.I | re.S) for name, pattern in KNOWN.items()}
 

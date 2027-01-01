@@ -135,7 +135,8 @@ class UpdateAgents(unittest.TestCase):
         mit, own = b"Permission is hereby granted, free of charge, to", b"Our own terms of 2026, with two years"
         self.releases("crush", self.release("crush", new), self.release("crush", old))
         for was, now, moves, look in ((mit, mit, 1, 0), (own, own.replace(b"2026", b"2027"), 1, 0), (apache, b"Copyright (c) us\n" + apache, 1, 1),
-                                      (mit, own, 0, 0), (own, mit, 0, 0), (own, own + b", and a fee", 0, 0), (apache, mit, 0, 0), (apache, apache + mit, 0, 0)):
+                                      (mit, own, 0, 0), (own, mit, 0, 0), (own, own + b", and a fee", 0, 0), (apache, mit, 0, 0), (apache, apache + mit, 0, 0),
+                                      (mit, b"Functional Source License, Version 1.1, MIT Future License\n" + mit, 0, 0), (apache, b"Commons Clause\n" + apache, 0, 0)):
             with self.subTest(now):
                 self.licences, self.said[:] = {old: was, new: now}, []
                 got, held = self.update(crush="")
