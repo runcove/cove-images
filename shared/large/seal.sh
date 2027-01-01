@@ -15,6 +15,7 @@ refuse() { echo "seal: refused: $*" >&2; exit 1; }
 # shellcheck source=/dev/null
 . "$image/image.env"
 FAMILY="${FAMILY:-debian}"
+file_times=(python3 -I "$shared/tools/file-times.py")
 made=()
 unmake() { [[ "${#made[@]}" -eq 0 ]] || rm -rf "${made[@]}"; made=(); }
 if [[ "$lower" == plain* ]]; then
@@ -86,6 +87,9 @@ COVE_BOX_ROOT="$R" COVE_SEAL_TEST=1 APT_HOSTS="${APT_HOSTS:?}" sh "$shared/seal/
 # The same two files as ../mkosi.finalize puts into the base last.
 last_files=(etc/resolv.conf etc/ssh/sshd_config.d/00-cove-hardening.conf)
 for f in "${last_files[@]}"; do install -D -m 0644 "$shared/last/$f" "$R/$f"; done
+"${file_times[@]}" tree "$R" "${SNAPSHOT:?}"
+# -r: the old caches go, each of which holds the time its folder had.
+[[ ! -x "$R/usr/bin/fc-cache" ]] || in_tree fc-cache -s -r
 if [[ "$lower" == plain* ]]; then unmake; else umount "$R/proc" "$R/run"; umount -l "$R/dev"; fi
 # The start tests look here for systemd's version. pack.sh writes the whole record in its place.
 python3 -I - "$R/usr/share/doc/cove-box/packages.tsv" > "$run/disk/sources.json" <<'P'
@@ -109,7 +113,7 @@ mib=$(((used + used / 10) / 1048576 + 1024)) least=$((($(stat -c %s "$disk") - s
 [[ "$mib" -ge "$least" ]] || mib="$least"
 truncate -s "$((start + (mib + 1) * 1048576))" "$new"
 sfdisk -d "$disk" | sed -E -e '/^last-lba:/d' -e "s/, size= *[0-9]+/, size= $((mib * 2048))/" | sfdisk -q "$new"
-mke2fs -q -t ext4 -F -b 4096 -U "$uuid" -L "$label" -m 1 -E "offset=$start,lazy_itable_init=1,root_owner=0:0" -d "$R" "$new" "$((mib * 256))"
+E2FSPROGS_FAKE_TIME=1767225600 mke2fs -q -t ext4 -F -b 4096 -U "$uuid" -L "$label" -m 1 -E "offset=$start,hash_seed=$uuid,lazy_itable_init=1,root_owner=0:0" -d "$R" "$new" "$((mib * 256))"
 part "write the file system"
 e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the new file system has errors" >&2; exit 1; }
 if [[ "$FAMILY" == redhat ]]; then
@@ -121,7 +125,9 @@ else
     python3 -I "$shared/large/labels.py" --none "$new"
     part "take the build machine's labels away"
 fi
-e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the file system has errors after the labels" >&2; exit 1; }
+"${file_times[@]}" disk "$new" "$SNAPSHOT"
+part "set the files' times"
+e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the file system has errors after the labels and times" >&2; exit 1; }
 for f in "${last_files[@]}"; do
     debugfs -R "cat /$f" "$new?offset=$start" 2>/dev/null | cmp -s - "$shared/last/$f" || refuse "/$f on the disk is not shared/last/$f"
 done
