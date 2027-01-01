@@ -143,6 +143,18 @@ class FileTimes(unittest.TestCase):
         self.assertIn("ETB", subprocess.run(["debugfs", "-R", "stat /holes", f"{disk}?offset=1048576"], capture_output=True, text=True, check=True).stdout)
         self.assertEqual({n: self.times(disk, f"/{n}")["mtime"] for n in contents}, {n: by(c) for n, c in contents.items()})
 
+    def test_the_list(self):
+        tree = self.tree("t", MOMENT + DAY)
+        (tree / "long").symlink_to("x" * 200)
+        said = subprocess.run([sys.executable, "-I", TOOL, "list", self.disk(tree)], capture_output=True, text=True, check=True).stdout.splitlines()
+        lines = {line.split("\t")[0]: line.split("\t")[1:] for line in said}
+        sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        self.assertEqual(lines["b'/usr/bin/tool'"], ["100644", "7", str(by("a tool\n")), sha("a tool\n")])
+        self.assertEqual(lines["b'/usr/bin/second-name'"], lines["b'/usr/bin/tool'"])
+        self.assertEqual((lines["b'/usr/bin/link'"][3], lines["b'/long'"][3]), (sha("tool"), sha("x" * 200)))
+        self.assertEqual(lines["b'/usr/bin'"][3], "-")
+        self.assertEqual(len(said), len(list(tree.rglob("*"))) + 1, "every file, and lost+found")
+
     def test_folders_of_fonts(self):
         tree = self.tree("t", MOMENT + DAY)
         self.step("tree", tree)

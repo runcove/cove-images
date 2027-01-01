@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""file-times.py tree <tree> <moment> | disk <disk.raw> <moment>: what a build made gets a time from its content, and not that of its day.
+"""file-times.py tree <tree> <moment> | disk <disk.raw> <moment> | list <disk.raw>: what a build made gets a time from its content, and not that of its day.
 
 Else the same tools look like new files in every image, and a build in layers on top of it keeps them all again. <moment> is
 the one that the image's packages are from, such as 20261226T100000Z: a file from before it came out of a package or an archive,
@@ -12,6 +12,7 @@ tree: first, as the tree's root user. Some files hold or follow the time of anot
       - AppArmor's compiled profiles count only if no profile is younger, so they get the youngest one's time;
       - fontconfig's caches hold that of their folders. These get their time here, and the caller runs fc-cache after it.
 disk: last, when nothing else writes to the disk. Each file's four times become the one it was last changed.
+list: changes nothing. A line for each file: its path, mode, size, time and the sha256 of its content, to compare two builds.
 
 Whoever moves MADE or SPAN makes every file of every image look new once more.
 """
@@ -129,10 +130,14 @@ class Inodes:
 
     def time(self, inode):
         """The time by its content for a file, and MADE for all else."""
+        return by_content(self.digest(inode)) if stat.S_ISREG(self.number("H", self.at(inode))) and inode > 10 else MADE
+
+    def digest(self, inode):
+        """The sha256 of a file's content, or of where a link leads."""
         at = self.at(inode)
-        if not stat.S_ISREG(self.number("H", at)) or inode < 11:
-            return MADE
         size, done, digest = self.number("I", at + 4) | self.number("I", at + 108) << 32, 0, hashlib.sha256()
+        if stat.S_ISLNK(self.number("H", at)) and size < 60:  # It stands where a file has its extents.
+            return hashlib.sha256(self.data[at + 40:at + 40 + size]).digest()
 
         def zeros(until):
             for begin in range(done, until, 1 << 20):
@@ -147,14 +152,32 @@ class Inodes:
                 digest.update(piece)
             done = end
         zeros(size)
-        return by_content(digest.digest())
+        return digest.digest()
 
 
-def disk_step(path, moment):
+def open_disk(path):
     spec = importlib.util.spec_from_file_location("image_check", pathlib.Path(__file__).resolve().parent / "image-check.py")
     image_check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(image_check)
-    disk = image_check.Disk(path)
+    return image_check.Disk(path)
+
+
+def list_step(path):
+    disk = open_disk(path)
+    with open(path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        table = Inodes(data, disk.start)
+
+        def line(entry):
+            name, inode, mode = entry
+            content = table.digest(inode).hex() if stat.S_ISREG(mode) or stat.S_ISLNK(mode) else "-"
+            return f"{name.encode(errors='surrogateescape')!r}\t{mode:o}\t{table.number('I', table.at(inode) + 4)}\t{table.changed(inode)}\t{content}"
+
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            print("\n".join(pool.map(line, sorted(disk.walk()))))
+
+
+def disk_step(path, moment):
+    disk = open_disk(path)
     # 2, 7 and 8 have no name in a folder: the top, the room to grow, and the journal.
     inodes = sorted({2, 7, 8} | {inode for _, inode, _ in disk.walk()})
     with open(path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
@@ -177,6 +200,8 @@ def disk_step(path, moment):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "list":
+        return list_step(os.path.realpath(sys.argv[2]))
     if len(sys.argv) != 4 or sys.argv[1] not in ("tree", "disk"):
         sys.exit(__doc__)
     moment = datetime.datetime.strptime(sys.argv[3], "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()

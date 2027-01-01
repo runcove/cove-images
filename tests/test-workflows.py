@@ -142,7 +142,9 @@ class Workflows(unittest.TestCase):
         # A pull request, a person, or publish-large.yml. Only for the last one, after a push or a night, the image is kept.
         self.assertEqual(set(flow[True]), {"pull_request", "workflow_dispatch", "workflow_call"})
         for step in flow["jobs"]["build"]["steps"]:
-            if "upload-artifact" in step.get("uses", "") or step.get("id") == "result":
+            if step.get("name") in ("List its files, to compare two builds", "Keep the list"):
+                self.assertEqual(step["if"], """contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)""")
+            elif "upload-artifact" in step.get("uses", "") or step.get("id") == "result":
                 self.assertEqual(step["if"], """contains(fromJSON('["push", "workflow_run"]'), github.event_name)""")
         self.assertEqual(flow[True]["workflow_dispatch"]["inputs"]["image"]["options"], LARGE)
         text = (ROOT / ".github/workflows/build-large.yml").read_text()
