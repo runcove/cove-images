@@ -15,7 +15,7 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "build-large", "publish", "publish-large")}
+FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "build-large", "publish", "publish-large", "take-back")}
 # Without the large images (BASE), which build.yml and publish.yml do not make.
 FOLDERS = sorted(p.parent.name for p in ROOT.glob("*/image.env") if not re.search("^BASE=", p.read_text(), re.M))
 LARGE = sorted(p.parent.name for p in ROOT.glob("*/image.env") if p.parent.name not in FOLDERS)
@@ -192,6 +192,36 @@ class Workflows(unittest.TestCase):
         for part in ("workflow_run.path == '.github/workflows/publish.yml'", "head_branch == 'main'", "head_repository.full_name == github.repository"):
             self.assertIn(" && github.event.workflow_run." + part.removeprefix("workflow_run."), first)
         self.assertEqual(first.count("||"), 1)
+
+    def test_latest_goes_back(self):
+        flow = FLOWS["take-back"]
+        self.assertEqual(flow[True], {"push": {"branches": ["main"], "paths": ["shared/night/taken-back.tsv"]}})
+        which, move = flow["jobs"]["which"], flow["jobs"]["move"]
+        self.assertEqual((which["permissions"], move["permissions"], move["environment"]), ({"contents": "read"}, {"packages": "write"}, "publish"))
+        self.assertFalse(any("uses" in s for s in move["steps"]), "the job that may write runs nothing of this repository")
+        label = next(s for s in FLOWS["publish-large"]["jobs"]["label"]["steps"] if s["name"] == "Label")["env"]
+        env, run = move["steps"][0]["env"], move["steps"][0]["run"]
+        for name in ("COSIGN", "COSIGN_SHA256", "ORAS", "ORAS_SHA256", "IDENTITY"):
+            self.assertEqual(env[name], label[name])
+        with tempfile.TemporaryDirectory() as t:
+            t = pathlib.Path(t)
+            (t / "oras").write_text(f"""#!/bin/bash
+case "$1" in login) ;; tag) echo "$2 $3" >> {t}/moved ;; resolve) [[ "$2" == *:latest ]] && tail -n1 {t}/moved | grep -o 'sha256:[0-9a-f]*' || echo "$THERE" ;; esac""")
+            (t / "cosign").write_text('#!/bin/bash\n[ "$SIGNED" = yes ]')
+            for f in ("oras", "cosign"):
+                (t / f).chmod(0o755)
+            subprocess.run(["tar", "-czf", t / "oras.tar", "-C", t, "oras"], check=True)
+            sha = lambda f: hashlib.sha256((t / f).read_bytes()).hexdigest()
+            (t / "run").mkdir()
+            good = {"PATH": os.environ["PATH"], "RUNNER_TEMP": f"{t}/run", "GITHUB_STEP_SUMMARY": f"{t}/s", "FOLDER": "x-1-loaded", "LABEL": "2027-01-01", "DIGEST": "sha256:" + "a" * 64, "OWNER": "O",
+                    "TOKEN": "t", "IDENTITY": "i", "THERE": "sha256:" + "a" * 64, "SIGNED": "yes", "COSIGN": "cosign", "COSIGN_SHA256": sha("cosign"), "ORAS": "oras.tar", "ORAS_SHA256": sha("oras.tar")}
+            fake = f'curl() {{ local a=("$@"); cp "{t}/${{a[-1]}}" "${{a[-2]}}"; }}\n'
+            for change, moves in (({}, True), ({"SIGNED": "no"}, False), ({"THERE": "sha256:" + "b" * 64}, False), ({"FOLDER": "x-1-slim"}, False), ({"FOLDER": "../x-loaded"}, False),
+                                  ({"LABEL": "latest"}, False), ({"DIGEST": "latest"}, False), ({"COSIGN_SHA256": "0" * 64}, False), ({"ORAS_SHA256": "0" * 64}, False)):
+                (t / "moved").unlink(missing_ok=True)
+                done = subprocess.run(["bash", "-eo", "pipefail", "-c", fake + run.replace('"$ORAS"\n', '"$RUNNER_TEMP/oras.tar.gz" "$ORAS"\n').replace('"$COSIGN"\n', '"$RUNNER_TEMP/cosign" "$COSIGN"\n')],
+                                      env=good | change, check=False, capture_output=True, text=True)
+                self.assertEqual((done.returncode == 0, (t / "moved").exists()), (moves, moves), (change, done.stderr))
 
     def test_a_push_does_not_wait_for_a_night(self):
         for name in ("publish", "publish-large", "build", "build-large"):

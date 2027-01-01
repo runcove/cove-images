@@ -1,0 +1,86 @@
+# take-back.yml: "latest" of a loaded image goes back to the newest good one, once shared/night/taken-back.tsv names the image it is on.
+# shared/night/README.md says when. Nothing is built, signed or deleted here, and a date label never moves.
+#
+# Two jobs, as in publish.yml: the one that reads this repository may not write, and the one that may write runs nothing of it.
+name: take-back
+
+on:
+  push:
+    branches: [main]
+    paths: [shared/night/taken-back.tsv]
+
+permissions: {}
+
+concurrency:
+  group: take-back
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  which:
+    name: Which images
+    if: vars.PUBLISH_LARGE == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.which.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: which
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          .github/cosign.sh "$RUNNER_TEMP/cosign"
+          images="$(COSIGN="$RUNNER_TEMP/cosign" python3 shared/night/published.py latest "$OWNER")"
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+
+  move:
+    name: Move "latest" of ${{ matrix.to.image }} back
+    needs: which
+    if: needs.which.outputs.images != '[]' && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    strategy:
+      fail-fast: false
+      matrix:
+        to: ${{ fromJSON(needs.which.outputs.images) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: publish
+    permissions:
+      packages: write
+    steps:
+      - name: Move it, once the signature is checked
+        env:
+          FOLDER: ${{ matrix.to.image }}
+          LABEL: ${{ matrix.to.label }}
+          DIGEST: ${{ matrix.to.digest }}
+          OWNER: ${{ github.repository_owner }}
+          TOKEN: ${{ github.token }}
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish-large.yml@refs/heads/main
+          COSIGN: https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
+          COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+          ORAS: https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
+          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+        run: |
+          [[ "$FOLDER" =~ ^[a-z0-9-]+-loaded$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$LABEL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
+          image="ghcr.io/${OWNER,,}/cove-$FOLDER"
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/oras.tar.gz" "$ORAS"
+          echo "$ORAS_SHA256  $RUNNER_TEMP/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/cosign" "$COSIGN"
+          echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum -c -
+          chmod 0755 "$RUNNER_TEMP/cosign"
+          "$RUNNER_TEMP/oras" login ghcr.io -u "$OWNER" --password-stdin <<< "$TOKEN"
+          [ "$("$RUNNER_TEMP/oras" resolve "$image:$LABEL")" = "$DIGEST" ]
+          "$RUNNER_TEMP/cosign" verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "$IDENTITY" -a name="cove-$FOLDER" -a version="$LABEL" "$image@$DIGEST" > /dev/null
+          "$RUNNER_TEMP/oras" tag "$image@$DIGEST" latest
+          [ "$("$RUNNER_TEMP/oras" resolve "$image:latest")" = "$DIGEST" ]
+          echo "latest of \`$image\` is \`$LABEL\` again" >> "$GITHUB_STEP_SUMMARY"

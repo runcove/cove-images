@@ -6,9 +6,11 @@ Usage: published.py label <owner> slim|large              today's next date labe
        published.py bases <owner> <file>                  "<loaded image> <digest>" each: the newest small image to build it on.
                                                           <file>.lists/<loaded image> is that small image's list of RPM packages
        published.py recent <owner> <loaded image>         stop unless it is built on one of the three newest of its small image
+       published.py latest <owner>                        a JSON list of the loaded images whose "latest" is one that was taken back,
+                                                          each with the label and digest it has to go back to
        published.py record <owner> <image> <file>         the record of the newest one: what is in it
 
-The newest is the one with the newest date label. The signature must name that label too, so an older image can't pose as it.
+The newest is the one with the newest date label that taken-back.tsv doesn't name. The signature must name that label too, so an older image can't pose as it.
 COSIGN: the pinned program, as shared/large/fetch-base.sh gets it. Needs Python only besides.
 """
 import datetime
@@ -54,6 +56,14 @@ def images(side):
     return {n: b and b[1] for n, b in found.items() if bool(b) == (side == "large")}
 
 
+def taken_back(image):
+    """The labels of this image that nobody should use any more."""
+    rows = [line.split("\t") for line in (ROOT / "shared/night/taken-back.tsv").read_text().splitlines() if line and not line.startswith("#")]
+    if bad := [r for r in rows if len(r) != 3 or not (ROOT / r[0] / "image.env").exists() or not LABEL.fullmatch(r[1]) or not r[2].strip()]:
+        die(f"taken-back.tsv: not an image, a label and a reason: {bad[0]}")
+    return {r[1] for r in rows if r[0] == image}
+
+
 def order(label):
     return [int(n) for n in re.findall(r"\d+", label)]
 
@@ -84,15 +94,15 @@ class Registry:
         return out
 
     def labels(self, image, versions=False):
-        """Its date labels, the newest first. None for an image that isn't there. `versions`: also those that only a versions
-        file has, of an image that failed after it."""
+        """Its date labels, the newest first, without those taken back. None for an image that isn't there. `versions`: each that was
+        ever used: also those taken back, and those that only a versions file has, of an image that failed after it."""
         try:
             tags = self.tags(image)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 404):
                 return []
             raise
-        tags = {tag.removeprefix("versions-") for tag in tags} if versions else tags
+        tags = {tag.removeprefix("versions-") for tag in tags} if versions else set(tags) - taken_back(image)
         return sorted(filter(LABEL.fullmatch, tags), key=order, reverse=True)
 
     def part(self, image, kind, digest):
@@ -129,6 +139,22 @@ class Registry:
             return found[0], {}
         config = json.loads(self.part(image, "manifests", half))["config"]["digest"]
         return found[0], json.loads(self.part(image, "blobs", config))["sources"]
+
+
+def go_back(registry):
+    """Where "latest" has to go back to. Only from an image that was taken back: another one is not touched."""
+    out = []
+    digest = lambda image, label: f"sha256:{hashlib.sha256(registry.ask(image, f'manifests/{label}')).hexdigest()}"
+    for image in images("large"):
+        if not (back := taken_back(image)):
+            continue
+        tags = set(registry.tags(image))
+        if "latest" not in tags or digest(image, "latest") not in {digest(image, label) for label in back & tags}:
+            continue
+        if not (found := registry.newest(image)):
+            die(f"{image}: no image is left that latest could go back to")
+        out.append({"image": image, "label": found[0], "digest": found[1]})
+    return out
 
 
 def recent(registry, image):
@@ -208,6 +234,8 @@ def main():
             pathlib.Path(path).write_text("".join(f"{i} {f[1]}\n" for i, f in found.items()))
         case ["recent", owner, image] if image in images("large"):
             recent(Registry(owner), image)
+        case ["latest", owner]:
+            print(json.dumps(go_back(Registry(owner))))
         case ["record", owner, image, path]:
             pathlib.Path(path).write_text(json.dumps(Registry(owner).record(image)[1]))
         case _: sys.exit(__doc__)

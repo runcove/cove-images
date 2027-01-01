@@ -55,7 +55,7 @@ class Night(unittest.TestCase):
                 "deb-2/image.env": f"BASE=deb-1\nBASE_DIGEST=sha256:{A}\nSNAPSHOT_HOST=snapshot.debian.org\nSNAPSHOT={OLD}\n",
                 "shared/slim/pins/mise.lock": lock(bat=("1.0.0", A), fzf=("0.76.0", A), tokei=("12.1.2", A)),
                 "shared/slim/pins/downloads.env": env("2026.12.14", "2.2.3"),
-                "licences/library-exceptions.tsv": "library\tversion\n", "shared/large/library-exceptions.tsv": "library\tversion\n", "licences/program-sources.tsv": "x\n", "run.sh": "echo\n"}.items():
+                "licences/library-exceptions.tsv": "library\tversion\n", "shared/large/library-exceptions.tsv": "library\tversion\n", "licences/program-sources.tsv": "x\n", "shared/night/not-these.tsv": "# x\n", "run.sh": "echo\n"}.items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text)
         self.git("init", "-q", "-b", "main")
@@ -338,6 +338,18 @@ class Night(unittest.TestCase):
         self.assertRegex(held["fzf"], "another checksum")
         self.assertEqual(moved, {"tokei"})
         self.assertEqual(self.withdrawn, {"bat", "fzf"})
+        self.git("checkout", "-q", ".")
+        (self.root / "shared/night/not-these.tsv").write_text("# what\tversion\treason\nbat\t1.1.0\tit deletes files\nfzf\t*\twait\nrpm-1\t*\tno\ndeb-1\t*\tno\ntokei\t9.9.9\tx\n")
+        self.commit()
+        now, held, moved = self.tools(lock(bat=("1.1.0", B), fzf=("0.77.0", B), tokei=("12.10.0", B)), env("2026.12.14", "2.2.3"))
+        self.assertEqual((held, moved, now["bat"]), ({"bat": "not-these.tsv: it deletes files", "fzf": "not-these.tsv: wait"}, {"tokei"}, "1.0.0"))
+        self.git("checkout", "-q", ".")
+        _, held, _ = self.tools(lock(bat=("1.2.0", B), fzf=("0.76.0", A), tokei=("12.1.2", A)), env("2026.12.14", "2.2.3"))
+        self.assertEqual(held, {})
+        self.git("checkout", "-q", ".")
+        self.assertRegex(self.held(versions.archive, self.root / "deb-1", versions.datetime.datetime.now(versions.datetime.timezone.utc))[0]["why"], "not-these.tsv: no")
+        self.assertRegex(self.rpm(None)[0][0]["why"], "not-these.tsv: no")
+        self.git("checkout", "-q", ".")
         self.tools(lock(bat=("1.1.0", B), fzf=("0.76.0", A), tokei=("12.10.0", B)), env("2026.12.14", "2.2.3"), refuse=("bat",))
         self.assertEqual(self.withdrawn, set()) # it stays behind for another reason
 
@@ -521,7 +533,7 @@ class Published(unittest.TestCase):
         digest = lambda data: f"sha256:{bundle.hashlib.sha256(data).hexdigest()}"
         registry = Fake({"a": {"2027-01-01": b"1", "2027-01-02": b"2", "2027-01-02.2": b"3", "2027-01-03": b"4", "latest": b"1", "versions-2027-01-04": b"5"}})
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
-            (pathlib.Path(folder) / "a-large").mkdir()
+            self.back(folder)
             for data, good in ((b"1", False), (b"2", True), (b"3", True), (b"4", True), (b"5", False), (b"x", False)):
                 (pathlib.Path(folder) / "a-large/image.env").write_text(f"FAMILY=debian\nBASE=a\nBASE_DIGEST={digest(data)}\n")
                 if good:
@@ -529,6 +541,39 @@ class Published(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(SystemExit, "none of the newest"):
                         published.recent(registry, "a-large")
+
+    def back(self, folder, *rows):
+        for image in ("a", "b", "a-large"):
+            (pathlib.Path(folder) / image).mkdir(exist_ok=True)
+            (pathlib.Path(folder) / image / "image.env").touch()
+        (pathlib.Path(folder) / "shared/night").mkdir(parents=True, exist_ok=True)
+        (pathlib.Path(folder) / "shared/night/taken-back.tsv").write_text("# image\tlabel\treason\n" + "".join("\t".join(r) + "\n" for r in rows))
+
+    def test_a_night_that_was_taken_back(self):
+        """It is passed over everywhere, its label is not given out again, and "latest" goes back once."""
+        day = "2027-01-02"
+        digest = lambda data: f"sha256:{bundle.hashlib.sha256(data).hexdigest()}"
+        index, parts, wanted = self.image(b"the good file")
+        layers = json.dumps({"layers": [{"digest": wanted}]}).encode()
+        there = {"2027-01-01": index, "versions-2027-01-01": layers, day: b"bad", f"versions-{day}": layers}
+        registry = Fake({"a": there, "a-large": there | {"latest": b"bad"}}, parts)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
+            self.back(folder)
+            self.assertEqual((registry.newest("a")[0], published.go_back(registry)), (day, []))
+            self.back(folder, ("a", day, "why"), ("a-large", day, "why"))
+            self.assertEqual(registry.newest("a"), ("2027-01-01", digest(index)))
+            self.assertEqual(published.yesterday(registry, "slim"), b"the good file")
+            self.assertEqual(published.free_label(registry, "slim", day), f"{day}.3")
+            self.assertEqual(published.go_back(registry), [{"image": "a-large", "label": "2027-01-01", "digest": digest(index)}])
+            registry.there["a-large"] = there | {"latest": index}
+            self.assertEqual(published.go_back(registry), [])
+            registry.there["a-large"] = {day: b"bad", "latest": b"bad"}
+            with self.assertRaisesRegex(SystemExit, "no image is left"):
+                published.go_back(registry)
+            for row in (("a", day), ("c", day, "why"), ("a", "latest", "why"), ("a", day, " ")):
+                self.back(folder, row)
+                with self.assertRaisesRegex(SystemExit, "taken-back.tsv"):
+                    registry.newest("a")
 
     def test_more_labels_than_the_registry_gives_at_once(self):
         days = [f"2027-01-{d:02}" for d in range(1, 30)]
@@ -559,7 +604,7 @@ class Published(unittest.TestCase):
         registry = Fake({"a": {"2027-01-02": index}, "b": {"2027-01-02": index}}, parts)
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)), mock.patch.object(published, "Registry", lambda _: registry), \
                 mock.patch.object(published, "images", lambda side: {"a-large": "a", "b-large": "b"}), contextlib.redirect_stderr(io.StringIO()) as said:
-            (pathlib.Path(folder) / "a").mkdir()
+            self.back(folder)
             (pathlib.Path(folder) / "a/packages.lock").touch() # b is of a family without such a list
             with mock.patch.object(published.sys, "argv", ["x", "bases", "o", f"{folder}/bases"]):
                 published.main()

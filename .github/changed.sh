@@ -35,7 +35,7 @@ differs() {
             licences/*/packages.tsv) continue ;; # written from a finished image
             tests/boot-test.sh) return 0 ;;
             tests/*) continue ;;
-            shared/night/* | .github/cosign.sh | .github/workflows/publish.yml | .github/workflows/publish-large.yml | .github/changed.sh | .gitignore | .yamllint | LICENSE | NOTICE) continue ;;
+            shared/night/* | .github/cosign.sh | .github/workflows/publish.yml | .github/workflows/publish-large.yml | .github/workflows/take-back.yml | .github/changed.sh | .gitignore | .yamllint | LICENSE | NOTICE) continue ;;
             licences/*/*) top="${file#licences/}"; top="${top%%/*}" ;;
             */*) top="${file%%/*}" ;;
             *.md) continue ;;
@@ -58,7 +58,9 @@ published() { # <owner> <image>: the commit its newest image was made from, or n
         ask -D "$T/headers" -H "Authorization: Bearer $token" "https://ghcr.io/v2/$name/tags/list?$next" | jq -r '.tags[]?' >> "$T/tags" || return 0
         next="$(tr -d '\r' < "$T/headers" | sed -nE 's/^[Ll]ink: <[^>?]*[?]([^>]*)>; *rel="?next"?.*$/\1/p' | tail -n 1)"
     done
-    label="$({ grep -xE '[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?' "$T/tags" || true; } | sort -V | tail -n 1)"
+    # One that was taken back doesn't count (shared/night/README.md).
+    awk -F'\t' -v image="$2" '!/^#/ && $1 == image { print $2 }' shared/night/taken-back.tsv > "$T/back"
+    label="$({ grep -xE '[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?' "$T/tags" | grep -vxFf "$T/back" || true; } | sort -V | tail -n 1)"
     [[ -n "$label" ]] || return 0
     ask -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.index.v1+json' \
         "https://ghcr.io/v2/$name/manifests/$label" | jq -r '.annotations["org.opencontainers.image.revision"] // empty' || return 0

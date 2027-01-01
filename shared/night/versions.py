@@ -218,9 +218,21 @@ def weaknesses(changed, side, grype, work):
     return {(t, v): seen.get((t, v, "whole"), set()) & seen.get((t, v, "inside"), set()) for t, v in out}
 
 
+def not_this(what, number_):
+    """The reason why no night may take this, from not-these.tsv, or None."""
+    for line in (ROOT / "shared/night/not-these.tsv").read_text().splitlines():
+        if line and not line.startswith("#"):
+            name, which, reason = line.split("\t")
+            if name == what and which in ("*", number_):
+                return f"not-these.tsv: {reason}"
+    return None
+
+
 def refused(tool, old, new, module, found, work):
     """Why this tool stays at its old version, or None."""
     a, b = version(old), version(new)
+    if why := not_this(tool, b):
+        return why
     if a == b:
         return None if sums(old) == sums(new) else f"{b} has another checksum than before"
     if number(b) < number(a):
@@ -438,6 +450,8 @@ def archive(image, note, now):
     else:
         url = f"https://snapshot.debian.org/mr/timestamp?archive=debian&after={(now - datetime.timedelta(days=7)).strftime('%Y%m%dT%H%M%SZ')}"
     try:
+        if why := not_this(image.name, "*"):
+            raise ValueError(why)
         ago = lambda hours: (now - datetime.timedelta(hours=hours)).strftime("%Y%m%dT%H%M%SZ")
         # A copy of Debian's archive can still be on its way for a while after it is listed.
         moment = newest(get(url).decode(), "ubuntu" if ubuntu else "debian", ago(3))
@@ -480,6 +494,8 @@ def rpm_list(image, side, args, note):
         more = [] if side == "slim" else ["/cache"]
         more += ["--arm64"] if "arm64" in lock.name else []
         try:
+            if why := not_this(image.name, "*"):
+                raise ValueError(why)
             if not args.builder:
                 raise RuntimeError("no --builder to work it out in")
             if side == "large" and "arm64" in lock.name:
