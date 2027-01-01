@@ -96,6 +96,28 @@ COVE_BOX_ROOT="$R" COVE_SEAL_TEST=1 APT_HOSTS="${APT_HOSTS:?}" sh "$shared/seal/
 # The same two files as ../mkosi.finalize puts into the base last.
 last_files=(etc/resolv.conf etc/ssh/sshd_config.d/00-cove-hardening.conf)
 for f in "${last_files[@]}"; do install -D -m 0644 "$shared/last/$f" "$R/$f"; done
+# AppArmor's profiles, compiled ahead again as in ../mkosi.postinst.chroot: the stages and their packages bring profiles of their own,
+# which each new VM would compile at its first start. All of them, as a package's file keeps its old time and wouldn't look changed.
+# For the same kernel as in the base, whose own record says what it offers.
+if [[ "$FAMILY" == debian ]]; then
+    features=("$base"/var/cache/apparmor/*/.features) compiled="$R/var/cache/apparmor"
+    [[ "${#features[@]}" -eq 1 && -s "${features[0]}" ]] || refuse "the base has no compiled AppArmor profiles, or for more than one kernel"
+    kernel="${features[0]#"$base/var/cache/apparmor/"}" kernel="${kernel%/.features}"
+    cp "${features[0]}" "$in/features"
+    find "$compiled" -mindepth 1 -delete
+    # The parser asks /proc for the name of the folder it opened. Where nothing may be mounted, each number it may have leads there.
+    if [[ ! -e "$R/proc/self" ]]; then
+        made+=("$R/proc/self"); mkdir -p "$R/proc/self/fd"
+        for n in {0..63}; do ln -s "/var/cache/apparmor/$kernel" "$R/proc/self/fd/$n"; done
+    fi
+    in_tree apparmor_parser --skip-kernel-load --write-cache --kernel-features=/run/layer-seal/features --cache-loc=/var/cache/apparmor /etc/apparmor.d
+    cmp "${features[0]}" "$compiled/$kernel/.features" || refuse "AppArmor's profiles were compiled for another kernel than the base's"
+    # It ends well also when it could write nothing.
+    for f in "$R"/etc/apparmor.d/*; do
+        [[ ! -f "$f" || -s "$compiled/$kernel/${f##*/}" || -e "$R/etc/apparmor.d/disable/${f##*/}" ]] || refuse "AppArmor's profile ${f##*/} was not compiled"
+    done
+fi
+# Profiles: end
 "${file_times[@]}" tree "$R" "${SNAPSHOT:?}"
 # -r: the old caches go, each of which holds the time its folder had.
 [[ ! -x "$R/usr/bin/fc-cache" ]] || in_tree fc-cache -s -r
