@@ -108,6 +108,24 @@ class Arm64(unittest.TestCase):
                 else:
                     self.assertEqual((x86[3], arm[3]), ("archive.ubuntu.com security.ubuntu.com", "ports.ubuntu.com"))
 
+    def test_every_loaded_image(self):
+        """What its image.env says for arm64 is what its slim image says: the seal refuses an apt source that APT_HOSTS doesn't name."""
+        show = 'set -eu; . "$1/image.env"; printf "%s\\n" "$KERNEL_PACKAGE" "$KERNEL_FORM" "$APT_HOSTS" "${RPM_LOCK:-}" "$SNAPSHOT"'
+        loaded = sorted(ROOT.glob("*-loaded"))
+        self.assertEqual(len(loaded), 5)
+        for image in loaded:
+            def says(folder, machine):
+                return subprocess.run(["bash", "-c", show, "-", folder], check=True, capture_output=True, text=True,
+                                      env={"PATH": "/usr/bin:/bin", "COVE_MACHINE": machine, "SNAPSHOT": "none"}).stdout.splitlines()
+            for machine in ("x86_64", "aarch64"):
+                with self.subTest(image.name, machine=machine):
+                    here = says(image, machine)
+                    self.assertEqual(here[:4], says(ROOT / image.name.replace("-loaded", "-slim"), machine)[:4])
+                    if here[3]:
+                        lock = (image / here[3]).read_text().splitlines()
+                        self.assertEqual(lock[0], f"# Written by shared/large/lock-rpm.sh. The newest packages of {here[4]}")
+                        self.assertEqual({line.split()[1].rsplit(".", 2)[1] for line in lock[1:]}, {machine, "noarch"})
+
     def test_the_loaded_images_pins(self):
         """What the loaded images fetch for arm64: the same versions as for x86, from addresses for arm64."""
         large = SHARED / "large"

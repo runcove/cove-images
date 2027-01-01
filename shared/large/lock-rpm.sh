@@ -2,7 +2,7 @@
 # lock-rpm.sh <image> <cache> [--arm64]: for a large image with RPM packages, write <image>/packages.lock, or packages.arm64.lock, anew: the newest version of
 # every package its stages add to the slim image, and of those of the slim image that have to be renewed for them. One
 # "<sha256>  <file>  <its source package>" each, as ../rpm/lock.sh writes it. Run it in the builder container
-# (.github/builder), then write the moment it prints as SNAPSHOT into image.env and look at the difference.
+# (.github/builder), then write the moment it prints as SNAPSHOT, or ARM64_SNAPSHOT, into image.env and look at the difference.
 # The slim image's own packages.lock says what is there already, so the checkout must have the one that BASE_DIGEST was made with.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -13,10 +13,11 @@ export COVE_MACHINE=x86_64; [[ "${3:-}" != --arm64 ]] || COVE_MACHINE=aarch64 # 
 T="$(mktemp -d)" && [ -d "$T" ]; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T"/{repos,root,cache} "$CACHE"
 "$HERE/../rpm/fetch.sh" "$IMAGE/../$BASE" "$CACHE" "$T/base"
-# Only rpm's list of what is installed, no files.
+# Only rpm's list of what is installed, no files. Without rpm's plugins: one wants a network of its own for the scripts that make
+# users, which a container without more rights can't have.
 printf '%s\n' "$T"/base/*.rpm > "$T/files"
 rpm --root "$T/root" --initdb
-rpm --root "$T/root" --ignorearch -i --justdb --nodeps --noscripts --notriggers --nosignature --ignoresize "$T/files"
+rpm --root "$T/root" --ignorearch -i --justdb --nodeps --noscripts --notriggers --nosignature --noplugins --ignoresize "$T/files"
 for repo in RELEASE_REPO UPDATES_REPO; do
     printf '[%s]\nname=%s\nbaseurl=%s\nenabled=1\ngpgcheck=1\ngpgkey=file://%s\n' "$repo" "$repo" "${!repo}" \
         "$IMAGE/mkosi.sandbox/etc/pki/rpm-gpg/$RPM_KEY" > "$T/repos/$repo.repo"
@@ -36,4 +37,4 @@ mapfile -t files < <(find "$T/cache" -name '*.rpm')
     done | LC_ALL=C sort -k2
 } > "$IMAGE/${RPM_LOCK:-packages.lock}"
 cp -n "${files[@]}" "$CACHE/"
-echo "lock-rpm: ${#files[@]} packages; SNAPSHOT=$now" >&2
+echo "lock-rpm: ${#files[@]} packages; ${3:+ARM64_}SNAPSHOT=$now" >&2
