@@ -22,14 +22,18 @@
   }
  },
  "agent-browser": {
-  "version": "0.41.1",
+  "version": "0.45.1",
   "x86_64": {
-   "url": "https://registry.npmjs.org/agent-browser/-/agent-browser-0.41.1.tgz",
-   "sha512": "9DhCeIhcpxu3Mj+f25Bolk6N+BT5SpOttRSZw0Ytz5MZ8zpKeVp2bv9Zxo1gajlvZE3l//rOoiRdq+qTYHBg1Q=="
+   "url": "https://registry.npmjs.org/@agent-browser/cli-linux-x64-gnu/-/cli-linux-x64-gnu-0.45.1.tgz",
+   "sha512": "Qx8QtvN/t893L5IlOCPhM5N36k0687ER++Ha+z/80i7k9WiFbEwYM/uPbBuJIRntuoc6mHI5TSxeBNFm4RaQvA=="
   },
   "aarch64": {
-   "url": "https://registry.npmjs.org/agent-browser/-/agent-browser-0.41.1.tgz",
-   "sha512": "9DhCeIhcpxu3Mj+f25Bolk6N+BT5SpOttRSZw0Ytz5MZ8zpKeVp2bv9Zxo1gajlvZE3l//rOoiRdq+qTYHBg1Q=="
+   "url": "https://registry.npmjs.org/@agent-browser/cli-linux-arm64-gnu/-/cli-linux-arm64-gnu-0.45.1.tgz",
+   "sha512": "9vX0bkQ/HbkJ5fkt/i2Yie2wM8uKZLE2jMn8PhhQwh/J8hTdSJu6yCmmmha2KJFHbefGtAfTu/AYk+8eN4T56A=="
+  },
+  "both": {
+   "url": "https://registry.npmjs.org/agent-browser/-/agent-browser-0.45.1.tgz",
+   "sha512": "Uqhols+f/lDzeUCIfbqlAFuDg2i0BoPRLruFN+hoXJVsGENUVfB77Cgs0MI5WgtqIw3Jp+dWFqsgsI+MyaM/6Q=="
   }
  },
  "claude": {

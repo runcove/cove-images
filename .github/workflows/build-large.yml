@@ -90,6 +90,7 @@ jobs:
           tests/test-first-call.sh
           tests/test-first-call-renew.sh
           tests/test-desktop-screen.sh
+          tests/test-browser-run.sh
           tests/test-scan-kernel.sh
           python3 shared/large/agent-libraries.py --check
           python3 shared/large/agent-libraries.py --arm64 --check

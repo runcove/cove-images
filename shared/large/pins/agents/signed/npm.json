@@ -1,4 +1,6 @@
 {
+ "@agent-browser/cli-linux-arm64-gnu@0.45.1": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEUCID6hlXcC0PRFQnKD8g7yt7YSR/uOkVVbH9FxerLL5//JAiEAiIcmxieTBw/qjE3Rd//GLdbsOakPQAL+4vlrrBouUpM="],
+ "@agent-browser/cli-linux-x64-gnu@0.45.1": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEUCIBcuxfBINq/VYOBJzkyxg+uZs7DcZqNRhL/WQASoLvENAiEAjmcOwbw242zw1lN7mKpDi2cRlVNoHNVJwz6/6xXFelg="],
  "@anthropic-ai/sdk@0.129.0": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEQCIEibION/gMlQY/Zd+LXOLpQo2DUP49rxpJPL7FiL5ks5AiA/u3lg7lCVrH7LiCskCbmIfBTi12BSkojTMgNqUiKQIw=="],
  "@aws-sdk/client-bedrock-runtime@3.1127.0": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEUCIA1js6X8GmRpB+ZzpdwRnNy1TuuK8egR6fZF1Bj6BpoIAiEA+V1cT1yNLrDpC19Aa7sxOohtwbG2beISltVD1fypoA0="],
  "@aws-sdk/core@3.982.2": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEQCICfO/UtiXQkXSpdXHSdGAKILE39hhGWqn1+zNyfnI+yOAiARG0oTbCPxnLUWDSEEjQ3DcKeeZsb87LwTSIQ330bT/Q=="],
@@ -68,7 +70,7 @@
  "@types/retry@0.12.0": ["SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA", "MEQCIEjL0O0kGN16wYkY0B6KS22WhdEYSD8qSgwDdgVZWWduAiAP0Tai2tvMjcKN7d1a+QpZ65TbWnSOL+SjjmakaqHeCg=="],
  "agent-base@7.1.4": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEUCIQCryPXT4Bh1HMfaPyzZ2zOs4VS+D695o5R3xI6DRBrp3QIgVka0YoK/gflyRjfhqwJ6sNrhwcUY6lQj0xrRBTV1j0A="],
  "agent-base@9.0.0": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEYCIQCy3iMjwgQEuTOa6HP6Z8rcloxwEJ8bwYjY+JEjVSwbQQIhALdbXkwSQOK8paTBvRi0fDjLluuxQVHWEtciF5KOP97C"],
- "agent-browser@0.41.1": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEUCIGR5PLeX6+UoXyju9cF5+XDwFdqdWFZ/rz08LU3xWKI2AiEAuzhb3OSFTI/gIZK5sE1PZqEbX/BCaqyR1Ou4yyVA4js="],
+ "agent-browser@0.45.1": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEYCIQCSl/l7BS4NyAZSOqmMulq3Xnv2uYllL+ptI+DmoxEjwgIhAMIT7cXRQ1ri/0toy+a7yWSd28zZd7nNiy+cVBGyELps"],
  "balanced-match@4.0.4": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEUCIQDybrxbk42Achkx5R4DEljgHEAByz+vDnfh6X/udxaxOAIgF6eTvZqu76P9yBtJhkA+6G6WCVzu10FhiZVW8swnUic="],
  "base64-js@1.5.1": ["SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA", "MEQCICpALIW/fap3pR3PHVh2gwoLxd43KF3JMPKBjO1vOVyDAiBiu9wQ2nXI/OcbW7lvvpBhNSOcD37Y9k3NQ2oiEhVFxQ=="],
  "bignumber.js@9.3.1": ["SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", "MEQCIGhJVg/Hk/E2+alX1Dh02bG0JnW1ZXXqVvWLVYsc+vrpAiBCZL2ld9V4Q4oVmUN6TQoIaJMALSeGLvuzYSRwLKl4+g=="],
