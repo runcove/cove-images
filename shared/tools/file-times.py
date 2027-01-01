@@ -10,7 +10,8 @@ nothing else. Later and not earlier: GTK's icon caches and npm's list of package
 tree: first, as the tree's root user. Some files hold or follow the time of another one:
       - Python's compiled files hold that of their source, which is written into them as it will be;
       - AppArmor's compiled profiles count only if no profile is younger, so they get the youngest one's time;
-      - fontconfig's caches hold that of their folders. These get their time here, and the caller runs fc-cache after it.
+      - fontconfig's caches hold that of their folders, and of those that a link among the fonts leads to (Debian's poppler-data).
+        These get their time here, and the caller runs fc-cache after it.
 disk: last, when nothing else writes to the disk. Each file's four times become the one it was last changed.
 list: changes nothing. A line for each file: its path, mode, size, time and the sha256 of its content, to compare two builds.
 
@@ -79,6 +80,37 @@ def files(top):
             yield folder, name
 
 
+def real(tree, path):
+    """Where a path of the tree's system leads: a link's "/" is the tree's, and not that of this machine."""
+    done, left, links = [], path.split("/")[::-1], 0
+    while left:
+        name = left.pop()
+        if name == "..":
+            done = done[:-1]
+        elif name not in ("", "."):
+            here = "/".join((tree, *done, name))
+            if not os.path.islink(here):
+                done.append(name)
+            elif links == 40:
+                return ""
+            else:
+                links, to = links + 1, os.readlink(here)
+                done, left = [] if to.startswith("/") else done, left + to.split("/")[::-1]
+    return "/".join((tree, *done))
+
+
+def font_folders(tree):
+    """Every folder that fontconfig reads, which follows links to folders elsewhere (poppler's, on Debian)."""
+    found, left = set(), [real(tree, top) for top in FONTS]
+    while left:
+        folder = left.pop()
+        if folder not in found and os.path.isdir(folder):
+            found.add(folder)
+            with os.scandir(folder) as entries:
+                left += [real(tree, f"{folder[len(tree):]}/{e.name}") for e in entries if e.is_symlink() or e.is_dir()]
+    return sorted(found)
+
+
 def tree_step(tree, moment):
     python = sum(compiled(f"{folder}/{name}", source_of(folder, name), moment) for folder, name in files(tree) if name.endswith(".pyc"))
     profiles = [settled(f"{folder}/{name}", moment) for folder, name in files(f"{tree}/etc/apparmor.d")]
@@ -86,9 +118,10 @@ def tree_step(tree, moment):
     youngest = max(profiles, default=MADE)
     for cache in caches:
         os.utime(cache, (youngest, youngest))
-    fonts = [folder for top in FONTS for folder, _, _ in os.walk(f"{tree}/{top}") if os.stat(folder).st_mtime >= moment]
+    fonts = font_folders(tree)
     for folder in fonts:
-        os.utime(folder, (MADE, MADE))
+        when = settled(folder, moment)  # In whole seconds, as the disk has it: the caches hold the rest too.
+        os.utime(folder, (when, when))
     print(f"file-times: {python} compiled Python files, {len(caches)} compiled profiles, {len(fonts)} folders of fonts")
 
 
