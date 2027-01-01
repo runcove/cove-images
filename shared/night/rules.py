@@ -122,6 +122,7 @@ def mise(old, new, _):
             need({*x} - {"checksum_source", "url_api"} <= {*y} <= {*x, "checksum_source", "url_api", "provenance"}, f"{tool} has other lines than in the commit")
             need(re.fullmatch(f"sha256:{SHA}", y["checksum"]), f"{tool} has no checksum")
             need(x["url"] != y["url"] or x["checksum"] == y["checksum"], f"{tool} has another checksum for the same file")
+            need(all(re.fullmatch("[a-z-]+", y.get(k, "x")) for k in ("checksum_source", "provenance")), f"{tool} has an odd word about its checksum")
             need(x.get("provenance") in (None, y.get("provenance")), f"{tool} says something else about who made it")
             need(after["version"] in address(x["url"], y["url"], tool) or x == y and before["version"] == after["version"],
                  f"{tool} has another version in its address")
@@ -136,7 +137,7 @@ def mise(old, new, _):
 
 def python(old, new, _):
     """pip's list: name==version and checksums, no option and no address."""
-    block = re.compile(rf"([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9.]+)((?: (?:\\\n    )?--hash=sha256:{SHA})+)\n")
+    block = re.compile(rf"([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9]+(?:\.[0-9]+)*)((?: (?:\\\n    )?--hash=sha256:{SHA})+)\n")
     def read(text):
         out, at = [], 0
         while at < len(text):

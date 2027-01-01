@@ -161,6 +161,8 @@ class Rules(unittest.TestCase):
                          (r'"platforms\.[a-z0-9-]+"\]', '"platforms.linux-x64-evil"]'), (r'^version = ".*"', 'version = "99.0.0"'), (r'^version = ".*"', 'version = "0.0.1"'), (r'^version = ".*"', 'version = "latest"'),
                          text + first, text.replace(first, "", 1), text + '\n[[tools.evil]]\nversion = "1.0.0"\nbackend = "github:evil/x"\nspecifiers = ["latest"]\n', text + "\n[settings]\nexperimental = true\n",
                          text + "# x\n", text.replace("\n", "\r\n"), text.replace("\n", " # x\n", 3), text.replace('"\n', '"""\n', 1), "", "x")
+            self.refused(name, (r'^checksum = ', 'checksum_source = "https://example.org/x"\nchecksum = ') if "checksum_source" not in text else
+                         (r'^checksum_source = ".*"', 'checksum_source = "https://example.org/x"'))
             if "provenance" in text:
                 self.refused(name, (r'^provenance = ".*"\n', ""), (r'^provenance = ".*"', 'provenance = "none"'))
 
@@ -169,7 +171,7 @@ class Rules(unittest.TestCase):
             text = self.old(name)
             self.refused(name, text + f"evil==1.0.0 --hash=sha256:{SHA}\n", "--index-url https://example.org/simple\n" + text, text + "--extra-index-url https://example.org/simple\n",
                          "-r /etc/passwd\n" + text, text + "-e git+https://example.org/x\n", text + text, "", (r"^[a-z]+", "evil"), ("==", ">="), ("==", " @ https://example.org/x.whl#"),
-                         (r"==[0-9.]+", "==0.0.1"), (r"==[0-9.]+", "==99.0rc1"), (r" (?:\\\n +)?--hash=sha256:[0-9a-f]{64}", " --hash=md5:00"), (r"--hash=sha256:[0-9a-f]{64}", f"--hash=sha256:{SHA}"),
+                         (r"==[0-9.]+", "==0.0.1"), (r"==[0-9.]+", "==99.0rc1"), (r"==[0-9.]+", "==99..0"), (r"==[0-9.]+", "==99."), (r" (?:\\\n +)?--hash=sha256:[0-9a-f]{64}", " --hash=md5:00"), (r"--hash=sha256:[0-9a-f]{64}", f"--hash=sha256:{SHA}"),
                          (r"--hash=sha256:[0-9a-f]{64}", f"--hash=sha256:{SHA} --config-settings=x=y"), (r"(?<===)([0-9.]+)", "1.0; python_version > '3'"),
                          text.replace("\n", "\r\n"), text + "# x\n", text.rstrip("\n"), re.sub(r"\A.*?\n(?! )", "", text, count=1, flags=re.S))
 
