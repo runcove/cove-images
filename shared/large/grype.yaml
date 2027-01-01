@@ -273,12 +273,6 @@ ignore:
       name: stdlib
       version: go1.27.0
       location: "**/installs/k9s/0.60.0/k9s"
-  - vulnerability: CVE-2026-78663  # GO-2026-6612
-    include-aliases: true
-    package:
-      name: stdlib
-      version: go1.27.0
-      location: "**/installs/k9s/0.60.0/k9s"
   - vulnerability: CVE-2026-94439  # GO-2026-6613
     include-aliases: true
     package:

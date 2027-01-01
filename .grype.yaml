@@ -5,7 +5,7 @@ ignore:
   # it. The same kernel is also checked against their own data, and that check stays: Ubuntu's by its package
   # linux-modules-<version>, Debian's by .github/scan-kernel.sh.
   # Since 2026-12-27; look again when grype reads their repairs for this kind.
-  - package:
+  - package:  # only in ubuntu-* debian-*
       type: linux-kernel
   # golang.org/x/text inside duf 0.9.1 and fzf 0.76.0. duf has no newer release, and the newest fzf still has
   # the old library. Since 2026-12-27; look again by 2027-01-27, and at every new release of the two.
@@ -34,13 +34,13 @@ ignore:
   # Copies inside Ubuntu's package python3-setuptools, which Ubuntu repairs or not; Debian's image doesn't have it. Since
   # 2026-12-27; look again by 2027-01-27.
   # setuptools carries the function but never calls it.
-  - vulnerability: GHSA-58pv-8j8x-9vj2
+  - vulnerability: GHSA-58pv-8j8x-9vj2  # only in ubuntu-2604-*
     package:
       name: jaraco-context
       version: 5.3.0
       location: "**/setuptools/_vendor/**"
   # Only in wheel's command `unpack`, which setuptools never uses.
-  - vulnerability: GHSA-8rrh-rw8j-w5fx
+  - vulnerability: GHSA-8rrh-rw8j-w5fx  # only in ubuntu-2604-*
     package:
       name: wheel
       version: 0.45.1
@@ -83,12 +83,12 @@ ignore:
   # oauthlib in Fedora 44's package python3-oauthlib. Both faults are in the part that gives out tokens on a sign-in server
   # (oauth2). In the image only cloud-init uses the package, and only oauth1, to sign its own requests. Fedora has no repaired
   # package; upstream repaired them in 4.0.0 and 4.0.1. Since 2026-12-30; look again by 2027-01-30.
-  - vulnerability: GHSA-7984-qgvg-3j9c
+  - vulnerability: GHSA-7984-qgvg-3j9c  # only in fedora-*
     package:
       name: oauthlib
       version: 3.3.1
       location: "**/usr/lib/python3.14/site-packages/oauthlib-3.3.1.dist-info/METADATA"
-  - vulnerability: GHSA-3jp2-3mrg-2vxc
+  - vulnerability: GHSA-3jp2-3mrg-2vxc  # only in fedora-*
     package:
       name: oauthlib
       version: 3.3.1
@@ -97,12 +97,12 @@ ignore:
   # repaired it twice, in Rocky Linux 10's version as 2.69-7.el10_1.1 and 2.69-7.el10_2.1, in 9's as 2.48-10.el9_7.1 and
   # 2.48-10.el9_8.1, and grype knows only the second. Rocky kept the first.
   # Since 2026-12-30, for Rocky Linux 9 since 2026-12-31; look again when Rocky has a newer libcap.
-  - vulnerability: CVE-2026-4878
+  - vulnerability: CVE-2026-4878  # only in rocky-10-*
     package:
       name: libcap
       version: 2.69-7.el10_1.1
       type: rpm
-  - vulnerability: CVE-2026-4878
+  - vulnerability: CVE-2026-4878  # only in rocky-9-*
     package:
       name: libcap
       version: 2.48-10.el9_7.1

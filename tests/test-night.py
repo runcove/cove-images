@@ -946,6 +946,48 @@ ignore:
         kernel = "ignore:\n  - package:\n      type: linux-kernel\n"
         self.assertEqual(self.left(kernel, "2030-01-01"), (kernel, []))
 
+    def test_one_that_fits_nothing(self):
+        text = """# A list; look again by 2027-01-27.
+ignore:
+  - vulnerability: CVE-1  # GO-1
+    include-aliases: true
+    package:
+      name: one
+      version: v1.0
+      location: "**/bin/one"
+  - vulnerability: CVE-1
+    package:
+      name: one
+      version: v2.0
+      location: "**/bin/one"
+  - vulnerability: CVE-2  # only in rocky-* fedora-*
+    package:
+      name: two
+      type: rpm
+"""
+        # As grype writes them: a finding under its other name, with empty fields, beside a rule of grype's own.
+        rule = lambda flaw, **package: {"vulnerability": flaw, "namespace": "", "package": {"name": "", "version": "", "language": "", "location": "", "type": "", **package}}
+        one = rule("CVE-1", name="one", version="v1.0", location="**/bin/one")
+        report = lambda *used: {"matches": [], "ignoredMatches": [{"vulnerability": {"id": "GO-1"}, "appliedIgnoreRules": [{"vulnerability": "", "fix-state": "unknown"}, r]} for r in used]}
+        unused = lambda image, day, *used: exceptions.unused(text, report(*used), image, exceptions.datetime.date.fromisoformat(day))
+        second, two = "CVE-1 one v2.0 **/bin/one", "CVE-2 two rpm"
+        self.assertEqual(unused("debian-13-slim", "2027-01-01", one), [second])
+        self.assertEqual(unused("rocky-9-slim", "2027-01-01", one), [second, two])
+        self.assertEqual(unused("rocky-9-slim", "2027-01-01", one, rule("CVE-2", name="two", type="rpm")), [second])
+        self.assertEqual(unused("rocky-9-slim", "2027-01-27"), [], "one that has ended is not in grype's list")
+        with self.assertRaisesRegex(SystemExit, "no report of grype"):
+            exceptions.unused(text, {"matches": []}, "debian-13-slim", exceptions.datetime.date(2027, 1, 1))
+
+    def test_every_scan_looks_for_those(self):
+        images = [path.parent.name for path in ROOT.glob("*/image.env")] + [path.name for path in ROOT.glob("*-slim")]
+        for name in (".grype.yaml", "shared/large/grype.yaml"):
+            for only in exceptions.re.findall("# only in (.+)", (ROOT / name).read_text()):
+                for one in only.split():
+                    self.assertTrue(exceptions.fnmatch.filter(images, one), f"{name}: no image is called {one}")
+        for name, scans in (("build.yml", 2), ("build-large.yml", 1)):
+            text = (ROOT / ".github/workflows" / name).read_text()
+            self.assertEqual((text.count('bin/grype" "dir:'), text.count("exceptions.py --unused")), (scans, scans), name)
+
     def test_the_real_lists(self):
         for name in (".grype.yaml", "shared/large/grype.yaml"):
             text = (ROOT / name).read_text()
