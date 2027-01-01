@@ -727,6 +727,33 @@ class Published(unittest.TestCase):
                 self.assertEqual({n for n, d in old.items() if (root / n).read_bytes() != d}, {ours})
                 bundle.git("checkout", "-q", ".")
 
+    def test_which_images_have_it(self):
+        digest = lambda data: f"sha256:{bundle.hashlib.sha256(data).hexdigest()}"
+        parts = {}
+        def image(*records):
+            def put(value):
+                data = json.dumps(value).encode()
+                parts[digest(data)] = data
+                return digest(data)
+            index = {"manifests": [{"digest": put({"config": {"digest": put({"sources": r})}}), "platform": {"architecture": a}} for r, a in zip(records, ("amd64", "arm64"))]}
+            put(index)
+            return json.dumps(index).encode()
+        bat = lambda v, **more: {"downloads": [{"name": "bat", "version": v}], "packages": [], **more}
+        ssl = {"binary-package": "libssl3", "source-package": "openssl", "version": "3.5.1"}
+        bad = image(bat("1.1.0"))
+        there = {"a": {"2027-01-01": image(bat("1.1.0")), "2027-01-02": bad, "2027-01-02.2": image(bat("1.0.0"), bat("1.1.0")), "2027-01-03": image(bat("1.0.0")), "latest": bad},
+                 "b": {"2027-01-02": image(bat("1.0.0", packages=[{"name": "openssl", "version": "3.5.1"}]))},
+                 "a-large": {"2027-01-02": image(bat("1.1.0", base=f"a@{digest(bad)}", packages=[ssl])), "2027-01-03": image(bat("1.0.0", base="a@sha256:0", packages=[ssl]))}}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
+            self.back(folder)
+            look = lambda *asked, **how: published.having(Fake(there, parts, **how), "2027-01-02", *asked)
+            self.assertEqual(look("bat", "1.1.0"), ([("a", "2027-01-02.2"), ("a", "2027-01-02"), ("a-large", "2027-01-02")], []))
+            self.assertEqual(look("openssl", "3.5.1")[0], [("b", "2027-01-02"), ("a-large", "2027-01-03"), ("a-large", "2027-01-02")])
+            self.assertEqual(look("a", "2027-01-02")[0], [("a", "2027-01-02"), ("a-large", "2027-01-02")])
+            self.assertEqual(look("bat", "9"), ([], []))
+            found, silent = look("bat", "1.1.0", unsigned=["2027-01-02.2"])
+            self.assertEqual((len(found), len(silent)), (2, 1))
+
     def test_more_labels_than_the_registry_gives_at_once(self):
         days = [f"2027-01-{d:02}" for d in range(1, 30)]
         self.assertEqual(Fake({"a": dict.fromkeys(days, b"x")}).labels("a"), days[::-1])

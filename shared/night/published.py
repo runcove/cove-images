@@ -9,6 +9,9 @@ Usage: published.py label <owner> slim|large              today's next date labe
        published.py recent <owner> <loaded image>         stop unless it is built on one of the three newest of its small image
        published.py latest <owner>                        the loaded images whose "latest" is one that was taken back, as JSON: "move", each
                                                           with the label and digest to go back to and the digest it is on, and "stuck", each with the reason
+       published.py with <owner> <since> <name> <version> lines for taken-back.tsv: every image since that day (2027-01-02) that has this
+                                                          version of a tool or a package, or that is built on that image: with
+                                                          <name> a small image's folder and <version> its label
        published.py record <owner> <image> <file>         the record of the newest one: what is in it
 
 The newest is the one with the newest date label that taken-back.tsv doesn't name. The signature must name that label too, so an older image can't pose as it.
@@ -176,6 +179,30 @@ def recent(registry, image):
         die(f"{env['BASE_DIGEST']} is none of the newest of cove-{env['BASE']} ({', '.join(labels)})")
 
 
+def having(registry, since, name, version):
+    """[(image, label)], and the images and labels that gave no answer. Each half of an image is looked at, since the two can differ."""
+    found, silent = [], []
+    base = name in images("slim") and f"{name}@sha256:{hashlib.sha256(registry.ask(name, f'manifests/{version}')).hexdigest()}"
+    for image in (*images("slim"), *images("large")):
+        for label in registry.labels(image):
+            if label[:10] < since:
+                break
+            try:
+                digest = registry.newest(image, label)[1]
+                records = []
+                for half in json.loads(registry.part(image, "manifests", digest))["manifests"]:
+                    config = json.loads(registry.part(image, "manifests", half["digest"]))["config"]["digest"]
+                    records.append(json.loads(registry.part(image, "blobs", config))["sources"])
+                # A loaded image's list names a package by "binary-package".
+                if (image, label) == (name, version) or any(
+                        r.get("base") == base if base else any(version == e.get("version") and name in (e.get("name"), e.get("binary-package"), e.get("source-package"))
+                                                               for e in (*r.get("downloads", []), *r.get("packages", []))) for r in records):
+                    found.append((image, label))
+            except (SystemExit, OSError, ValueError, LookupError) as e:
+                silent.append(f"{image} {label}: {' '.join(str(e).split())[:200]}")
+    return found, silent
+
+
 def free_label(registry, side, today, first=1):
     """Above every label of the day, so the newest label is always on the newest image. A night has the day itself, .3, .5 and so on,
     a push .2, .4 and so on: the two can be at work at the same time, and neither sees yet what the other will take."""
@@ -260,6 +287,11 @@ def main():
             pathlib.Path(path).write_text("".join(f"{i} {f[1]}\n" for i, f in found.items()))
         case ["recent", owner, image] if image in images("large"):
             recent(Registry(owner), image)
+        case ["with", owner, since, name, version] if LABEL.fullmatch(since) and "." not in since:
+            found, silent = having(Registry(owner), since, name, version)
+            print("".join(f"{image}\t{label}\t{name} {version}\n" for image, label in found), end="")
+            if silent:
+                die("no answer about these, look by hand:\n  " + "\n  ".join(silent))
         case ["latest", owner]:
             print(json.dumps(go_back(Registry(owner))))
         case ["record", owner, image, path]:
