@@ -93,6 +93,33 @@ class AgentPins(unittest.TestCase):
                 pins.filled(self.tmp, "x86_64", self.tmp)
             (self.tmp / name).unlink()
 
+    def test_the_address_is_the_makers(self):
+        """pins.json can't choose where a file comes from, for any program."""
+        self.assertEqual(set(pins.ADDRESSES), set(REAL))
+        for name, pin in REAL.items():
+            if name == "firefox":
+                self.put(name, x86_64=REAL["crush"]["x86_64"], aarch64=REAL["crush"]["aarch64"])
+                with self.assertRaises(SystemExit):
+                    pins.read(self.tmp)
+                continue
+            for processor in pins.PROCESSORS:
+                url = pin[processor]["url"]
+                _, _, host, *path = url.split("/")
+                rest = "/".join(path)
+                other = pin[pins.PROCESSORS[processor == "x86_64"]]["url"]
+                for bad in (f"https://example.org/{rest}", f"https://{host}.example.org/{rest}", f"https://{host}@example.org/{rest}", f"https://x@{host}/{rest}", f"https://{host}:444/{rest}",
+                            f"https://{host}/other/{'/'.join(path[1:])}", f"https://{host}/{path[0]}/../other/{'/'.join(path[1:])}", f"https://{host}//{rest}", f"https://{host}/other/../{rest}",
+                            f"https://{host}/{'/'.join(path[:-1])}/../{path[-1]}", f"http://{host}/{rest}", f"https://{host.upper()}/{rest}", url + "/", url + "?x", url + "\n", "", *([other] if other != url else [])):
+                    with self.subTest(name, url=bad):
+                        self.put(name, **{processor: pin[processor] | {"url": bad}})
+                        with self.assertRaises(SystemExit):
+                            pins.read(self.tmp)
+        self.put("crush")
+        pins.read(self.tmp)
+        (self.tmp / "pins.json").write_text(json.dumps(REAL | {"fresh": REAL["crush"]}))
+        with self.assertRaises(SystemExit):
+            pins.read(self.tmp)
+
     def test_the_agents_in_the_image(self):
         said = subprocess.run([STAGE / "pins.py", "versions", PINS], check=True, capture_output=True, text=True).stdout
         found = dict(line.split(" ") for line in said.splitlines())

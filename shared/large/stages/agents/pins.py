@@ -26,6 +26,23 @@ FORMS = {
 NPM = {"codex": "@openai/codex", "gemini": "@google/gemini-cli", "pi": "@earendil-works/pi-coding-agent"}
 HERE = ("goose", "agent-browser", "agent-desktop", "claude")  # in the image, besides npm's
 PROCESSORS = ("x86_64", "aarch64")
+# Where each maker has its files, for x86_64 and aarch64. Behind some of them stands nothing but the checksum, which is in
+# pins.json too: so that file can't say where a program comes from, only which version. Firefox has no file there.
+GITHUB, NPMS, CDN = "https://github.com/", "https://registry.npmjs.org/", "https://cdn.playwright.dev/chrome-for-testing-public/"
+ADDRESSES = {
+    "goose": (GITHUB + "aaif-goose/goose/releases/download/v{}/goose-x86_64-unknown-linux-gnu.tar.bz2",
+              GITHUB + "aaif-goose/goose/releases/download/v{}/goose-aarch64-unknown-linux-gnu.tar.bz2"),
+    "agent-desktop": (GITHUB + "vercel-labs/agent-desktop/releases/download/v{}/agent-desktop-v{}-x86_64-unknown-linux-gnu.tar.gz",
+                      GITHUB + "vercel-labs/agent-desktop/releases/download/v{}/agent-desktop-v{}-aarch64-unknown-linux-gnu.tar.gz"),
+    "agent-browser": (NPMS + "agent-browser/-/agent-browser-{}.tgz",) * 2,
+    "claude": ("https://downloads.claude.ai/claude-code-releases/{}/linux-x64/claude", "https://downloads.claude.ai/claude-code-releases/{}/linux-arm64/claude"),
+    "chromium": (CDN + "{}/linux64/chrome-linux64.zip", CDN + "{}/linux-arm64/chrome-linux-arm64.zip"),
+    "chromium-headless-shell": (CDN + "{}/linux64/chrome-headless-shell-linux64.zip", CDN + "{}/linux-arm64/chrome-headless-shell-linux-arm64.zip"),
+    "crush": (GITHUB + "charmbracelet/crush/releases/download/v{}/crush_{}_Linux_x86_64.tar.gz", GITHUB + "charmbracelet/crush/releases/download/v{}/crush_{}_Linux_arm64.tar.gz"),
+    "firefox": None,
+    "junie": (GITHUB + "JetBrains/junie/releases/download/{}/junie-release-{}-linux-amd64.zip", GITHUB + "JetBrains/junie/releases/download/{}/junie-release-{}-linux-aarch64.zip"),
+    "opencode": (GITHUB + "anomalyco/opencode/releases/download/v{}/opencode-linux-x64-baseline.tar.gz", GITHUB + "anomalyco/opencode/releases/download/v{}/opencode-linux-arm64.tar.gz"),
+}
 
 
 def read(folder):
@@ -39,12 +56,12 @@ def read(folder):
             for key, value in part.items():
                 if key not in known or key not in PROCESSORS and not (isinstance(value, str) and re.fullmatch(FORMS[key], value)):
                     sys.exit(f"pins.json: {name}: {key} can't be {value!r}")
-        if {p in pin for p in PROCESSORS} == {True, False}:
-            sys.exit(f"pins.json: {name} has a file for one processor type only")
-        for p in PROCESSORS:
-            # A version and its address may not say different things.
-            if p in pin and ("url" not in pin[p] or len(pin[p]) != 2 or not re.search(rf"(?<![\d.]){re.escape(pin['version'])}(?!\.?\d)", pin[p]["url"])):
-                sys.exit(f"pins.json: {name} {pin['version']}: for {p} it needs one checksum and an address with that version")
+        if name not in ADDRESSES:
+            sys.exit(f"pins.json: {name} has no address in pins.py")
+        for p, address in zip(PROCESSORS, ADDRESSES[name] or (None, None), strict=True):
+            # The whole address, so that the version and the processor type in it are right too.
+            if (pin.get(p, {}).get("url") or None) != (address and address.replace("{}", pin["version"])) or p in pin and len(pin[p]) != 2:
+                sys.exit(f"pins.json: {name} {pin['version']}: for {p} it needs one checksum and its maker's own address, which pins.py has")
     return pins
 
 

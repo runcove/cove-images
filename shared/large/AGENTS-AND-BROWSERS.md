@@ -62,4 +62,4 @@ The command is there. Its first call says what it fetches, from where and under 
 - **Root** runs only what is in `/opt/cove/first-call`, also when its `HOME` is a user's (after `sudo -E`, for example).
 - **When something is wrong** (no internet, wrong checksum or signature) nothing is installed, the command says so and fails. The next call tries again.
 - **Beforehand:** `systemctl enable --now cove-first-call` fetches all of them for every user, after the network is up. It is off by default.
-- The addresses and checksums are in [pins.json](pins/agents/pins.json), the rest of what the command knows in [stages/agents/first-call](stages/agents/first-call).
+- The versions and checksums are in [pins.json](pins/agents/pins.json), and each maker's address is fixed in [pins.py](stages/agents/pins.py), the rest of what the command knows in [stages/agents/first-call](stages/agents/first-call).
