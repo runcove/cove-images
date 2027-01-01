@@ -1,26 +1,54 @@
 #!/bin/bash
-# boot-test.sh <image folder> [<seconds> [<GiB>]]: boot an image folder in qemu the way cove does
+# boot-test.sh [--updates] <image folder> [<seconds> [<GiB>]]: boot an image folder in qemu the way cove does
 # (its kernel, initrd and boot_cmdline, no boot loader) and print what came up. The disk is
 # not written to (-snapshot). The check runs from a unit handed in as a systemd credential, or behind
 # the initrd where systemd is older than 256, so the image needs no login and no change. Works without /dev/kvm, only slower. There is
 # no network and no cove host: the vsock side of cove-agent is not covered.
 # With <GiB> the VM's disk is that large, and the check grows the root file system to it with
 # the two commands cove-agent uses.
+# --updates: another check instead, of a VM with a network: its own package manager fetches the archive's lists and takes them.
+# The VM may then reach the internet through this machine, and can't be reached.
 # Exit 0: reached multi-user.target with no failed unit and every check below passed.
 # An arm64 image runs in an arm64 machine, on the console hvc0. The first line says whether the processor is real or emulated.
 set -euo pipefail
-G="$(cd "${1:?usage: boot-test.sh <image folder> [<seconds> [<GiB>]]}" && pwd)" limit="${2:-900}" gib="${3:-0}"
+updates=no; [[ "${1:-}" != --updates ]] || { updates=yes; shift; }
+G="$(cd "${1:?usage: boot-test.sh [--updates] <image folder> [<seconds> [<GiB>]]}" && pwd)" limit="${2:-900}" gib="${3:-0}"
 work="$(mktemp -d)" && [ -e "$work" ] || { echo "no temporary folder" >&2; exit 1; }
 trap 'rm -rf "$work"' EXIT
-{ echo "gib=$gib cove_version=${COVE_VERSION:?set it to the version the image was built with}"; cat <<'CHECK'; } > "$work/check.sh"
+[[ "$updates" = yes ]] || : "${COVE_VERSION:?set it to the version the image was built with}"
+{ echo "updates=$updates gib=$gib cove_version=${COVE_VERSION:-}"; cat <<'CHECK'; } > "$work/check.sh"
 tty=ttyS0; [ "$(uname -m)" != aarch64 ] || tty=hvc0
 set -u
 bad=0
 want() { # <what> <expected> <actual>
     if [ "$2" = "$3" ]; then echo "check ok: $1 = $3"; else echo "check FAIL: $1 = $3, expected $2"; bad=1; fi
 }
+ended() { systemd-analyze time; [ "$bad" = 0 ] && echo "BOOT-TEST: PASS" || echo "BOOT-TEST: FAIL"; }
 systemctl is-system-running --wait >/dev/null
 want "failed units" "" "$(systemctl --failed --plain --no-legend | awk '{print $1}' | tr '\n' ' ')"
+if [ "$updates" = yes ]; then
+    nic="$(ls /sys/class/net | grep -Ev '^(lo|docker|podman)' | head -n 1)"
+    ip route show default | grep -q . || { ip link set "$nic" up; ip address add 198.51.100.15/24 dev "$nic"; ip route add default via 198.51.100.2; }
+    echo nameserver 198.51.100.3 > /etc/resolv.conf
+    thrice() { for i in 1 2 3; do "$@" && return; sleep 20; done; echo "failed three times: $*"; return 1; }
+    if command -v apt-get >/dev/null; then
+        # An old list or cache of the image's own could pass for today's, by a wrong time. So it has none: what is there is from after
+        # the start. Two fetches are not compared: the archive changes, and its mirrors not all in the same moment.
+        want "lists and caches of apt that came with the image" "" \
+            "$(find /var/lib/apt/lists /var/cache/apt -type f -size +0 ! -newerct "@$(awk '/^btime/ {print $2}' /proc/stat)" -printf '%p ' || echo "can't be read")"
+        # Its own timer would hold the lock.
+        systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service 2>/dev/null
+        fetch() { apt-get -q -o APT::Update::Error-Mode=any update; }
+        want "apt fetches the archive's lists" yes "$(thrice fetch >&2 && grep -H -m1 ^Date: /var/lib/apt/lists/*Release >&2 && echo yes || echo no)"
+        want "apt can plan an upgrade from them" yes "$(apt-get -s dist-upgrade >/dev/null && echo yes || echo no)"
+    else
+        want "dnf fetches the archive's lists" yes "$(thrice dnf -y --refresh makecache >&2 && echo yes || echo no)"
+        # 100: there are updates. -C: from what it has just fetched, without asking again.
+        dnf -y -C check-update >/dev/null; code=$?
+        want "dnf takes them" yes "$([ "$code" = 0 ] || [ "$code" = 100 ] && echo yes || echo "no, it ended with $code")"
+    fi
+    ended; exit
+fi
 if [ -e /etc/redhat-release ]; then ssh=sshd net=NetworkManager; else ssh=ssh net=systemd-networkd; fi
 if [ -e /etc/chrony.conf ]; then clock=chronyd; else clock=systemd-timesyncd; fi
 for u in multi-user.target cove-agent.service $ssh.service $net.service cove-console.service $clock.service; do
@@ -45,7 +73,15 @@ want "ssh host keys made" yes "$(ls /etc/ssh/ssh_host_ed25519_key >/dev/null 2>&
 want "sshd, signing in by GSSAPI" "gssapiauthentication no" "$(/usr/sbin/sshd -T 2>&1 | grep "^gssapiauthentication ")"
 want "resolvers of a VM that is given none" "1.1.1.1 1.0.0.1 " "$(awk '$1 == "nameserver" {print $2}' /etc/resolv.conf | tr '\n' ' ')"
 want "the file cove's container builds need" "root:root 644" "$(stat -c '%U:%G %a' /etc/ssh/sshd_config.d/00-cove-hardening.conf)"
-if [ $ssh = ssh ]; then want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"; else
+if [ $ssh = ssh ]; then
+    want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"
+    # The image brings them compiled. One that AppArmor takes for older than its source is compiled anew and written there,
+    # with its source's time: when the file itself was changed tells it.
+    compiled="$(find /var/cache/apparmor -type f ! -name .features | wc -l)"
+    want "AppArmor" active "$(systemctl is-active apparmor.service)"
+    want "AppArmor's compiled profiles, all loaded" yes "$([ "$compiled" -gt 0 ] && [ "$(wc -l < /sys/kernel/security/apparmor/profiles)" -ge "$compiled" ] && echo yes || echo no)"
+    want "AppArmor profiles compiled anew at the start" "" "$(find /var/cache/apparmor -type f -newerct "$(uptime -s)" | tr '\n' ' ')"
+else
     want "/etc/shadow" "root:root 0" "$(stat -c '%U:%G %a' /etc/shadow)"
     want "SELinux" Enforcing "$(getenforce)"
     # In the journal, as there is no audit service.
@@ -59,8 +95,7 @@ if [ "$gib" -gt 0 ]; then
     # ext4 keeps a few percent for itself.
     want "root file system over 90% of $gib GiB" yes "$([ "$(df --output=size -BM / | tail -1 | tr -dc 0-9)" -gt $((gib * 922)) ] && echo yes || echo no)"
 fi
-systemd-analyze time
-[ "$bad" = 0 ] && echo "BOOT-TEST: PASS" || echo "BOOT-TEST: FAIL"
+ended
 CHECK
 # From the build record, as is the version of systemd below.
 arm64=0
@@ -147,6 +182,7 @@ early=""; [[ "$arm64" == 0 ]] || early="earlycon "
 append="$early$(cat "$G/boot_cmdline") systemd.wants=boot-check.service systemd.default_device_timeout_sec=600$options"
 [[ "$arm64" == 0 || ${#append} -lt 2048 ]] || { echo "the command line is too long: ${#append}" >&2; exit 1; }
 drives=(-drive "$disk,if=virtio")
+[[ "$updates" = no ]] || drives+=(-netdev "user,id=n,net=198.51.100.0/24" -device "virtio-net-pci,netdev=n")
 [[ "$arm64" == 0 ]] || drives+=(-drive "file=$work/check.sh,format=raw,if=virtio,readonly=on")
 ended=0
 timeout "$limit" "${machine[@]}" "${accel[@]}" -smp 4 -m 3072 -nodefaults -no-reboot \

@@ -50,5 +50,6 @@ initrd="initrd.img-$k"; [[ "${FAMILY:-debian}" == debian ]] || initrd="initramfs
 [[ -s "$BUILDROOT/boot/$initrd" && -s "$BUILDROOT/boot/vmlinuz-$k" ]] \
     || { echo "no kernel and initrd pair for $k in /boot" >&2; exit 1; }
 install -m 0644 "$BUILDROOT/boot/$initrd" "$OUTPUTDIR/$IMAGE_ID.initrd"
+python3 -I "$SRCDIR/shared/tools/file-times.py" tree "$BUILDROOT" "${COVE_SNAPSHOT:?}"
 # Last, when every file is there.
 [[ "${FAMILY:-debian}" == debian ]] || . "$SRCDIR/shared/rpm/finish.sh"

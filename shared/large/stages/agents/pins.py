@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""pins.py: the versions of the coding agents and of the first-call programs, from the one folder that names them.
+
+Usage: pins.py versions <pins>                      "<name> <version>" of each agent in the image
+       pins.py installed <pins> <folder> <processor> did npm install exactly that in <folder>?
+       pins.py file <pins> <name> <processor>       "<version> <address> <checksum>" of its file
+       pins.py lock <pins>                          is each package of npm's lock file npm's own file of that name and version?
+       pins.py fill <pins> <processor> <from> <to>  the first-call programs' files, with what the pins say put in
+
+<pins> is ../../pins/agents: pins.json, and package.json for the three that come from npm. <processor> is x86_64 or
+aarch64. Root reads the filled files as shell, so a value that is not of its expected form stops the build.
+"""
+import json
+import pathlib
+import re
+import sys
+
+VERSION = r"\d+(\.\d+)+"
+FORMS = {
+    "version": VERSION,
+    "url": r"https://[A-Za-z0-9.-]+/[A-Za-z0-9._/@+-]+",
+    "sha256": r"[0-9a-f]{64}",
+    "sha512": r"[A-Za-z0-9+/]{86}==",
+    "size": r"(about )?\d+ MB",
+    "date": r"\d{1,2} [A-Z][a-z]+ 20\d\d",
+}
+NPM = {"codex": "@openai/codex", "gemini": "@google/gemini-cli", "pi": "@earendil-works/pi-coding-agent"}
+HERE = ("goose", "agent-browser", "agent-desktop", "claude")  # in the image, besides npm's
+PROCESSORS = ("x86_64", "aarch64")
+# Where each maker has its files, for x86_64 and aarch64. Behind some of them stands nothing but the checksum, which is in
+# pins.json too: so that file can't say where a program comes from, only which version. Firefox has no file there.
+GITHUB, NPMS, CDN = "https://github.com/", "https://registry.npmjs.org/", "https://cdn.playwright.dev/chrome-for-testing-public/"
+ADDRESSES = {
+    "goose": (GITHUB + "aaif-goose/goose/releases/download/v{}/goose-x86_64-unknown-linux-gnu.tar.bz2",
+              GITHUB + "aaif-goose/goose/releases/download/v{}/goose-aarch64-unknown-linux-gnu.tar.bz2"),
+    "agent-desktop": (GITHUB + "vercel-labs/agent-desktop/releases/download/v{}/agent-desktop-v{}-x86_64-unknown-linux-gnu.tar.gz",
+                      GITHUB + "vercel-labs/agent-desktop/releases/download/v{}/agent-desktop-v{}-aarch64-unknown-linux-gnu.tar.gz"),
+    "agent-browser": (NPMS + "agent-browser/-/agent-browser-{}.tgz",) * 2,
+    "claude": ("https://downloads.claude.ai/claude-code-releases/{}/linux-x64/claude", "https://downloads.claude.ai/claude-code-releases/{}/linux-arm64/claude"),
+    "chromium": (CDN + "{}/linux64/chrome-linux64.zip", CDN + "{}/linux-arm64/chrome-linux-arm64.zip"),
+    "chromium-headless-shell": (CDN + "{}/linux64/chrome-headless-shell-linux64.zip", CDN + "{}/linux-arm64/chrome-headless-shell-linux-arm64.zip"),
+    "crush": (GITHUB + "charmbracelet/crush/releases/download/v{}/crush_{}_Linux_x86_64.tar.gz", GITHUB + "charmbracelet/crush/releases/download/v{}/crush_{}_Linux_arm64.tar.gz"),
+    "firefox": None,
+    "junie": (GITHUB + "JetBrains/junie/releases/download/{}/junie-release-{}-linux-amd64.zip", GITHUB + "JetBrains/junie/releases/download/{}/junie-release-{}-linux-aarch64.zip"),
+    "opencode": (GITHUB + "anomalyco/opencode/releases/download/v{}/opencode-linux-x64-baseline.tar.gz", GITHUB + "anomalyco/opencode/releases/download/v{}/opencode-linux-arm64.tar.gz"),
+}
+
+
+# npm's lock file: a package's folder, its version, and what its entry may say
+NAME = r"(@[0-9A-Za-z][\w.-]*/)?(?!node_modules(/|$))[0-9A-Za-z][\w.-]*"
+PATH = f"node_modules/{NAME}(/node_modules/{NAME})*"
+RELEASE = r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
+# One part of a version range. A word is no range: npm takes "latest" for a label, and "x.tgz" or "." for a file.
+PART = r"(\^|~|[<>]=?|=)?v?(\*|[xX]|\d+(\.(\*|[xX]|\d+)){0,2}|\d+\.\d+\.\d+-[0-9A-Za-z.-]+)"
+CODEX = ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64")
+
+
+def read(folder):
+    """{program: {version, size, date, x86_64: {url, sha256}, aarch64: {...}}}, every value of its form."""
+    pins = json.loads((pathlib.Path(folder) / "pins.json").read_text())
+    for name, pin in pins.items():
+        if "version" not in pin:
+            sys.exit(f"pins.json: {name} has no version")
+        parts = [(pin, {"version", "size", "date", *PROCESSORS})] + [(pin[p], {"url", "sha256", "sha512"}) for p in PROCESSORS if p in pin]
+        for part, known in parts:
+            for key, value in part.items():
+                if key not in known or key not in PROCESSORS and not (isinstance(value, str) and re.fullmatch(FORMS[key], value)):
+                    sys.exit(f"pins.json: {name}: {key} can't be {value!r}")
+        if name not in ADDRESSES:
+            sys.exit(f"pins.json: {name} has no address in pins.py")
+        for p, address in zip(PROCESSORS, ADDRESSES[name] or (None, None), strict=True):
+            # The whole address, so that the version and the processor type in it are right too.
+            if (pin.get(p, {}).get("url") or None) != (address and address.replace("{}", pin["version"])) or p in pin and len(pin[p]) != 2:
+                sys.exit(f"pins.json: {name} {pin['version']}: for {p} it needs one checksum and its maker's own address, which pins.py has")
+    return pins
+
+
+def versions(folder):
+    pins, npm = read(folder), json.loads((pathlib.Path(folder) / "package.json").read_text())["dependencies"]
+    if set(npm) != set(NPM.values()):
+        sys.exit("package.json has other programs than pins.py")
+    found = {n: npm[p] for n, p in NPM.items()} | {n: pins[n]["version"] for n in HERE}
+    for name, version in found.items():
+        if not re.fullmatch(VERSION, version):
+            sys.exit(f"{name}: {version!r} is not one version")
+    return found
+
+
+def a_range(text):
+    """"^1.2.3", ">=3.25.0 <4 || 5.x": versions of the package under that name, and nothing that says where it is."""
+    if not isinstance(text, str) or len(text) > 200 or re.search(r"\.(tgz|tar|gz)$", text, re.I):
+        return False
+    words = [re.sub(r"([<>=~^]) +", r"\1", part).split(" ") for part in re.split(r" ?\|\| ?", text)]
+    return all(re.fullmatch(PART, w, re.A) or w == "-" and len(part) == 3 and i == 1 for part in words for i, w in enumerate(part))
+
+
+def words(value):
+    """Text for people, such as a licence or an address for gifts: npm does nothing with it. One line, since logs show it."""
+    if isinstance(value, dict):
+        return all(words(k) and words(v) for k, v in value.items())
+    return all(map(words, value)) if isinstance(value, list) else isinstance(value, str) and value.isprintable()
+
+
+def names(value, good):
+    return isinstance(value, dict) and all(re.fullmatch(NAME, k, re.A) and good(v) for k, v in value.items())
+
+
+def platforms(value):
+    return isinstance(value, list) and value != [] and all(isinstance(v, str) and re.fullmatch(r"!?[a-z0-9]+", v, re.A) for v in value)
+
+
+def programs(value):
+    """Files of the package itself, under a plain name: npm makes a link to each in node_modules/.bin."""
+    return isinstance(value, dict) and all(re.fullmatch(r"[0-9A-Za-z][\w.-]*", k, re.A) and isinstance(v, str)
+                                           and re.fullmatch(r"(\./)?[\w-][\w.-]*(/[\w-][\w.-]*)*", v, re.A) for k, v in value.items())
+
+
+def yes(value):
+    return value is True
+
+
+# What an entry may say besides its version, address and checksum, and what may stand there
+ENTRY = {
+    "dependencies": lambda v: names(v, a_range), "optionalDependencies": lambda v: names(v, a_range), "peerDependencies": lambda v: names(v, a_range),
+    "peerDependenciesMeta": lambda v: names(v, lambda meta: meta == {"optional": True} and meta["optional"] is True),
+    "optional": yes, "peer": yes, "hasInstallScript": yes, "os": platforms, "cpu": platforms, "libc": platforms, "bin": programs,
+    "engines": lambda v: isinstance(v, dict) and words(v), "license": lambda v: isinstance(v, str) and words(v), "funding": words,
+    "deprecated": lambda v: isinstance(v, str) and words(v),
+}
+
+
+def lock(folder):
+    """Each package is fetched from npm's own address for its name and version, with a SHA-512. This matters, as `npm audit signatures`
+    asks the registry about a name and a version, and not about the file that was installed.
+
+    What is not known here is refused: a package that lies inside another one (inBundle), a link, a bundle. npm installs these too,
+    from wherever the lock file says. It also follows an address that one package gives for another one, whatever that one's own entry
+    says. So each field's value has its form as well. What npm made of all this, installed() looks at."""
+    folder = pathlib.Path(folder)
+    asked, whole = (json.loads((folder / f).read_text()) for f in ("package.json", "package-lock.json"))
+    if set(asked) != {"name", "private", "dependencies"}:
+        sys.exit(f"package.json: only a name, private and dependencies, not {', '.join(sorted(asked))}")
+    if set(asked["dependencies"]) != set(NPM.values()) or not all(isinstance(v, str) and re.fullmatch(RELEASE, v, re.A) for v in asked["dependencies"].values()):
+        sys.exit("package.json: not one exact version for each of " + ", ".join(NPM.values()))
+    packages = whole["packages"]
+    if set(whole) != {"name", "lockfileVersion", "requires", "packages"} or whole["lockfileVersion"] != 3 \
+            or packages.get("") != {k: asked[k] for k in ("name", "dependencies")}:
+        sys.exit("package-lock.json: not one of version 3 for this package.json")
+    codex = packages.get(f"node_modules/{NPM['codex']}", {}).get("version")
+    for path, package in packages.items():
+        if not path:
+            continue
+        name, version = path.rpartition("node_modules/")[2], str(package.get("version"))
+        if not re.fullmatch(PATH, path, re.A) or not re.fullmatch(RELEASE, version, re.A):
+            sys.exit(f"package-lock.json: {path} {version}: not a package's folder and a version")
+        if more := set(package) - {"version", "resolved", "integrity", *ENTRY}:
+            # Codex's program is published as versions of @openai/codex itself, one for each platform.
+            own = next((p for p in CODEX if path == f"node_modules/{NPM['codex']}-{p}"), None)
+            if more != {"name"} or not own or (package["name"], version) != (NPM["codex"], f"{codex}-{own}"):
+                sys.exit(f"package-lock.json: {path} has what is not expected there: {', '.join(sorted(more))}")
+            name = package["name"]
+        for key, good in ENTRY.items():
+            if key not in package:
+                continue
+            value = package[key]
+            if key == "optionalDependencies" and path == f"node_modules/{NPM['codex']}":
+                # The only other names: Codex's platforms, and just these.
+                value = {k: v for k, v in value.items() if (k, v) not in {(f"{NPM['codex']}-{p}", f"npm:{NPM['codex']}@{codex}-{p}") for p in CODEX}}
+            if not good(value):
+                sys.exit(f"package-lock.json: {path}: {key} can't be {json.dumps(value)[:300]}")
+        if taken := {k for k in NPM if k in package.get("bin", {}) and path != f"node_modules/{NPM[k]}"}:
+            sys.exit(f"package-lock.json: {path} brings a program with the name of an agent: {', '.join(taken)}")
+        url = f"{NPMS}{name}/-/{name.rpartition('/')[2]}-{version}.tgz"
+        if package.get("resolved") != url or not re.fullmatch(f"sha512-{FORMS['sha512']}", str(package.get("integrity"))):
+            sys.exit(f"package-lock.json: {path} is not {url} with a SHA-512")
+
+
+def installed(folder, where, processor):
+    """After npm ci: what npm wrote down about the packages it put into <where>/node_modules is what our lock file says, entry by entry.
+    None is there that we don't name, and only those for other platforms are missing. The folders are looked at too, and their names."""
+    ours = json.loads((pathlib.Path(folder) / "package-lock.json").read_text())["packages"]
+    where = pathlib.Path(where)
+    has = json.loads((where / "node_modules/.package-lock.json").read_text())["packages"]
+    here = {"os": "linux", "cpu": {"x86_64": "x64", "aarch64": "arm64"}[processor], "libc": "glibc"}
+    def elsewhere(package):
+        return package.get("optional") is True and any(
+            f"!{mine}" in package[k] or mine not in package[k] and not all(v[0] == "!" for v in package[k]) for k, mine in here.items() if k in package)
+    wrong = [f"{p} is not in our lock file" for p in has if p not in ours or not p]
+    wrong += [f"{p} is missing" for p, package in ours.items() if p and p not in has and not elsewhere(package)]
+    for path in has.keys() & ours.keys():
+        if has[path] != ours[path]:
+            wrong.append(f"{path} is {has[path].get('version')} from {has[path].get('resolved')}, not as in our lock file")
+    found = set()
+    for modules in [d for d in where.rglob("node_modules") if d.is_dir()]:
+        for d in modules.iterdir():
+            if d.name not in (".bin", ".package-lock.json"):
+                found |= {str(x.relative_to(where)) for x in (d.iterdir() if d.name.startswith("@") else [d])}
+    wrong += [f"the folder {p} is {'missing' if p in has else 'nowhere in the list'}" for p in found ^ set(has)]
+    for path in found & has.keys() & ours.keys():
+        manifest = where / path / "package.json"
+        says = json.loads(manifest.read_text()) if manifest.is_file() else {}
+        if (where / path).is_symlink() or (says.get("name"), says.get("version")) != (ours[path].get("name") or path.rpartition("node_modules/")[2], ours[path]["version"]):
+            wrong.append(f"{path} holds {says.get('name')} {says.get('version')}")
+    for program, package in NPM.items():
+        if not (where / "node_modules/.bin" / program).resolve().is_relative_to((where / "node_modules" / package).resolve()):
+            wrong.append(f"node_modules/.bin/{program} leads out of {package}")
+    if wrong:
+        sys.exit("npm installed something else than our lock file says:\n" + "\n".join(sorted(wrong)[:20]))
+    return len(has)
+
+
+def file(folder, name, processor):
+    pin = read(folder)[name]
+    part = pin[processor]
+    return pin["version"], part["url"], part.get("sha256") or part["sha512"]
+
+
+def filled(folder, processor, texts):
+    """{name: text} of the first-call files. For arm64, <from>/arm64/<name>.env ends the file: what differs there and is no pin."""
+    pins, out = read(folder), {}
+    for path in sorted(pathlib.Path(texts).glob("*.env")):
+        pin = pins.get(path.stem) or sys.exit(f"pins.json has no {path.stem}")
+        own = path.parent / "arm64" / path.name
+        text = path.read_text() + (own.read_text() if processor == "aarch64" and own.exists() else "")
+        values = {k.upper(): v for k, v in (pin | pin.get(processor, {})).items() if isinstance(v, str)}
+        # @DIR@ is first-call's own: the folder that the program is in, known only when it runs.
+        text = re.sub(r"@([A-Z0-9]+)@", lambda m: values.get(m[1], m[0]), text)
+        if left := set(re.findall(r"@[A-Z0-9]+@", text)) - {"@DIR@"}:
+            sys.exit(f"{path.name}: pins.json says nothing for {', '.join(sorted(left))}")
+        out[path.name] = text
+    return out
+
+
+def main():
+    match sys.argv[1:]:
+        case ["versions", folder]:
+            print("".join(f"{n} {v}\n" for n, v in versions(folder).items()), end="")
+        case ["lock", folder]:
+            lock(folder)
+        case ["installed", folder, where, processor]:
+            print(f"npm installed {installed(folder, where, processor)} packages, each as in the lock file")
+        case ["file", folder, name, ("x86_64" | "aarch64") as processor]:
+            print(*file(folder, name, processor))
+        case ["fill", folder, ("x86_64" | "aarch64") as processor, texts, to]:
+            for name, text in filled(folder, processor, texts).items():
+                (pathlib.Path(to) / name).write_text(text)
+        case _:
+            sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

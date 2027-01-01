@@ -15,6 +15,7 @@ refuse() { echo "seal: refused: $*" >&2; exit 1; }
 # shellcheck source=/dev/null
 . "$image/image.env"
 FAMILY="${FAMILY:-debian}"
+file_times=(python3 -I "$shared/tools/file-times.py")
 made=()
 unmake() { [[ "${#made[@]}" -eq 0 ]] || rm -rf "${made[@]}"; made=(); }
 if [[ "$lower" == plain* ]]; then
@@ -51,6 +52,15 @@ find "$R/var/log" -type f \( -name btmp -o -name wtmp -o -name lastlog \) -exec 
 # .autorelabel: Fedora's own, made on a start without SELinux, and a VM would label every file again and restart.
 rm -f "$R/.autorelabel"
 rm -rf "$R"/{etc,var}/.updated "$R/etc/.pwd.lock" "$R/root/.ansible"
+# What the stages' own checks left when they started each program once: names and dates of that day. The programs make it again.
+rm -rf "$R/root/.config/go/telemetry" "$R/root/.codex/tmp" "$R/root/.local/state/goose/logs"
+for d in .config/go .codex .local/state/goose; do [[ ! -d "$R/root/$d" ]] || rmdir --ignore-fail-on-non-empty "$R/root/$d"; done
+# Ubuntu Pro's own package lists, from the network of that day. Each `apt update` in a VM fetches them (esm-cache.service); the folders
+# stay, as without them it makes all of it anew.
+for d in lib/apt/lists cache/apt; do
+    [[ ! -d "$R/var/lib/ubuntu-advantage/apt-esm/var/$d" ]] || find "$R/var/lib/ubuntu-advantage/apt-esm/var/$d" -type f -delete
+done
+# Leftovers: end
 [[ -e "$base/etc/udev/hwdb.bin" ]] || rm -f "$R/etc/udev/hwdb.bin"
 [[ -e "$base/var/lib/systemd/linger" ]] || rmdir "$R/var/lib/systemd/linger" 2> /dev/null || true
 rm -rf "$R"/var/cache/apt/archives/*.deb "$R"/var/cache/libdnf5/* "$R"/var/spool/cron/crontabs/*
@@ -86,6 +96,38 @@ COVE_BOX_ROOT="$R" COVE_SEAL_TEST=1 APT_HOSTS="${APT_HOSTS:?}" sh "$shared/seal/
 # The same two files as ../mkosi.finalize puts into the base last.
 last_files=(etc/resolv.conf etc/ssh/sshd_config.d/00-cove-hardening.conf)
 for f in "${last_files[@]}"; do install -D -m 0644 "$shared/last/$f" "$R/$f"; done
+# AppArmor's profiles, compiled ahead again as in ../mkosi.postinst.chroot: the stages and their packages bring profiles of their own,
+# which each new VM would compile at its first start. All of them, as a package's file keeps its old time and wouldn't look changed.
+# For the same kernel as in the base, whose own record says what it offers.
+if [[ "$FAMILY" == debian ]]; then
+    features=("$base"/var/cache/apparmor/*/.features) compiled="$R/var/cache/apparmor"
+    [[ "${#features[@]}" -eq 1 && -s "${features[0]}" ]] || refuse "the base has no compiled AppArmor profiles, or for more than one kernel"
+    kernel="${features[0]#"$base/var/cache/apparmor/"}" kernel="${kernel%/.features}"
+    cp "${features[0]}" "$in/features"
+    find "$compiled" -mindepth 1 -delete
+    # The parser asks /proc for the name of the folder it opened. Where nothing may be mounted, each number it may have leads there.
+    if [[ ! -e "$R/proc/self" ]]; then
+        made+=("$R/proc/self"); mkdir -p "$R/proc/self/fd"
+        for n in {0..63}; do ln -s "/var/cache/apparmor/$kernel" "$R/proc/self/fd/$n"; done
+    fi
+    in_tree apparmor_parser --skip-kernel-load --write-cache --kernel-features=/run/layer-seal/features --cache-loc=/var/cache/apparmor /etc/apparmor.d
+    cmp "${features[0]}" "$compiled/$kernel/.features" || refuse "AppArmor's profiles were compiled for another kernel than the base's"
+    # It ends well also when it could write nothing. What it leaves out on purpose may be there: a profile that is switched off or only
+    # complains, and a file in which it finds no profile when it goes through a folder (a package's leftover, a README, only remarks).
+    for f in "$R"/etc/apparmor.d/*; do
+        name="${f##*/}" d="$R/etc/apparmor.d"
+        [[ -f "$f" && ! -s "$compiled/$kernel/$name" ]] || continue
+        # Links, which often lead to a place that is there only inside the image
+        [[ ! -L "$d/disable/$name" && ! -e "$d/disable/$name" && ! -L "$d/force-complain/$name" && ! -e "$d/force-complain/$name" ]] || continue
+        mkdir "$in/ask"; cp "$f" "$in/ask/"
+        profiles="$(in_tree apparmor_parser --skip-kernel-load --names /run/layer-seal/ask)" && [[ -z "$profiles" ]] || refuse "AppArmor's profile $name was not compiled"
+        rm -r "$in/ask"
+    done
+fi
+# Profiles: end
+"${file_times[@]}" tree "$R" "${SNAPSHOT:?}"
+# -r: the old caches go, each of which holds the time its folder had.
+[[ ! -x "$R/usr/bin/fc-cache" ]] || in_tree fc-cache -s -r
 if [[ "$lower" == plain* ]]; then unmake; else umount "$R/proc" "$R/run"; umount -l "$R/dev"; fi
 # The start tests look here for systemd's version. pack.sh writes the whole record in its place.
 python3 -I - "$R/usr/share/doc/cove-box/packages.tsv" > "$run/disk/sources.json" <<'P'
@@ -109,7 +151,7 @@ mib=$(((used + used / 10) / 1048576 + 1024)) least=$((($(stat -c %s "$disk") - s
 [[ "$mib" -ge "$least" ]] || mib="$least"
 truncate -s "$((start + (mib + 1) * 1048576))" "$new"
 sfdisk -d "$disk" | sed -E -e '/^last-lba:/d' -e "s/, size= *[0-9]+/, size= $((mib * 2048))/" | sfdisk -q "$new"
-mke2fs -q -t ext4 -F -b 4096 -U "$uuid" -L "$label" -m 1 -E "offset=$start,lazy_itable_init=1,root_owner=0:0" -d "$R" "$new" "$((mib * 256))"
+E2FSPROGS_FAKE_TIME=1767225600 mke2fs -q -t ext4 -F -b 4096 -U "$uuid" -L "$label" -m 1 -E "offset=$start,hash_seed=$uuid,lazy_itable_init=1,root_owner=0:0" -d "$R" "$new" "$((mib * 256))"
 part "write the file system"
 e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the new file system has errors" >&2; exit 1; }
 if [[ "$FAMILY" == redhat ]]; then
@@ -121,7 +163,9 @@ else
     python3 -I "$shared/large/labels.py" --none "$new"
     part "take the build machine's labels away"
 fi
-e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the file system has errors after the labels" >&2; exit 1; }
+"${file_times[@]}" disk "$new" "$SNAPSHOT"
+part "set the files' times"
+e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the file system has errors after the labels and times" >&2; exit 1; }
 for f in "${last_files[@]}"; do
     debugfs -R "cat /$f" "$new?offset=$start" 2>/dev/null | cmp -s - "$shared/last/$f" || refuse "/$f on the disk is not shared/last/$f"
 done

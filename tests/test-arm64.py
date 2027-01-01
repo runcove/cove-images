@@ -124,17 +124,6 @@ class Arm64(unittest.TestCase):
                         for files in ([large / "pins" / f], [large / "pins" / f, large / "pins/arm64" / f]))
             self.assertEqual([t.replace("x86_64", "aarch64").replace("amd64", "arm64") for t in x86 if not re.fullmatch("[0-9a-f]{64}", t)],
                              [t for t in arm if not re.fullmatch("[0-9a-f]{64}", t)], f)
-        # Each first-call pin, as install.sh joins it with its arm64 part
-        pins = large / "stages/agents/first-call"
-        self.assertEqual({p.name for p in pins.glob("*.env")}, {p.name for p in pins.glob("arm64/*.env")})
-        for pin in pins.glob("*.env"):
-            names = "VERSION URL SHA256 PROGRAM PLATFORM FILE_BEFORE"
-            x86, arm = said(pin, names=names), said(pin, pins / "arm64" / pin.name, names=names)
-            with self.subTest(pin.name):
-                self.assertEqual(x86[0], arm[0])
-                self.assertNotRegex(" ".join(arm), "x86_64|amd64|x64|linux64")
-                self.assertRegex(" ".join(arm), "arm64|aarch64")
-                self.assertEqual(arm[2] != x86[2], bool(x86[1]))
 
     def test_the_plain_kernel(self):
         packed = zboot(b"zstd", zstd.compress(IMAGE) + struct.pack("<I", len(IMAGE)))

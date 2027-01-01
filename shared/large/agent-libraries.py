@@ -20,12 +20,17 @@ import pathlib
 import re
 import csv
 import io
+import sys
 import tarfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("base_libraries", HERE.parent.parent / "licences/libraries.py")
 base = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(base)
+_spec = importlib.util.spec_from_file_location("agent_pins", HERE / "stages/agents/pins.py")
+sys.dont_write_bytecode = True  # a folder __pycache__ beside pins.py would go into the image's stage
+agent_pins = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(agent_pins)
 PINS = HERE / "pins/agents"
 NPM = "https://registry.npmjs.org/"
 # Where the source is, the folder of its lock file, its target and the options of the release's build.
@@ -56,17 +61,14 @@ def lock():
 
 
 def pinned():
-    """{program: (version, address, checksum)}: from the lock file and from the stage's script."""
+    """{program: (version, address, checksum)}: from the lock file and from pins.json."""
     found, packages = {}, lock()
     p = packages[f"node_modules/@openai/codex-linux-{X64}"]
     found["codex"] = (p["version"].removesuffix(f"-linux-{X64}"), p["resolved"], p["integrity"])
     found["ripgrep in codex"] = (RIPGREP, *found["codex"][1:])
-    script = (HERE / "stages/agents/install.sh").read_text()
-    for name in ("goose", "agent-desktop"):
-        m = re.search(rf"fetch (https://\S+/releases/download/v([\d.]+)/{name}\S*-{CPU}-\S+) \\\n\s+([0-9a-f]{{64}})", script)
-        found[name] = (m[2], m[1], m[3])
-    m = re.search(r'(https://registry\.npmjs\.org/agent-browser/-/agent-browser-([\d.]+)\.tgz)[\s\S]*?= "([\w+/=]+)"', script)
-    found["agent-browser"] = (m[2], m[1], f"sha512-{m[3]}")
+    for name in ("goose", "agent-desktop", "agent-browser"):
+        version, url, checksum = agent_pins.file(PINS, name, CPU)
+        found[name] = (version, url, checksum if re.fullmatch("[0-9a-f]{64}", checksum) else f"sha512-{checksum}")
     found["packages without a text"] = ("", "", hashlib.sha256("\n".join(f"{n} {v}" for n, v in lacking()).encode()).hexdigest())
     return found
 

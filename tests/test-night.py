@@ -234,7 +234,7 @@ class Night(unittest.TestCase):
         moment = versions.datetime.datetime.strptime(OLD, "%Y%m%dT%H%M%SZ").replace(tzinfo=versions.datetime.timezone.utc)
         for answer in ("{}", "<html>", json.dumps({"result": {"debian": ["now"]}}), json.dumps({"result": {"debian": []}})):
             held = look(answer, moment + versions.datetime.timedelta(days=1))
-            self.assertEqual((held[0]["tool"], held[0]["stays"]), ("the packages of deb-1", OLD))
+            self.assertEqual((held[0]["tool"], held[0]["stays"], held[0].get("failed")), ("the packages of deb-1", OLD, True))
         # An older answer than what the image has already: that stays, and is told once it is old.
         back = json.dumps({"result": {"debian": ["20250101T000000Z"]}})
         self.assertEqual(look(back, moment + versions.datetime.timedelta(days=4)), [])
@@ -268,7 +268,7 @@ class Night(unittest.TestCase):
         self.assertEqual((held[0]["why"], changed), ("ValueError: other packages than in the commit: two noarch of two", False))
         for broken in (None, "", head):
             held, changed = self.rpm(broken)
-            self.assertEqual((len(held), changed), (1, False), broken)
+            self.assertEqual((len(held), held[0].get("failed"), changed), (1, True, False), broken)
 
     def test_a_server_that_has_fallen_behind(self):
         def packages(*names):
@@ -348,7 +348,9 @@ class Night(unittest.TestCase):
         self.assertEqual(held, {})
         self.git("checkout", "-q", ".")
         self.assertRegex(self.held(versions.archive, self.root / "deb-1", versions.datetime.datetime.now(versions.datetime.timezone.utc))[0]["why"], "not-these.tsv: no")
-        self.assertRegex(self.rpm(None)[0][0]["why"], "not-these.tsv: no")
+        meant = self.rpm(None)[0][0]
+        self.assertRegex(meant["why"], "not-these.tsv: no")
+        self.assertNotIn("failed", meant) # somebody wrote it so
         self.git("checkout", "-q", ".")
         self.tools(lock(bat=("1.1.0", B), fzf=("0.76.0", A), tokei=("12.10.0", B)), env("2026.12.14", "2.2.3"), refuse=("bat",))
         self.assertEqual(self.withdrawn, set()) # it stays behind for another reason
@@ -412,6 +414,34 @@ class Night(unittest.TestCase):
         lines = said.getvalue().splitlines()
         self.assertEqual((len(lines), lines[0]), (10, "::warning title=withdrawn::gone stays at 2, not 1: older ::x"))
         self.assertRegex(lines[9], "title=held::4 more: t8, t9, t10, t11")
+
+    def test_packages_that_could_not_be_renewed_are_an_error(self):
+        """Between ten tools that wait, and on GitHub only as an annotation: the other images still go out."""
+        held = [{"tool": f"t{n}", "stays": "1", "refused": "2", "why": "no text"} for n in range(12)]
+        held += self.rpm(None)[0] + [{"tool": "gone", "stays": "2", "refused": "1", "why": "older", "withdrawn": True}]
+        said = io.StringIO()
+        with mock.patch.dict(versions.os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+            versions.tell(held)
+        lines = said.getvalue().splitlines()
+        self.assertRegex(lines[0], "^::warning title=withdrawn::gone")
+        self.assertEqual(lines[1], "::error title=packages not renewed::the packages of rpm-1 stays at the list it had, not renewed: RuntimeError: no network")
+        self.assertRegex(lines[2], "^::warning title=held::t0 ")
+
+    def test_a_loaded_image_whose_small_one_has_no_list_is_an_error(self):
+        """The whole command: the bases' file names only the images whose small one has its versions file in the registry."""
+        bases, said = self.root.parent / "bases", io.StringIO()
+        bases.write_text("")
+        words = ["versions.py", "large", "--work", str(self.root.parent / "work"), "--out", str(self.out), "--bases", str(bases)]
+        with mock.patch.object(versions.sys, "argv", words), mock.patch.object(versions, "tools"), mock.patch.object(bundle, "still_there", lambda _folders: []), \
+                mock.patch.dict(versions.os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+            versions.main()
+        self.assertEqual(said.getvalue(), "::error title=packages not renewed::the packages of deb-2 stays at the list it had, not renewed: "
+                                          "its small image's versions file is not in the registry\n")
+
+    def test_the_loaded_list_needs_no_more_rights(self):
+        """One of rpm's plugins asks for a namespace, which the night's container may not have: then there would be no list."""
+        text = (ROOT / "shared/large/lock-rpm.sh").read_text()
+        self.assertEqual([("--noplugins" in line) for line in text.splitlines() if "--justdb" in line], [True])
 
     def test_when_nothing_can_be_found_out_all_stay(self):
         for new in ({"side_effect": RuntimeError("rate limit")}, {"new_lock": lock(bat=("1.1.0", B)), "new_env": env("2026.12.21", "2.2.4")}):
