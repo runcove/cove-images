@@ -282,7 +282,7 @@ That doesn't reach the programs that aren't packages of Ubuntu, Debian, Fedora o
 
 In the loaded images also:
 
-- **Rust:** `sudo rustup update`.
+- **Rust:** `sudo rustup update`. Each user's `cargo install` goes to their own `~/.cargo/bin`, which a login shell looks in first.
 - **The coding agents and the desktop's viewer** stay as they are in the image, and so do most programs fetched on the first call.
   [Which ones don't](shared/large/AGENTS-AND-BROWSERS.md), and what that means for the browsers, stands with their list.
 

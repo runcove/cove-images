@@ -43,4 +43,19 @@ for proxy in "$CARGO_HOME"/bin/*; do
     chmod 0755 "/usr/local/bin/${proxy##*/}"
 done
 echo "RUSTUP_HOME=\"$RUSTUP_HOME\"" >> /etc/environment
-printf '%s\n' ": \"\${RUSTUP_HOME:=$RUSTUP_HOME}\"" 'export RUSTUP_HOME' > /etc/profile.d/09-cove-rust.sh
+{
+    printf '%s\n' ": \"\${RUSTUP_HOME:=$RUSTUP_HOME}\"" 'export RUSTUP_HOME'
+    cat <<'SH'
+# What `cargo install` puts there is found, and wins over the image's copy.
+case ":$PATH:" in
+    *":$HOME/.cargo/bin:"*) ;;
+    *) export PATH="$HOME/.cargo/bin:$PATH" ;;
+esac
+SH
+} > /etc/profile.d/09-cove-rust.sh
+# /tmp is in memory on most of the systems, and small: a large build (`cargo install`, a wheel with C in it) fills it while
+# the disk is empty. Compilers and installers go by TMPDIR. /etc/environment reaches PAM's logins, sudo and `cove exec`, the
+# other file a login shell without PAM. /tmp itself stays as the system makes it.
+echo 'TMPDIR="/var/tmp"' >> /etc/environment
+printf '%s\n' '# shellcheck shell=sh' '# Temporary files go to the disk: /tmp is small and in memory on most systems.' \
+    ': "${TMPDIR:=/var/tmp}"' 'export TMPDIR' > /etc/profile.d/09-cove-tmpdir.sh
