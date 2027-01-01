@@ -17,6 +17,11 @@ statement that their maker's release workflow signed about the files it built ([
 signature is checked for that version in npm's registry, not for the file that was installed; that one has the checksum of our lock file, which
 may name only npm's own address of that version. The signature says that npm published the version, not who wrote it.
 
+**Newer versions of the agents and of the programs below** come by a pull request. [update-agents.py](update-agents.py) writes it: every program, or only
+those named, to its newest version that is out for three days. It checks each maker's signature as the build does, leaves out
+what doesn't pass, and says what a person should look at. A new major version has to be asked for (`update-agents.py opencode=<version>`), and
+so has an older one, for example after a bad release.
+
 **Claude Code** is in the image too, and it isn't open source: whoever uses it accepts
 [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance). It is the unchanged file from `downloads.claude.ai`, checked by its
 SHA-256 and Anthropic's signature when the image is built, in `/opt/cove/first-call/claude` for every user. Everybody signs in with an account or key of
