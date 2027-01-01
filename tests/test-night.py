@@ -232,7 +232,39 @@ class Night(unittest.TestCase):
         asked = []
         with mock.patch.object(versions, "get", lambda url: asked.append(url) or json.dumps({"result": {"debian": [NEW]}}).encode()):
             versions.archive(self.root / "deb-1", {"held": []}, versions.datetime.datetime(2026, 12, 31, 20, tzinfo=versions.datetime.timezone.utc))
-        self.assertEqual([url.partition("?")[0] for url in asked], ["https://snapshot.debian.org/mr/timestamp/"])
+        self.assertEqual([url.partition("&")[0] for url in asked], [f"https://snapshot.debian.org/mr/timestamp/?archive={a}" for a in ("debian", "debian-security")])
+
+    def test_security_updates_have_a_moment_of_their_own(self):
+        """1 January 2027: a kernel was in Debian's security archive at 05:30, five hours before the night, which took 02:38 for both."""
+        now = versions.datetime.datetime(2027, 1, 1, 10, 27, tzinfo=versions.datetime.timezone.utc)
+        main, kernel, young = "20270101T023834Z", "20270101T053011Z", "20270101T082749Z"
+        def look(image, main, security):
+            """The one moment in all files of the image, or why it stays."""
+            def get(url):
+                if "ubuntu" in url:
+                    return b"Date: " + {"updates": main, "security": security}[re.search(r"/resolute-(\w+)/Release$", url)[1]] + b"\n"
+                return json.dumps({"result": security if "archive=debian-security&" in url else {"debian": main}}).encode()
+            with mock.patch.object(versions, "get", get):
+                held = self.held(versions.archive, self.root / image, now)
+            found = set(re.findall(r"(?m)^(?:Snapshot=|SNAPSHOT=|URIs: .*/)(\d{8}T\d{6}Z)$", "\n".join(f.read_text() for f in (self.root / image).rglob("*") if f.is_file())))
+            self.git("checkout", "-q", ".")
+            return held[0]["why"] if held else found
+        for image in ("deb-1", "deb-2"): # a small one and a loaded one
+            with self.subTest(image):
+                self.assertEqual(look(image, [main], {"debian-security": [OLD, kernel]}), {kernel})
+                # The same three hours for both
+                self.assertEqual(look(image, [main, young], {"debian-security": [OLD, kernel, "20270101T091500Z"]}), {kernel})
+                self.assertEqual(look(image, [main], {"debian-security": ["20270101T091500Z"]}), {main})
+                # Nothing for a week, and the main archive is newer
+                self.assertEqual(look(image, [main], {}), {main})
+                self.assertEqual(look(image, [main, "20270101T060000Z"], {"debian-security": [kernel]}), {"20270101T060000Z"})
+                # No answer is not the same as no update.
+                for bad in ({"debian-security": ["now"]}, ["x"], None):
+                    self.assertRegex(look(image, [main], bad), "Error")
+        early, late = b"Thu, 31 Dec 2026 18:19:33 UTC", b"Fri, 01 Jan 2027  3:00:00 UTC"
+        self.assertEqual(look("ubu-1", early, late), {"20270101T030000Z"})
+        self.assertEqual(look("ubu-1", late, early), {"20270101T030000Z"})
+        self.assertRegex(look("ubu-1", late, b"soon"), "Error")
 
     def test_an_archive_that_is_silent_goes_back_or_stands_still(self):
         def look(answer, now):
