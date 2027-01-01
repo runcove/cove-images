@@ -13,10 +13,11 @@ export COVE_MACHINE=x86_64; [[ "${3:-}" != --arm64 ]] || COVE_MACHINE=aarch64 # 
 T="$(mktemp -d)" && [ -d "$T" ]; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T"/{repos,root,cache} "$CACHE"
 "$HERE/../rpm/fetch.sh" "$IMAGE/../$BASE" "$CACHE" "$T/base"
-# Only rpm's list of what is installed, no files.
+# Only rpm's list of what is installed, no files. Without rpm's plugins: one wants a network of its own for the scripts that make
+# users, which a container without more rights can't have.
 printf '%s\n' "$T"/base/*.rpm > "$T/files"
 rpm --root "$T/root" --initdb
-rpm --root "$T/root" --ignorearch -i --justdb --nodeps --noscripts --notriggers --nosignature --ignoresize "$T/files"
+rpm --root "$T/root" --ignorearch -i --justdb --nodeps --noscripts --notriggers --nosignature --noplugins --ignoresize "$T/files"
 for repo in RELEASE_REPO UPDATES_REPO; do
     printf '[%s]\nname=%s\nbaseurl=%s\nenabled=1\ngpgcheck=1\ngpgkey=file://%s\n' "$repo" "$repo" "${!repo}" \
         "$IMAGE/mkosi.sandbox/etc/pki/rpm-gpg/$RPM_KEY" > "$T/repos/$repo.repo"
