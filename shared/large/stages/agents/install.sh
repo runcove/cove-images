@@ -1,8 +1,8 @@
 #!/bin/bash
 # The coding agents that may be in the image, each at the version that ../../pins/agents names, and the first-call commands for the others.
-# Nothing of npm's install scripts runs. npm checks each package against package-lock.json. npm's signature is checked for that version in
-# the registry, NOT for the installed file: that the file is from there is what `pins.py lock` makes sure of, and `pins.py
-# installed` that npm did what the lock file says.
+# Nothing of npm's install scripts runs. What npm signed = what the lock file says = what is installed: `pins.py signed` checks the first, on
+# each name, version and checksum, npm the checksums, and `pins.py installed` the whole second one. `npm audit signatures` asks the registry
+# about a version, NOT about the installed file; it also knows when a version came out, and whether its key was still in use then.
 # shellcheck source-path=SCRIPTDIR source=../files/common.sh
 . "$(dirname "$0")/common.sh"
 # shellcheck source=signatures.sh
@@ -13,7 +13,7 @@ A=/opt/cove/agents doc=/usr/share/doc/cove-agents lib=/usr/local/libexec/cove; m
 cp -r "$RUN/licences/." "$doc/"
 
 # Codex, Gemini CLI, pi
-python3 -I "$RUN/pins.py" lock "$PINS/agents"
+python3 -I "$RUN/pins.py" signed "$PINS/agents"
 cp "$PINS"/agents/package{,-lock}.json "$A/npm/"
 (cd "$A/npm" && retry npm ci --ignore-scripts --no-fund --no-audit --omit=dev)
 python3 -I "$RUN/pins.py" installed "$PINS/agents" "$A/npm" "$CPU" # before anything uses it

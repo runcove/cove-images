@@ -88,8 +88,13 @@ jobs:
           python3 shared/tools/update-pins.py --check
           python3 tests/test-build-record.py
           python3 tests/test-pack.py
+          python3 tests/test-token-stays.py
           python3 tests/test-arm64.py
           tests/test-image-check.sh
+          tests/test-few-programs.sh
+          tests/test-sandbox-variable.sh
+          tests/test-base-lacks.sh
+          python3 tests/test-both-families.py
           python3 tests/test-disk-check.py
           python3 tests/test-file-times.py
           tests/test-drop-package-files.sh

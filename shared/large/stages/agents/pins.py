@@ -2,6 +2,8 @@
 """pins.py: the versions of the coding agents and of the first-call programs, from the one folder that names them.
 
 Usage: pins.py versions <pins>                      "<name> <version>" of each agent in the image
+       pins.py signed <pins>                        has npm signed each of those, and do the makers' statements name our files?
+       pins.py record <pins> <processor>            all of them for the image's record, as JSON
        pins.py installed <pins> <folder> <processor> did npm install exactly that in <folder>?
        pins.py file <pins> <name> <processor>       "<version> <address> <checksum>" of its file
        pins.py lock <pins>                          is each package of npm's lock file npm's own file of that name and version?
@@ -10,10 +12,13 @@ Usage: pins.py versions <pins>                      "<name> <version>" of each a
 <pins> is ../../pins/agents: pins.json, and package.json for the three that come from npm. <processor> is x86_64 or
 aarch64. Root reads the filled files as shell, so a value that is not of its expected form stops the build.
 """
+import base64
 import json
 import pathlib
 import re
+import subprocess
 import sys
+import tempfile
 
 VERSION = r"\d+(\.\d+)+"
 FORMS = {
@@ -53,6 +58,12 @@ RELEASE = r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
 # One part of a version range. A word is no range: npm takes "latest" for a label, and "x.tgz" or "." for a file.
 PART = r"(\^|~|[<>]=?|=)?v?(\*|[xX]|\d+(\.(\*|[xX]|\d+)){0,2}|\d+\.\d+\.\d+-[0-9A-Za-z.-]+)"
 CODEX = ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64")
+# npm's public keys (https://registry.npmjs.org/-/npm/v1/keys). It signed with the first until January 2025, and packages from before have
+# only that signature. A new key has to be put here by a person.
+KEYS = {
+    "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1Olb3zMAFFxXKHiIkQO5cJ3Yhl5i6UPp+IhuteBJbuHcA5UogKo0EWtlWwW6KSaKoTNEYL7JlCQiVnkhBktUgg==",
+    "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g==",
+}
 
 
 def read(folder):
@@ -175,6 +186,52 @@ def lock(folder):
             sys.exit(f"package-lock.json: {path} is not {url} with a SHA-512")
 
 
+def published(folder):
+    """{name@version: checksum} of all that comes from npm: what the lock file names, and agent-browser. The lock file can have one
+    version in several folders, and each of them has to have the checksum that is compared with npm's signature."""
+    packages = json.loads((pathlib.Path(folder) / "package-lock.json").read_text())["packages"]
+    browser = read(folder)["agent-browser"]
+    found = {f"agent-browser@{browser['version']}": "sha512-" + browser["x86_64"]["sha512"]}
+    for path, p in packages.items():
+        if path and found.setdefault(name := f"{p.get('name') or path.rpartition('node_modules/')[2]}@{p['version']}", p["integrity"]) != p["integrity"]:
+            sys.exit(f"package-lock.json: {path}: {name} has two different checksums")
+    return found
+
+
+def signed(folder):
+    """signed/npm.json has npm's signature for each: on its name, its version and the checksum that our own file has. And the statements
+    that the makers signed name our files with these checksums. agent-desktop's and agent-browser's are signed for the branch main, and only
+    these names say the version; goose's is signed for the version's tag. That they are signed, signatures.sh asks cosign."""
+    lock(folder)
+    folder = pathlib.Path(folder)
+    signatures, want = json.loads((folder / "signed/npm.json").read_text()), published(folder)
+    if set(signatures) != set(want):
+        sys.exit(f"signed/npm.json: not the packages that the pins name: {', '.join(sorted(set(signatures) ^ set(want))[:9])}")
+    with tempfile.TemporaryDirectory() as t:
+        t = pathlib.Path(t)
+        for i, key in enumerate(KEYS.values()):
+            (t / f"key{i}").write_text(f"-----BEGIN PUBLIC KEY-----\n{key}\n-----END PUBLIC KEY-----\n")
+        for package, integrity in want.items():
+            keyid, signature = signatures[package]
+            if keyid not in KEYS:
+                sys.exit(f"signed/npm.json: {package} is signed with a key that is not npm's, or that is not in pins.py yet")
+            (t / "text").write_text(f"{package}:{integrity}")
+            (t / "signature").write_bytes(base64.b64decode(signature))
+            if subprocess.run(["openssl", "dgst", "-sha256", "-verify", t / f"key{list(KEYS).index(keyid)}", "-signature", t / "signature", t / "text"],
+                              check=False, capture_output=True).returncode:
+                sys.exit(f"signed/npm.json: npm did not sign {package} with {integrity}")
+    for name in ("goose", "agent-desktop", "agent-browser"):
+        pin = read(folder)[name]
+        payload = json.loads((folder / f"signed/{name}.json").read_text())["dsseEnvelope"]["payload"]
+        says = {(s.get("name"), d) for s in json.loads(base64.b64decode(payload))["subject"] for d in s["digest"].values()}
+        for p in PROCESSORS:
+            npm = "sha512" in pin[p]
+            file_name = f"pkg:npm/{name}@{pin['version']}" if npm else pin[p]["url"].rpartition("/")[2]
+            if (file_name, base64.b64decode(pin[p]["sha512"]).hex() if npm else pin[p]["sha256"]) not in says:
+                sys.exit(f"signed/{name}.json: says nothing of {file_name} with our checksum")
+    return len(want)
+
+
 def installed(folder, where, processor):
     """After npm ci: what npm wrote down about the packages it put into <where>/node_modules is what our lock file says, entry by entry.
     None is there that we don't name, and only those for other platforms are missing. The folders are looked at too, and their names."""
@@ -215,6 +272,16 @@ def file(folder, name, processor):
     return pin["version"], part["url"], part.get("sha256") or part["sha512"]
 
 
+def record(folder, processor):
+    """What went into the image, and what its first-call commands fetch. Firefox isn't here: it takes the current one."""
+    found, packages = [], json.loads((pathlib.Path(folder) / "package-lock.json").read_text())["packages"]
+    for name, version in versions(folder).items():
+        if name in NPM:
+            package = packages[f"node_modules/{NPM[name]}"]
+            found.append({"name": name, "version": version, "url": package["resolved"], "sha512": package["integrity"].removeprefix("sha512-")})
+    return found + [{"name": n, "version": p["version"], **p[processor]} for n, p in read(folder).items() if processor in p]
+
+
 def filled(folder, processor, texts):
     """{name: text} of the first-call files. For arm64, <from>/arm64/<name>.env ends the file: what differs there and is no pin."""
     pins, out = read(folder), {}
@@ -235,8 +302,12 @@ def main():
     match sys.argv[1:]:
         case ["versions", folder]:
             print("".join(f"{n} {v}\n" for n, v in versions(folder).items()), end="")
+        case ["record", folder, ("x86_64" | "aarch64") as processor]:
+            print(json.dumps(record(folder, processor)))
         case ["lock", folder]:
             lock(folder)
+        case ["signed", folder]:
+            print(f"npm signed all {signed(folder)} packages that the pins name")
         case ["installed", folder, where, processor]:
             print(f"npm installed {installed(folder, where, processor)} packages, each as in the lock file")
         case ["file", folder, name, ("x86_64" | "aarch64") as processor]:

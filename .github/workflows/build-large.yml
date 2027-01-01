@@ -82,6 +82,7 @@ jobs:
           python3 tests/test-file-times.py
           python3 tests/test-large-libraries.py
           python3 tests/test-agent-pins.py
+          python3 tests/test-update-agents.py
           python3 tests/test-npm-install.py
           python3 shared/large/libraries.py --check
           python3 shared/large/libraries.py --arm64 --check
@@ -217,8 +218,12 @@ jobs:
         timeout-minutes: ${{ env.TYPE == 'arm64' && 150 || 30 }}
         run: |
           version="$(podman unshare sh -c 'cat "$1"/work/trees/base-*/etc/cove/version' - "$STATE")"
+          # In the base's own files, unpacked from its digest: what it doesn't have yet is not asked of the image on top.
+          . "$IMAGE/image.env"
+          lacks="$(podman unshare sh -c 'tests/base-lacks.sh "$1"/work/trees/base-*/ "$2" "$3" "$4"' - \
+            "$STATE" "$IMAGE" "$BASE" "$BASE_DIGEST")"
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
-          docker run --rm --network none "${device[@]}" -e COVE_VERSION="$version" \
+          docker run --rm --network none "${device[@]}" -e COVE_VERSION="$version" -e BASE_LACKS="$lacks" \
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
             /repo/tests/boot-test.sh /image "$([ -e /dev/kvm ] && echo 1500 || echo 8400)"
       - name: Updates in a VM

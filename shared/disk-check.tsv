@@ -58,11 +58,13 @@ changed	debian-* ubuntu-*	/etc/pam.d/login	shared/mkosi.postinst.chroot: Ubuntu'
 changed	*	/etc/pam.d/sshd	shared/mkosi.postinst.chroot: Ubuntu's message of the day is off
 changed	debian-* ubuntu-*	/etc/zsh/zprofile	shared/mkosi.extra
 changed	debian-* ubuntu-*	/etc/zsh/zshrc	shared/mkosi.postinst.chroot: the lines at its end
+changed	fedora-* rocky-*	/etc/profile	shared/few-programs.sh
+changed	fedora-* rocky-*	/etc/bashrc	shared/few-programs.sh
 changed	fedora-* rocky-*	/etc/zshrc	shared/mkosi.postinst.chroot: the lines at its end
 changed	*	/usr/lib/os-release	mkosi adds IMAGE_ID
 changed	debian-13-* ubuntu-2604-*	/usr/share/terminfo/g/ghostty	shared/mkosi.extra
 changed	debian-12-* ubuntu-2404-*	/etc/systemd/zram-generator.conf	shared/mkosi.extra
-changed	fedora-* rocky-*	/etc/environment	shared/mkosi.postinst.chroot: mise's folders
+changed	fedora-* rocky-*	/etc/environment	shared/mkosi.postinst.chroot: mise's folders, IS_SANDBOX
 changed	fedora-* rocky-*	/etc/hosts	shared/mkosi.finalize
 changed	fedora-* rocky-*	/etc/ssh/sshd_config	shared/seal/sshd-enforce.sh
 changed	rocky-*	/etc/chrony.conf	the image's folder
@@ -79,6 +81,7 @@ changed	fedora-* rocky-*	/etc/selinux/targeted/policy/policy.*	SELinux's rules, 
 changed	fedora-* rocky-10-*	/etc/selinux/targeted/contexts/files/file_contexts*	the same
 changed	fedora-* rocky-*	/var/lib/selinux/targeted/active/*	the same
 # Files of packages that are missing.
+moved	ubuntu-*	/etc/apt/apt.conf.d/20packagekit /etc/apt/20packagekit.off	shared/mkosi.postinst.chroot: apt tells nothing to a service that is masked
 missing	ubuntu-*	/usr/lib/modules/**/zfs	the kernel's modules for ZFS, which the recipe deletes
 missing	ubuntu-*	/usr/lib/modules/**/zfs/*.ko.zst	the same
 missing	debian-*-slim ubuntu-*-slim	/var/lib/apt/lists/partial	an empty folder, which apt makes again

@@ -398,7 +398,14 @@ def sources(folder, module):
 
 
 def newest(text, distribution, until="99999999T999999Z"):
-    """The archive's newest moment, from its own answer; of Debian's none after `until`, unless there is no other."""
+    """The archive's newest moment, from its own answer; of Debian's none after `until`, unless there is no other. Of Debian's security
+    archive then none at all ("")."""
+    if distribution == "debian-security":
+        # After a week without an update it isn't even named. But what is named has to be a moment.
+        found = json.loads(text)["result"].get(distribution, [])
+        if wrong := [m for m in found if not re.fullmatch(STAMP, m)]:
+            raise ValueError(f"not a moment: {wrong[0][:40]}")
+        return max((m for m in found if m <= until), default="")
     if distribution == "debian":
         found = json.loads(text)["result"]["debian"]
         found = max((m for m in found if m <= until), default=max(found))
@@ -414,22 +421,27 @@ def settings(image):
 
 
 def archive(image, note, now):
-    """Move an image with Debian's or Ubuntu's packages to the archive of now."""
+    """Move an image with Debian's or Ubuntu's packages to the archive of now.
+
+    Security updates have moments of their own: Debian's are an archive apart, Ubuntu's a part that is often written hours after the other
+    one. The image gets one moment, the later of the two. Both servers give for any moment what was there then, so the older one is at
+    its own newest too."""
     ubuntu = settings(image)["SNAPSHOT_HOST"] == "snapshot.ubuntu.com"
     files = [f for f in (image / "mkosi.conf", image / "image.env", *image.glob("mkosi.sandbox/etc/apt/sources.list.d/*.sources")) if f.exists()]
     pattern = re.compile(rf"(?m)^(Snapshot=|SNAPSHOT=|URIs: https://snapshot\.debian\.org/archive/debian(?:-security)?/)({STAMP})$")
     at = [m[2] for f in files for m in pattern.finditer(f.read_text())]
     if ubuntu:
         release = {"26.04": "resolute", "24.04": "noble"}[settings(image)["OS_VERSION"]]
-        url = f"https://snapshot.ubuntu.com/ubuntu/dists/{release}-updates/Release"
+        urls = [("ubuntu", f"https://snapshot.ubuntu.com/ubuntu/dists/{release}-{part}/Release") for part in ("updates", "security")]
     else:
-        url = f"https://snapshot.debian.org/mr/timestamp?archive=debian&after={(now - datetime.timedelta(days=7)).strftime('%Y%m%dT%H%M%SZ')}"
+        after = (now - datetime.timedelta(days=7)).strftime("%Y%m%dT%H%M%SZ")
+        urls = [(name, f"https://snapshot.debian.org/mr/timestamp/?archive={name}&after={after}") for name in ("debian", "debian-security")]
     try:
         if why := not_this(image.name, "*"):
             raise Meant(why)
         ago = lambda hours: (now - datetime.timedelta(hours=hours)).strftime("%Y%m%dT%H%M%SZ")
         # A copy of Debian's archive can still be on its way for a while after it is listed.
-        moment = newest(get(url).decode(), "ubuntu" if ubuntu else "debian", ago(3))
+        moment = max(newest(get(url).decode(), name, ago(3)) for name, url in urls)
         if not at:
             raise ValueError("no moment in its files")
         moment = max(moment, *at)
@@ -462,9 +474,10 @@ def older(old, new):
 def rpm_list(image, side, args, note):
     """Write an image's list of RPM packages anew. A list with the same packages stays as it is, its date too."""
     # A loaded image's list is what it adds to its small image. So the small one's list has to be that of the published one.
-    base = args.bases and args.bases.with_name(f"{args.bases.name}.lists") / image.name
-    below = base and ROOT / settings(image)["BASE"] / "packages.lock"
+    lists = args.bases and args.bases.with_name(f"{args.bases.name}.lists")
     for lock in sorted(image.glob("packages*.lock")):
+        base = lists and lists / (image.name + (".arm64" if "arm64" in lock.name else ""))
+        below = base and ROOT / settings(image)["BASE"] / lock.name
         old = lock.read_text()
         script = "shared/rpm/lock.sh" if side == "slim" else "shared/large/lock-rpm.sh"
         more = [] if side == "slim" else ["/cache"]
@@ -474,8 +487,6 @@ def rpm_list(image, side, args, note):
                 raise Meant(why)
             if not args.builder:
                 raise RuntimeError("no --builder to work it out in")
-            if side == "large" and "arm64" in lock.name:
-                raise RuntimeError("nobody has written yet how the night renews an arm64 list on top of the published small image")
             (args.work / "rpm").mkdir(exist_ok=True)
             if base:
                 below.write_bytes(base.read_bytes())
@@ -500,7 +511,8 @@ def rpm_list(image, side, args, note):
         elif side == "large":
             moment = re.search(STAMP, new.split("\n", 1)[0])[0]
             env = image / "image.env"
-            env.write_text(re.sub(rf"(?m)^SNAPSHOT={STAMP}$", f"SNAPSHOT={moment}", env.read_text()))
+            which = "ARM64_SNAPSHOT" if "arm64" in lock.name else "SNAPSHOT"
+            env.write_text(re.sub(rf"(?m)^{which}={STAMP}$", f"{which}={moment}", env.read_text()))
 
 
 def main():

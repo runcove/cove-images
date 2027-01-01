@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A night's versions: what may move, what stays behind, and that the file can carry nothing else. No network."""
 import argparse
+import concurrent.futures
 import contextlib
 import importlib.util
 import io
@@ -10,6 +11,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -225,6 +227,45 @@ class Night(unittest.TestCase):
         self.assertNotIn(OLD, self.git("grep", "-h", "20261", "--", "deb-1", "ubu-1", "deb-2"))
         bundle.changed()
 
+    def test_debian_is_asked_at_the_address_that_answers(self):
+        """Without the slash before the question mark the server sends the question on to http://."""
+        asked = []
+        with mock.patch.object(versions, "get", lambda url: asked.append(url) or json.dumps({"result": {"debian": [NEW]}}).encode()):
+            versions.archive(self.root / "deb-1", {"held": []}, versions.datetime.datetime(2026, 12, 31, 20, tzinfo=versions.datetime.timezone.utc))
+        self.assertEqual([url.partition("&")[0] for url in asked], [f"https://snapshot.debian.org/mr/timestamp/?archive={a}" for a in ("debian", "debian-security")])
+
+    def test_security_updates_have_a_moment_of_their_own(self):
+        """1 January 2027: a kernel was in Debian's security archive at 05:30, five hours before the night, which took 02:38 for both."""
+        now = versions.datetime.datetime(2027, 1, 1, 10, 27, tzinfo=versions.datetime.timezone.utc)
+        main, kernel, young = "20270101T023834Z", "20270101T053011Z", "20270101T082749Z"
+        def look(image, main, security):
+            """The one moment in all files of the image, or why it stays."""
+            def get(url):
+                if "ubuntu" in url:
+                    return b"Date: " + {"updates": main, "security": security}[re.search(r"/resolute-(\w+)/Release$", url)[1]] + b"\n"
+                return json.dumps({"result": security if "archive=debian-security&" in url else {"debian": main}}).encode()
+            with mock.patch.object(versions, "get", get):
+                held = self.held(versions.archive, self.root / image, now)
+            found = set(re.findall(r"(?m)^(?:Snapshot=|SNAPSHOT=|URIs: .*/)(\d{8}T\d{6}Z)$", "\n".join(f.read_text() for f in (self.root / image).rglob("*") if f.is_file())))
+            self.git("checkout", "-q", ".")
+            return held[0]["why"] if held else found
+        for image in ("deb-1", "deb-2"): # a small one and a loaded one
+            with self.subTest(image):
+                self.assertEqual(look(image, [main], {"debian-security": [OLD, kernel]}), {kernel})
+                # The same three hours for both
+                self.assertEqual(look(image, [main, young], {"debian-security": [OLD, kernel, "20270101T091500Z"]}), {kernel})
+                self.assertEqual(look(image, [main], {"debian-security": ["20270101T091500Z"]}), {main})
+                # Nothing for a week, and the main archive is newer
+                self.assertEqual(look(image, [main], {}), {main})
+                self.assertEqual(look(image, [main, "20270101T060000Z"], {"debian-security": [kernel]}), {"20270101T060000Z"})
+                # No answer is not the same as no update.
+                for bad in ({"debian-security": ["now"]}, ["x"], None):
+                    self.assertRegex(look(image, [main], bad), "Error")
+        early, late = b"Thu, 31 Dec 2026 18:19:33 UTC", b"Fri, 01 Jan 2027  3:00:00 UTC"
+        self.assertEqual(look("ubu-1", early, late), {"20270101T030000Z"})
+        self.assertEqual(look("ubu-1", late, early), {"20270101T030000Z"})
+        self.assertRegex(look("ubu-1", late, b"soon"), "Error")
+
     def test_an_archive_that_is_silent_goes_back_or_stands_still(self):
         def look(answer, now):
             with mock.patch.object(versions, "get", lambda url: answer.encode()):
@@ -285,20 +326,35 @@ class Night(unittest.TestCase):
 
     def test_a_loaded_image_adds_to_the_published_small_one(self):
         """Its list is worked out from the list of the small image it is built on, not from main's."""
-        for name, text in {"rpm-2/image.env": "FAMILY=redhat\nBASE=rpm-1\n", "rpm-2/packages.lock": f"# x {OLD}\n{A}  one.rpm  one.src.rpm\n"}.items():
+        old = f"# Written by shared/large/lock-rpm.sh. The newest packages of {OLD}\n{A}  one-1-1.noarch.rpm  one-1-1.src.rpm\n"
+        for name, text in {"rpm-2/image.env": f"FAMILY=redhat\nBASE=rpm-1\nSNAPSHOT={OLD}\nARM64_SNAPSHOT={OLD}\n", "rpm-2/packages.lock": old,
+                           "rpm-2/packages.arm64.lock": old, "rpm-1/packages.arm64.lock": "main's\n"}.items():
             (self.root / name).parent.mkdir(exist_ok=True)
             (self.root / name).write_text(text)
         self.commit()
         bases = self.root.parent / "bases"
         (self.root.parent / "bases.lists").mkdir()
         (self.root.parent / "bases.lists/rpm-2").write_text("the published one's\n")
+        (self.root.parent / "bases.lists/rpm-2.arm64").write_text("the published one's for arm64\n")
         seen = []
-        def fake(*_command):
-            seen.append((self.root / "rpm-1/packages.lock").read_text())
+        def fake(*command):
+            lock = "packages.arm64.lock" if command[-1] == "--arm64" else "packages.lock"
+            seen.append((lock, (self.root / "rpm-1" / lock).read_text()))
+            if new:
+                (self.root / "rpm-2" / lock).write_text(old.replace(OLD, new[lock]).replace("one-1-1", "one-1-2"))
+        new, note = {}, {"held": []}
+        renew = lambda: versions.rpm_list(self.root / "rpm-2", "large", argparse.Namespace(builder="b", work=self.root.parent, bases=bases), note)
         with mock.patch.object(versions, "run", fake):
-            versions.rpm_list(self.root / "rpm-2", "large", argparse.Namespace(builder="b", work=self.root.parent, bases=bases), {"held": []})
-        self.assertEqual(seen, ["the published one's\n"])
-        self.assertEqual(self.git("status", "--porcelain"), "")
+            renew()
+            self.assertEqual(seen, [("packages.arm64.lock", "the published one's for arm64\n"), ("packages.lock", "the published one's\n")])
+            self.assertEqual(self.git("status", "--porcelain"), "")
+            # Each list's moment goes to its own line, and the rules let both through.
+            new = {"packages.arm64.lock": "20261231T010000Z", "packages.lock": "20261231T020000Z"}
+            renew()
+        self.assertEqual(note["held"], [])
+        env = (self.root / "rpm-2/image.env").read_bytes()
+        self.assertIn(b"\nSNAPSHOT=20261231T020000Z\nARM64_SNAPSHOT=20261231T010000Z\n", env)
+        self.assertIsNone(bundle.why_not("rpm-2/image.env", env))
 
     # Tools
 
@@ -406,6 +462,18 @@ class Night(unittest.TestCase):
                 self.not_these(line + "\n")
                 self.refuses("not-these.tsv", bundle.not_these)
                 self.refuses("not-these.tsv", bundle.why_not, "shared/slim/pins/mise.lock", b"x")
+
+    def test_the_agents_names_are_known(self):
+        folder = self.root / bundle.AGENTS
+        folder.mkdir(parents=True)
+        (folder / "pins.json").write_text(json.dumps({"goose": {"version": "1.61.1"}, "firefox": {"version": "162.0"}}))
+        (folder / "package.json").write_text(json.dumps({"dependencies": {p: "0.180.0" for p in bundle.agent_pins.NPM.values()}}))
+        self.not_these("goose\t1.62.0\tbad\ncodex\t0.180.0\tbad\n")
+        self.assertEqual(bundle.still_there([]), [["codex", "0.180.0", "bad"]])
+        self.assertEqual(bundle.still_there(["shared/large/pins", "shared/large/pins/arm64"]), [["codex", "0.180.0", "bad"]])
+        self.assertEqual(bundle.still_there(["shared/slim/pins"]), [])
+        self.not_these("gose\t1.62.0\tbad\n")
+        self.refuses("no tool and no image", bundle.not_these)
 
     def test_what_is_withdrawn_is_told_first(self):
         held = [{"tool": f"t{n}", "stays": "1", "refused": "2", "why": "no text"} for n in range(12)] + [{"tool": "gone", "stays": "2", "refused": "1", "why": "older\n::x", "withdrawn": True}]
@@ -550,8 +618,8 @@ class Night(unittest.TestCase):
 class Fake(published.Registry):
     """A registry in memory: {image: {label: manifest or index}}, and the parts by their digest."""
 
-    def __init__(self, tags, parts=(), unsigned=()):
-        super().__init__("Owner")
+    def __init__(self, tags, parts=(), unsigned=(), keep=None):
+        super().__init__("Owner", keep)
         self.there, self.parts, self.unsigned = tags, dict(parts), unsigned
 
     def ask(self, image, path):
@@ -730,6 +798,59 @@ class Published(unittest.TestCase):
                 self.assertEqual({n for n, d in old.items() if (root / n).read_bytes() != d}, {ours})
                 bundle.git("checkout", "-q", ".")
 
+    def test_which_images_have_it(self):
+        digest = lambda data: f"sha256:{bundle.hashlib.sha256(data).hexdigest()}"
+        parts = {}
+        def image(*records):
+            def put(value):
+                data = json.dumps(value).encode()
+                parts[digest(data)] = data
+                return digest(data)
+            index = {"manifests": [{"digest": put({"config": {"digest": put({"sources": r})}}), "platform": {"architecture": a}} for r, a in zip(records, ("amd64", "arm64"))]}
+            put(index)
+            return json.dumps(index).encode()
+        bat = lambda v, **more: {"downloads": [{"name": "bat", "version": v}], "packages": [], **more}
+        ssl = {"binary-package": "libssl3", "source-package": "openssl", "version": "3.5.1"}
+        bad = image(bat("1.1.0"))
+        there = {"a": {"2027-01-01": image(bat("1.1.0")), "2027-01-02": bad, "2027-01-02.2": image(bat("1.0.0"), bat("1.1.0")), "2027-01-03": image(bat("1.0.0")), "latest": bad},
+                 "b": {"2027-01-02": image(bat("1.0.0", packages=[{"name": "openssl", "version": "3.5.1"}]))},
+                 "a-large": {"2027-01-02": image(bat("1.1.0", base=f"a@{digest(bad)}", packages=[ssl])), "2027-01-03": image(bat("1.0.0", base="a@sha256:0", packages=[ssl]))}}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
+            self.back(folder)
+            look = lambda *asked, **how: published.having(Fake(there, parts, **how), "2027-01-02", *asked)
+            self.assertEqual(look("bat", "1.1.0"), ([("a", "2027-01-02.2"), ("a", "2027-01-02"), ("a-large", "2027-01-02")], []))
+            self.assertEqual(look("openssl", "3.5.1")[0], [("b", "2027-01-02"), ("a-large", "2027-01-03"), ("a-large", "2027-01-02")])
+            self.assertEqual(look("a", "2027-01-02")[0], [("a", "2027-01-02"), ("a-large", "2027-01-02")])
+            self.assertEqual(look("bat", "9"), ([], []))
+            found, silent = look("bat", "1.1.0", unsigned=["2027-01-02.2"])
+            self.assertEqual((len(found), len(silent)), (2, 1))
+            # What was read once isn't asked for again, and a kept file that isn't what its name says doesn't count.
+            keep = pathlib.Path(folder, "kept")
+            keep.mkdir()
+            wanted = look("bat", "1.1.0", keep=keep)
+            kept = {p.name: p.read_bytes() for p in keep.iterdir()}
+            self.assertTrue(kept)
+            for n, d in kept.items():
+                self.assertEqual(digest(d), f"sha256:{n}")
+            with mock.patch.dict(parts, clear=True):
+                self.assertEqual(look("bat", "1.1.0", keep=keep), wanted)
+            for p in keep.iterdir():
+                p.write_bytes(b"{}")
+            self.assertEqual(look("bat", "1.1.0", keep=keep), wanted)
+            self.assertEqual(look("bat", "1.1.0", keep=keep / "missing"), wanted)
+
+    def test_questions_at_the_same_time(self):
+        """Each gets its own list to the end, though the registry gives it in pieces."""
+        there = {image: {f"{image}-{n}": b"" for n in range(40)} for image in "abcdefgh"}
+        meet = threading.Barrier(8, timeout=20)
+        class Together(Fake):
+            def ask(self, image, path):
+                data = super().ask(image, path)
+                meet.wait()
+                return data
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            self.assertEqual(list(pool.map(Together(there).tags, there)), [list(tags) for tags in there.values()])
+
     def test_more_labels_than_the_registry_gives_at_once(self):
         days = [f"2027-01-{d:02}" for d in range(1, 30)]
         self.assertEqual(Fake({"a": dict.fromkeys(days, b"x")}).labels("a"), days[::-1])
@@ -752,6 +873,8 @@ class Published(unittest.TestCase):
         name = "fedora-44-slim"
         found = published.rpm_list(Fake({name: {"2027-01-02": index, "versions-2027-01-02": layers}}, parts), name)
         self.assertEqual(found, (ROOT / name / "packages.lock").read_bytes())
+        found = published.rpm_list(Fake({name: {"2027-01-02": index, "versions-2027-01-02": layers}}, parts), name, "packages.arm64.lock")
+        self.assertEqual(found, (ROOT / name / "packages.arm64.lock").read_bytes())
 
     def test_a_base_without_its_versions_file(self):
         """Only the loaded image on that small one stays behind."""

@@ -28,9 +28,16 @@ NOTE = "night.json"
 FORMS = {"label": r"\d{4}-\d\d-\d\d(\.\d+)?", "commit": r"[0-9a-f]{40}"}
 MOST = 20_000_000
 LIST = "shared/night/not-these.tsv"
+AGENTS = "shared/large/pins/agents/"
 # The time of the files' dates can be a little ahead of another machine's clock.
 AHEAD = 3600
-spec = importlib.util.spec_from_file_location("rules", pathlib.Path(__file__).resolve().parent / "rules.py")
+_here = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("agent_pins", _here.parent / "large/stages/agents/pins.py")
+agent_pins = importlib.util.module_from_spec(spec)
+_wrote, sys.dont_write_bytecode = sys.dont_write_bytecode, True # a folder __pycache__ there would go into the image
+spec.loader.exec_module(agent_pins)
+sys.dont_write_bytecode = _wrote
+spec = importlib.util.spec_from_file_location("rules", _here / "rules.py")
 rules = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rules)
 
@@ -67,13 +74,22 @@ def pins_of(*folders):
             and (not folders or name.rpartition("/")[0] in folders) and committed(name) is not None}
 
 
+def agents():
+    """{coding agent or first-call program: its version in the commit}, by the names that shared/large/stages/agents/pins.py has."""
+    texts = [committed(f"{AGENTS}{f}") for f in ("pins.json", "package.json")]
+    if None in texts:
+        return {}
+    pins, npm = map(json.loads, texts)
+    return {n: p["version"] for n, p in pins.items()} | {n: npm["dependencies"][p] for n, p in agent_pins.NPM.items()}
+
+
 def not_these():
     """The rows of not-these.tsv, as the commit has them: in the build too, since the job that works out the versions runs the newest
     mise before anybody could ask whether it is one of these. A row that would do nothing stops everything: somebody relies on it."""
     if (text := committed(LIST)) is None:
         die(f"{LIST} is not in the commit")
     rows = [line.split("\t") for line in text.decode().splitlines() if line and not line.startswith("#")]
-    tools = {tool for name, pins in pins_of().items() for tool in rules.split(name.rpartition("/")[2], pins)[1]} if rows else set()
+    tools = {tool for name, pins in pins_of().items() for tool in rules.split(name.rpartition("/")[2], pins)[1]} | set(agents()) if rows else set()
     for row in rows:
         if len(row) != 3 or not row[2].strip():
             die(f"{LIST}: not three parts with a tab between: {row}")
@@ -90,6 +106,8 @@ def not_these():
 def still_there(folders):
     """The rows whose version the commit's own pins have."""
     found = [rules.numbers_of(name.rpartition("/")[2], text) for name, text in pins_of(*folders).items()]
+    if not folders or AGENTS.startswith(tuple(f"{f}/" for f in folders)):
+        found.append({n: {v} for n, v in agents().items()})
     return [row for row in not_these() if any(row[1] in tools.get(row[0], ()) for tools in found)]
 
 

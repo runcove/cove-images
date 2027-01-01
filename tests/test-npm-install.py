@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The step of stages/agents/install.sh that installs npm's packages, with a real npm and small packages from a server in this process.
-What a lock file can do to bring in a file from elsewhere must stop it: once in `pins.py lock`, and where npm would do it, also in
-`pins.py installed`. Needs npm, no network. NPM_CLI=<npm-cli.js> takes another npm."""
+What a lock file can do to bring in a file from elsewhere must stop it: once in `pins.py signed`, which asks lock() first, and where npm
+would do it, also in `pins.py installed`. Needs npm, no network. NPM_CLI=<npm-cli.js> takes another npm."""
 import base64
 import concurrent.futures
 import copy
@@ -23,6 +23,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 STAGE = pathlib.Path(__file__).resolve().parent.parent / "shared/large/stages/agents"
+PINS = STAGE.parent.parent / "pins/agents"
 spec = importlib.util.spec_from_file_location("pins", STAGE / "pins.py")
 pins = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pins)
@@ -67,6 +68,18 @@ class NpmInstall(unittest.TestCase):
         package("other", "1.0.0")
         cls.files["/x.tgz"] = packed("small", "2.0.0", FOREIGN)
         cls.files["/fresh/-/fresh-1.0.0.tgz"] = packed("fresh", "1.0.0", FOREIGN)
+        cls.signatures = {f"{e.get('name') or p.rpartition('node_modules/')[2]}@{e['version']}": e["integrity"] for p, e in cls.entries.items()}
+        # Another file at npm's own address, with its right checksum: npm signed another one.
+        cls.files["/small/-/small-2.0.1.tgz"] = packed("small", "2.0.1", FOREIGN)
+        cls.signatures["small@2.0.1"] = integrity(b"another file")
+        keys = pathlib.Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, keys)
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", keys / "key"], check=True, capture_output=True)
+        public = subprocess.run(["openssl", "ec", "-in", keys / "key", "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+        cls.code = (STAGE / "pins.py").read_text().replace("\nKEYS = {\n", f'\nKEYS = {{\n    "SHA256:test": "{base64.b64encode(public).decode()}",\n')
+        for package, checksum in cls.signatures.items():
+            signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", keys / "key"], input=f"{package}:{checksum}".encode(), check=True, capture_output=True).stdout
+            cls.signatures[package] = ["SHA256:test", base64.b64encode(signature).decode()]
         files = cls.files
         class Server(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -111,7 +124,13 @@ class NpmInstall(unittest.TestCase):
             (d / "x.tgz").write_bytes(self.files["/x.tgz"])
         (tmp / "pins/agents/package.json").write_text(json.dumps(asked))
         (tmp / "pins/agents/package-lock.json").write_text(json.dumps(whole))
-        shutil.copy(STAGE / "pins.py", tmp / "run/real.py")
+        # agent-browser, goose and agent-desktop as they are
+        shutil.copy(PINS / "pins.json", tmp / "pins/agents")
+        shutil.copytree(PINS / "signed", tmp / "pins/agents/signed")
+        named = {f"{e.get('name') or p.rpartition('node_modules/')[2]}@{e.get('version')}" for p, e in packages.items() if p}
+        browser = {k: v for k, v in json.loads((PINS / "signed/npm.json").read_text()).items() if k.startswith("agent-browser@")}
+        (tmp / "pins/agents/signed/npm.json").write_text(json.dumps(browser | {k: v for k, v in self.signatures.items() if k in named}))
+        (tmp / "run/real.py").write_text(self.code)
         # Without one of the two checks the other one is alone.
         (tmp / "run/pins.py").write_text(f"import runpy, sys\nif sys.argv[1] in {tuple(without)!r}:\n    sys.exit()\n"
                                          f"runpy.run_path({str(tmp / 'run/real.py')!r}, run_name='__main__')\n")
@@ -164,7 +183,7 @@ class NpmInstall(unittest.TestCase):
             "a second copy, as if in a bundle": (put(f"{pi}/node_modules/small", foreign, inBundle=True), None),
             "a link": (put(small, {"resolved": "x.tgz", "link": True}), None),
         }
-        runs = [(why, without) for why in cases for without in ((), ("installed",), ("lock",))]
+        runs = [(why, without) for why in cases for without in ((), ("installed",), ("signed",))]
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             results = dict(zip(runs, pool.map(lambda r: self.install(cases[r[0]][0], r[1]), runs), strict=True))
         open_to, second = [], []
@@ -176,7 +195,7 @@ class NpmInstall(unittest.TestCase):
                     self.assertEqual((code != 0, there, asked), (True, False, False), said)
                     self.assertRegex(said, r"Missing: fresh@1\.0\.0 from lock file" if why == "a package without an entry" else r"package(-lock)?\.json: ")
                 # Without it: does npm bring the file, and does the second check see that?
-                code, said, there, asked = results[why, ("lock",)]
+                code, said, there, asked = results[why, ("signed",)]
                 if there and (code == 0 or "npm installed something else" in said):
                     open_to.append(why)
                     second += [why] if code else []
@@ -188,6 +207,19 @@ class NpmInstall(unittest.TestCase):
             print("\n".join(f"{why}: {results[why, ('lock',)][1].strip()[-230:]!r}" for why in cases))
         # An entry that names the foreign file itself is the first check's alone: there npm does what the lock file says.
         self.assertLessEqual(set(open_to) - set(second), {"its own entry", "a second copy deeper down", "inside a bundle", "a second copy, as if in a bundle"})
+
+    def test_the_whole_chain(self):
+        """Installed = the lock file = what npm signed. Here the lock file and npm agree, and only the signature is on another file."""
+        def other_file(packages, _asked, _whole):
+            packages["node_modules/small"] |= {"version": "2.0.1", "resolved": f"{pins.NPMS}small/-/small-2.0.1.tgz", "integrity": integrity(self.files["/small/-/small-2.0.1.tgz"])}
+        def two_checksums(packages, _asked, _whole):
+            packages[f"node_modules/{PI}/node_modules/small"] = packages["node_modules/small"] | {"integrity": integrity(self.files["/x.tgz"])}
+        for change, says in ((other_file, "npm did not sign small@2.0.1"), (two_checksums, "small@2.0.0 has two different checksums")):
+            code, said, there, asked = self.install(change)
+            self.assertEqual((code != 0, there, asked), (True, False, False), said)
+            self.assertIn(says, said)
+        code, said, there, _ = self.install(other_file, ("signed",))
+        self.assertEqual((code, there), (0, True), said)
 
     def test_what_is_missing(self):
         # For another platform it may be missing. For the wrong processor the right one's package is.

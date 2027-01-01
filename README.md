@@ -10,7 +10,7 @@ besides root, which is locked: cove adds your key when it makes a VM.
 
 ## The images
 
-All are for x86-64. A build of the slim ones for ARM (arm64) is written and not published yet; [what it is for](#arm64).
+All are for x86-64. The slim ones are also for ARM (arm64), under the same address; [what that is for](#arm64).
 
 ### `cove-ubuntu-2604-slim`
 
@@ -103,7 +103,7 @@ checksums are on [its package page](https://github.com/runcove/cove-images/pkgs/
 - **A VM asks Cloudflare's public name servers, `1.1.1.1` and `1.0.0.1`,** when the settings of its cove server name none.
   To use others for all VMs, set `dns_servers = ["<address>"]` under `[network]` in the server's `cove.toml`. For one VM, change
   its `/etc/resolv.conf`.
-- A new image comes out when something in its recipe changes, not on fixed days.
+- They are built again [every night](#every-night).
 
 See also [What isn't there yet](#what-isnt-there-yet).
 
@@ -129,6 +129,8 @@ The same in both, unless it says otherwise:
   it is first called.
 - **Command-line tools:** `kubectl`, `helm`, `k9s`, OpenTofu (`tofu`), `act`, `lazygit`, `just`, `hyperfine`, `watchexec`, `git-lfs`.
 - **Media:** `ffmpeg` and ImageMagick.
+- **Temporary files** go to `/var/tmp`, on the disk and not in memory (`TMPDIR`). So what a program puts there survives a
+  restart, and is in copies of the VM.
 - **A desktop,** Xfce, with a viewer for the browser on your own machine. It is off until somebody runs `cove-desktop on`.
 - **Coding agents:** Claude Code, Codex, Gemini CLI, Goose and pi; agent-browser and agent-desktop, with which an agent uses a browser and the desktop.
 - **The shell names the package of a command that isn't there,** also without a network (`command-not-found`). On Debian
@@ -179,6 +181,11 @@ images are cove's; Anthropic did not make them and does not endorse them.
 
 It doesn't update itself. In a VM that you keep, `sudo first-call --renew claude` fetches Anthropic's current stable version for every
 user. [More about that](shared/large/AGENTS-AND-BROWSERS.md#in-the-image).
+
+**Root may use it without its questions, if you ask for that.** As published, Claude Code refuses `--dangerously-skip-permissions` for
+root, unless `IS_SANDBOX=1` says that the machine is a sandbox. These images set that in `/etc/environment`, for every login, command
+over SSH and `cove exec`. Without the option it asks as always. With it, Claude Code can do and read everything in the VM, keys
+too. To switch this off, take the line `IS_SANDBOX=1` out of `/etc/environment`: from the next login on, Claude Code refuses again.
 
 ### Not there at all
 
@@ -264,6 +271,35 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
   releases that are at least three days old.
 - **Every image carries a list** of all of it with checksums, in its configuration under `sources`.
 
+## Every night
+
+All images, small and loaded, are built again every night with that day's versions, checked, and published if something in them is new.
+
+- **Packages of the system** are those the distribution has that night. **Everything else** (mise's tools, uv, Python, Vault, Go,
+  Node, Rust and so on) is the newest release that is at least three days old. The coding agents, the desktop's viewer and cove's
+  guest agent don't move at night: a change to this recipe brings newer ones.
+- **How old an image can be:** normally its newest date is last night's, or the last night on which something in it was new.
+  It is older when its build didn't pass a check: then the image of the night before stays the newest, and the others still come
+  out. GitHub starts the nightly run at about 01:17 UTC, often later, and now and then not at all.
+- **A single tool can stay behind** when a check refuses its new version, for instance because a library in it has no licence
+  text, or because the new version has a serious weakness that the old one doesn't have. The rest of the image goes on without it.
+  In Fedora and Rocky so does the whole list of packages when an update brings a new package along, until a person has looked.
+- **Nobody reads the difference before a nightly image comes out.** The checks decide: the checksum of every download and
+  its maker's signature where there is one, a start in a VM, and the searches for weaknesses, secrets and licences.
+- **An existing VM doesn't change.** A new image is for new VMs; see [Updates](#updates).
+
+**What went into an image** stands in its configuration under `sources`: every package and download with its version, the commit
+of this repository, and `versions_sha256`, the checksum of that night's file of versions. The file is beside the image, under the
+label `versions-<date>`. It is a tar file of the pins and package lists that differ from the commit, and `night.json` in it names the tools
+that stayed behind, with the reason. To have the recipe of an image again, check out the commit and put the file in:
+
+    oras pull ghcr.io/runcove/<name>:versions-<date>
+    python3 shared/night/bundle.py take versions.tar
+
+**Labels:** a date label never moves. The loaded images also have `latest`, which moves to the newest one once its signature was
+checked. Whoever follows it should still check the signature, and use the checksum. **An image that turned out to be bad keeps its label
+and its good signature:** [taken-back.tsv](shared/night/taken-back.tsv) names it, and `latest` goes back to the one before.
+
 ## Updates
 
 **A VM made from one of these images does not update itself.** The system's automatic updates are switched off, and nothing
@@ -282,26 +318,26 @@ That doesn't reach the programs that aren't packages of Ubuntu, Debian, Fedora o
 
 In the loaded images also:
 
-- **Rust:** `sudo rustup update`.
+- **Rust:** `sudo rustup update`. Each user's `cargo install` goes to their own `~/.cargo/bin`, which a login shell looks in first.
 - **The coding agents and the desktop's viewer** stay as they are in the image, and so do most programs fetched on the first call.
   [Which ones don't](shared/large/AGENTS-AND-BROWSERS.md), and what that means for the browsers, stands with their list.
 
 ## arm64
 
-Every slim image can also be built for arm64, with the same recipe. That build is for cove on a Mac with Apple's processors, and
+Every slim image is also built for arm64, with the same recipe. That build is for cove on a Mac with Apple's processors, and
 only for that: cove can't start VMs on ARM servers yet. What differs is in `shared/arm64/`: the kernel's command line, the console
 (hvc0) and the pins of what comes from outside the distribution's archive. Fedora's and Rocky's packages for arm64 are in a list of
 their own, `packages.arm64.lock` (`shared/rpm/lock.sh <image> --arm64` renews it). The kernel is the distribution's, unpacked, as a
 Mac starts nothing else. Debian 12's has the console's driver as a module, so its initrd brings that along.
 
-The loaded images are prepared for it, and none is built yet: that needs a published slim image with an arm64 half, and arm64
-files of the desktop's viewer. What their stages fetch for arm64 stands in `shared/large/pins/arm64/`,
-`shared/large/pins/agents/arm64/` and, beside x86-64's, in `shared/large/pins/agents/pins.json`, in the same versions as for x86-64.
+The loaded images are prepared for it, and none is built yet: that needs arm64 files of the desktop's viewer. What their stages
+fetch for arm64 stands in `shared/large/pins/arm64/`, `shared/large/pins/agents/arm64/` and, beside x86-64's, in
+`shared/large/pins/agents/pins.json`, in the same versions as for x86-64.
 
 **Its start test is emulated.** GitHub's ARM machines may offer no virtualization, so the image is started on a processor that
 qemu imitates, on Linux. The log says so, and says it too if the machine had the real one. No build starts the image on a Mac.
 
-Once it is published, one address has both types, with one signature that names both, and a Mac finds its own by itself.
+One address has both types, with one signature that names both, and a Mac finds its own by itself.
 
 ## Check an image
 
@@ -320,7 +356,7 @@ The loaded images are signed by another file: for them, `publish-large.yml` take
 ## What isn't there yet
 
 - A cove release that fetches these images from the registry.
-- Published images for ARM, and other distributions.
+- Loaded images for ARM, and other distributions.
 - A build that gives the same bytes on every machine.
 
 ## Licence

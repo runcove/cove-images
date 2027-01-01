@@ -4,15 +4,22 @@
 Usage: published.py label <owner> slim|large              today's next date label, above all that these images have
        published.py yesterday <owner> slim|large <file>   the versions file of the newest of these images; no file if none has one
        published.py bases <owner> <file>                  "<loaded image> <digest>" each: the newest small image to build it on.
-                                                          <file>.lists/<loaded image> is that small image's list of RPM packages
+                                                          <file>.lists/<loaded image> is that small image's list of RPM packages, and
+                                                          <loaded image>.arm64 beside it the one for arm64
        published.py recent <owner> <loaded image>         stop unless it is built on one of the three newest of its small image
        published.py latest <owner>                        the loaded images whose "latest" is one that was taken back, as JSON: "move", each
                                                           with the label and digest to go back to and the digest it is on, and "stuck", each with the reason
+       published.py with <owner> <since> <name> <version> lines for taken-back.tsv: every image since that day (2027-01-02) that has this
+                                                          version of a tool or a package, or that is built on that image: with
+                                                          <name> a small image's folder and <version> its label. What it reads
+                                                          stays in ~/.cache/cove-images, so the next question is quicker
        published.py record <owner> <image> <file>         the record of the newest one: what is in it
 
 The newest is the one with the newest date label that taken-back.tsv doesn't name. The signature must name that label too, so an older image can't pose as it.
 COSIGN: the pinned program, as shared/large/fetch-base.sh gets it. Needs Python only besides.
 """
+import concurrent.futures
+import contextlib
 import datetime
 import hashlib
 import io
@@ -24,6 +31,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -73,10 +81,20 @@ def order(label):
 
 
 class Registry:
-    def __init__(self, owner):
+    def __init__(self, owner, keep=None):
+        """`keep`: a folder for what was read by its digest, which never changes"""
         if not re.fullmatch(r"[A-Za-z0-9-]+", owner):
             die("not an owner's name")
-        self.owner, self.tokens, self.following = owner.lower(), {}, None
+        self.owner, self.tokens, self.keep, self.thread = owner.lower(), {}, keep, threading.local()
+
+    @property
+    def following(self):
+        """Where the answer that this thread got last goes on: others ask at the same time."""
+        return getattr(self.thread, "following", None)
+
+    @following.setter
+    def following(self, link):
+        self.thread.following = link
 
     def ask(self, image, path):
         name = f"{self.owner}/cove-{image}"
@@ -110,10 +128,24 @@ class Registry:
         return sorted(filter(LABEL.fullmatch, tags), key=order, reverse=True)
 
     def part(self, image, kind, digest):
+        is_it = lambda data: f"sha256:{hashlib.sha256(data).hexdigest()}" == digest
+        if self.keep and re.fullmatch("sha256:[0-9a-f]{64}", digest):
+            with contextlib.suppress(OSError):
+                if is_it(data := (self.keep / digest[7:]).read_bytes()):
+                    return data
         data = self.ask(image, f"{kind}/{digest}")
-        if f"sha256:{hashlib.sha256(data).hexdigest()}" != digest:
+        if not is_it(data):
             die(f"{digest} of {image} is not what its digest says")
+        self.store(digest, data)
         return data
+
+    def store(self, digest, data):
+        """Whole or not at all. Without room for it the answer is the same, only slower."""
+        if self.keep:
+            with contextlib.suppress(OSError), tempfile.NamedTemporaryFile(dir=self.keep) as f:
+                f.write(data)
+                f.flush()
+                os.link(f.name, self.keep / digest[7:])
 
     def signed(self, image, label, digest):
         flow = "publish-large" if images("large").keys() & {image} else "publish"
@@ -128,7 +160,9 @@ class Registry:
         labels = [label] if label else self.labels(image)
         if not labels:
             return None
-        digest = f"sha256:{hashlib.sha256(self.ask(image, f'manifests/{labels[0]}')).hexdigest()}"
+        data = self.ask(image, f"manifests/{labels[0]}")
+        digest = f"sha256:{hashlib.sha256(data).hexdigest()}"
+        self.store(digest, data)
         if not self.signed(image, labels[0], digest):
             die(f"cove-{image}:{labels[0]} ({digest}) is not signed by our workflow under that label")
         return labels[0], digest
@@ -173,6 +207,33 @@ def recent(registry, image):
     labels = registry.labels(env["BASE"])[:3]
     if env["BASE_DIGEST"] not in {f"sha256:{hashlib.sha256(registry.ask(env['BASE'], f'manifests/{label}')).hexdigest()}" for label in labels}:
         die(f"{env['BASE_DIGEST']} is none of the newest of cove-{env['BASE']} ({', '.join(labels)})")
+
+
+def having(registry, since, name, version):
+    """[(image, label)], and the images and labels that gave no answer. Each half of an image is looked at, since the two can differ.
+    Eight are asked at a time: nearly all of it is waiting, most of that for the check of the signature."""
+    base = name in images("slim") and f"{name}@sha256:{hashlib.sha256(registry.ask(name, f'manifests/{version}')).hexdigest()}"
+
+    def has(image, label):
+        """True, False, or why there is no answer"""
+        try:
+            digest = registry.newest(image, label)[1]
+            records = []
+            for half in json.loads(registry.part(image, "manifests", digest))["manifests"]:
+                config = json.loads(registry.part(image, "manifests", half["digest"]))["config"]["digest"]
+                records.append(json.loads(registry.part(image, "blobs", config))["sources"])
+            # A loaded image's list names a package by "binary-package".
+            return (image, label) == (name, version) or any(
+                r.get("base") == base if base else any(version == e.get("version") and name in (e.get("name"), e.get("binary-package"), e.get("source-package"))
+                                                       for e in (*r.get("downloads", []), *r.get("packages", []))) for r in records)
+        except (SystemExit, OSError, ValueError, LookupError) as e:
+            return f"{image} {label}: {' '.join(str(e).split())[:200]}"
+
+    every = [*images("slim"), *images("large")]
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        asked = [(image, label) for image, labels in zip(every, pool.map(registry.labels, every)) for label in labels if label[:10] >= since]
+        answers = list(zip(asked, pool.map(lambda one: has(*one), asked)))
+    return [one for one, answer in answers if answer is True], [answer for _, answer in answers if isinstance(answer, str)]
 
 
 def free_label(registry, side, today, first=1):
@@ -224,9 +285,9 @@ def yesterday(registry, side):
     return None
 
 
-def rpm_list(registry, image):
+def rpm_list(registry, image, lock="packages.lock"):
     """The list of RPM packages that the newest one was made from: in its versions file, or else in its commit."""
-    name, (label, record) = f"{image}/packages.lock", registry.record(image)
+    name, (label, record) = f"{image}/{lock}", registry.record(image)
     if data := versions_of(registry, image, label, record):
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
             if name in tar.getnames():
@@ -249,15 +310,24 @@ def main():
             lists = pathlib.Path(f"{path}.lists")
             lists.mkdir()
             for image, base in images("large").items():
-                if (ROOT / base / "packages.lock").exists():
-                    try:
-                        (lists / image).write_bytes(rpm_list(registry, base))
-                    except Gone as e:
-                        warn(f"{e}. So {image} is not renewed tonight")
-                        del found[image]
+                try:
+                    for lock, name in (("packages.lock", image), ("packages.arm64.lock", f"{image}.arm64")):
+                        if (ROOT / base / lock).exists():
+                            (lists / name).write_bytes(rpm_list(registry, base, lock))
+                except Gone as e:
+                    warn(f"{e}. So {image} is not renewed tonight")
+                    del found[image]
             pathlib.Path(path).write_text("".join(f"{i} {f[1]}\n" for i, f in found.items()))
         case ["recent", owner, image] if image in images("large"):
             recent(Registry(owner), image)
+        case ["with", owner, since, name, version] if LABEL.fullmatch(since) and "." not in since:
+            keep = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache") / "cove-images"
+            with contextlib.suppress(OSError):
+                keep.mkdir(parents=True, exist_ok=True)
+            found, silent = having(Registry(owner, keep), since, name, version)
+            print("".join(f"{image}\t{label}\t{name} {version}\n" for image, label in found), end="")
+            if silent:
+                die("no answer about these, look by hand:\n  " + "\n  ".join(silent))
         case ["latest", owner]:
             print(json.dumps(go_back(Registry(owner))))
         case ["record", owner, image, path]:
