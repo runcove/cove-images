@@ -78,11 +78,13 @@ hook=/etc/apt/apt.conf.d/20packagekit
 passwd -l root >/dev/null
 # There is no other login: cove adds the user's key for root when it makes a VM.
 
-# --- mise system-wide ------------------------------------------
+# --- mise system-wide, and that root may use Claude Code without its questions ---------------
+# PAM gives this file to every command over SSH, and cove's agent to every `cove exec`. IS_SANDBOX: 06-cove-claude-env.sh.
 cat > /etc/environment <<'ENV'
 PATH="/usr/local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games"
 MISE_DATA_DIR="/usr/local/share/mise"
 MISE_GLOBAL_CONFIG_FILE="/etc/mise/config.toml"
+IS_SANDBOX=1
 ENV
 for home in /root /etc/skel; do
     mkdir -p "$home/.local/share"
