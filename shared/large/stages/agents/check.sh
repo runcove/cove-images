@@ -11,6 +11,11 @@ for name in codex gemini goose pi agent-browser agent-desktop claude; do
     done
     echo "$name $version"
 done
+# What a tool prints goes to the check first: a pipe could hide that the tool failed.
+for name in agent-browser agent-desktop; do
+    help="$(cd / && env -i HOME="$(getent passwd "$user" | cut -d: -f6)" PATH=/usr/local/bin:/usr/bin:/bin timeout 60 runuser -u "$user" -- "$name" --help < /dev/null 2>&1)"
+    bash "$(dirname "$0")/valopts-check.sh" "$name" /usr/local/libexec/cove/desktop-step-in <<< "$help"
+done
 for name in claude junie crush opencode chromium chromium-headless-shell firefox; do
     [[ "$(readlink -e "/usr/local/bin/$name")" = /usr/local/libexec/cove/first-call/first-call ]] || { echo "$name is not the first-call command" >&2; exit 1; }
 done

@@ -2,3 +2,4 @@
 # "what" is a tool as night.json names it, or an image's folder for the packages of its distribution. "version" is the one
 # version to pass over, written as in the pins (1.10.0, without a v), or * to stay at what main's own files have.
 # what	version	reason
+# A coding agent or a program of the first call is named as in shared/large/pins/agents: goose, codex, crush.
