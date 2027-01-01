@@ -1,6 +1,7 @@
 #!/bin/bash
 # The coding agents that may be in the image, each at the version that ../../pins/agents names, and the first-call commands for the others.
-# Nothing of npm's install scripts runs. npm checks each package against package-lock.json, and npm's signature on it.
+# Nothing of npm's install scripts runs. npm checks each package against package-lock.json. npm's signature is checked for that version in
+# the registry, NOT for the installed file: that the file is from there is what `pins.py lock` makes sure of.
 # shellcheck source-path=SCRIPTDIR source=../files/common.sh
 . "$(dirname "$0")/common.sh"
 # shellcheck source=signatures.sh

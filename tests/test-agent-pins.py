@@ -137,17 +137,58 @@ class AgentPins(unittest.TestCase):
                 pins.versions(self.tmp)
 
     def test_the_lock_file(self):
-        """Each package is npm's own of that name."""
+        """Each package is npm's own of that name and version, and nothing else can be installed beside them."""
         pins.lock(PINS)
-        whole = json.loads((PINS / "package-lock.json").read_text())
-        name = "node_modules/@openai/codex"
-        good = whole["packages"][name]
+        whole, asked = (json.loads((PINS / f).read_text()) for f in ("package-lock.json", "package.json"))
+        packages = whole["packages"]
+        codex = "node_modules/@openai/codex"
+        good, linux, foreign = packages[codex], packages[codex + "-linux-x64"], {"version": "1.0.0", "resolved": "https://example.org/fresh.tgz", "integrity": packages[codex]["integrity"]}
+        fresh = foreign | {"resolved": "https://registry.npmjs.org/fresh/-/fresh-1.0.0.tgz"}
+        def refused(lock=whole, package=asked):
+            (self.tmp / "package-lock.json").write_text(json.dumps(lock))
+            (self.tmp / "package.json").write_text(json.dumps(package))
+            with self.assertRaises(SystemExit):
+                pins.lock(self.tmp)
+        cases = {
+            "security's own: inside a bundle, from elsewhere": {"node_modules/fresh": foreign | {"inBundle": True}},
+            "in an installed package's place": {codex: good | {"inBundle": True, "resolved": "https://example.org/codex.tgz"}},
+            "inside a bundle, and npm's own": {"node_modules/fresh": fresh | {"inBundle": True}},
+            "says it is not inside one": {"node_modules/fresh": fresh | {"inBundle": False}},
+            "a link": {"node_modules/fresh": {"resolved": "../fresh", "link": True}},
+            "a link with a version": {"node_modules/fresh": fresh | {"link": True}},
+            "brings a bundle": {codex: good | {"bundleDependencies": ["fresh"]}}, "the other spelling": {codex: good | {"bundledDependencies": ["fresh"]}},
+            "a bundle of all": {codex: good | {"bundleDependencies": True}},
+            "another name": {"node_modules/fresh": fresh | {"name": "other", "resolved": "https://registry.npmjs.org/other/-/other-1.0.0.tgz"}},
+            "its own name, which needs no word": {"node_modules/fresh": fresh | {"name": "fresh"}},
+            "under Codex's name": {"node_modules/fresh": linux},
+            "a seventh platform": {codex + "-linux-arm": linux | {"version": good["version"] + "-linux-arm", "resolved": linux["resolved"].replace("x64", "arm")}},
+            "one platform in another's folder": {codex + "-linux-arm64": linux},
+            "a platform of another version": {codex + "-linux-x64": json.loads(json.dumps(linux).replace(good["version"], "0.1.0"))},
+            "a platform deeper down": {f"node_modules/fresh/{codex}-linux-x64": linux},
+            "a platform under another name": {codex + "-linux-x64": linux | {"name": "other", "resolved": linux["resolved"].replace("@openai/codex/-/codex", "other/-/other")}},
+            "a version with a way out": {"node_modules/fresh": fresh | {"version": "1.0.0/../../../other/-/other-1.0.0",
+                                                                         "resolved": "https://registry.npmjs.org/fresh/-/fresh-1.0.0/../../../other/-/other-1.0.0.tgz"}},
+            "no version": {"node_modules/fresh": {k: v for k, v in fresh.items() if k != "version"}},
+            "a folder outside": {"node_modules/../fresh": fresh}, "a workspace": {"fresh": fresh}, "a hidden folder": {"node_modules/.bin": fresh},
+            "a word that nobody knows": {"node_modules/fresh": fresh | {"from": "https://example.org"}},
+        }
         for change in ({"resolved": good["resolved"].replace("codex/-/codex", "kodex/-/kodex")}, {"resolved": good["resolved"].replace("registry.npmjs.org", "example.org")},
                        {"version": "0.1.0"}, {"integrity": "sha1-" + "A" * 27 + "="}, {"integrity": ""}, {"resolved": "git+https://github.com/openai/codex.git"}):
-            with self.subTest(change):
-                (self.tmp / "package-lock.json").write_text(json.dumps(whole | {"packages": whole["packages"] | {name: good | change}}))
-                with self.assertRaises(SystemExit):
-                    pins.lock(self.tmp)
+            cases[str(change)] = {codex: good | change}
+        for why, entry in cases.items():
+            with self.subTest(why):
+                refused(whole | {"packages": packages | entry})
+        with self.subTest("the root"):
+            refused(whole | {"packages": packages | {"": packages[""] | {"bundleDependencies": ["fresh"]}}})
+            refused(whole | {"lockfileVersion": 2, "dependencies": {"fresh": foreign}})
+            refused(whole | {"dependencies": {"fresh": foreign}})
+            for more in ({"workspaces": ["fresh"]}, {"bundleDependencies": True}, {"overrides": {"fresh": "https://example.org/fresh.tgz"}}):
+                refused(package=asked | more)
+            refused(package=asked | {"dependencies": asked["dependencies"] | {"fresh": "1.0.0"}})
+        # The plain package itself is fine, also inside another one's folder.
+        (self.tmp / "package.json").write_text(json.dumps(asked))
+        (self.tmp / "package-lock.json").write_text(json.dumps(whole | {"packages": packages | {"node_modules/fresh": fresh, f"{codex}/node_modules/fresh": fresh}}))
+        pins.lock(self.tmp)
 
     def test_the_makers_statements(self):
         """Each is about the pinned files. That it is signed, and by whom, the build asks cosign."""
