@@ -295,7 +295,7 @@ Mac starts nothing else. Debian 12's has the console's driver as a module, so it
 
 The loaded images are prepared for it, and none is built yet: that needs a published slim image with an arm64 half, and arm64
 files of the desktop's viewer. What their stages fetch for arm64 stands in `shared/large/pins/arm64/`,
-`shared/large/pins/agents/arm64/` and `shared/large/stages/agents/first-call/arm64/`, in the same versions as for x86-64.
+`shared/large/pins/agents/arm64/` and, beside x86-64's, in `shared/large/pins/agents/pins.json`, in the same versions as for x86-64.
 
 **Its start test is emulated.** GitHub's ARM machines may offer no virtualization, so the image is started on a processor that
 qemu imitates, on Linux. The log says so, and says it too if the machine had the real one. No build starts the image on a Mac.

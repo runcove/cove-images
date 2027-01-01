@@ -1,5 +1,5 @@
 #!/bin/bash
-# The coding agents that may be in the image, each at its pinned version, and the first-call commands for the others.
+# The coding agents that may be in the image, each at the version that ../../pins/agents names, and the first-call commands for the others.
 # Nothing of npm's install scripts runs. npm checks each package against package-lock.json.
 # shellcheck source-path=SCRIPTDIR source=../files/common.sh
 . "$(dirname "$0")/common.sh"
@@ -22,26 +22,22 @@ for p in gemini pi; do
 done
 
 # Goose, agent-desktop, agent-browser
-[[ "$CPU" = aarch64 ]] || fetch https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-x86_64-unknown-linux-gnu.tar.bz2 \
-    34cd9a484a15564d3f462843359d24e4964ae328be3625024003d29f318e586c "$tmp/goose"
-[[ "$CPU" = x86_64 ]] || fetch https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-aarch64-unknown-linux-gnu.tar.bz2 \
-    57a5480c7d71c49fb1e1153bb24f08511c2b58cb467babd7659b7020967a4067 "$tmp/goose"
+pinned() { python3 -I "$RUN/pins.py" file "$PINS/agents" "$1" "$CPU"; } # its version, address and checksum
+pin="$(pinned goose)"; read -r _ url sum <<< "$pin"; fetch "$url" "$sum" "$tmp/goose"
 mkdir "$tmp/g"; tar -xjf "$tmp/goose" -C "$tmp/g" --no-same-owner ./goose
 install -m 0755 "$tmp/g/goose" /usr/local/bin/goose
-[[ "$CPU" = aarch64 ]] || fetch https://github.com/vercel-labs/agent-desktop/releases/download/v1.2.0/agent-desktop-v1.2.0-x86_64-unknown-linux-gnu.tar.gz \
-    591ae7f4a38479dc045df97e27447c0c8b530441730ab6b990e27c813162af44 "$tmp/desktop"
-[[ "$CPU" = x86_64 ]] || fetch https://github.com/vercel-labs/agent-desktop/releases/download/v1.2.0/agent-desktop-v1.2.0-aarch64-unknown-linux-gnu.tar.gz \
-    68e8ebbb4f80e44485d2f1cf972943a38ee43108e2e0ce56bdfa641fd1599f68 "$tmp/desktop"
-mkdir -p /usr/local/lib/agent-desktop/1.2.0 "$tmp/b" /usr/local/lib/agent-browser/0.41.1
-tar -xzf "$tmp/desktop" -C /usr/local/lib/agent-desktop/1.2.0 --no-same-owner agent-desktop agent-desktop-linux-clipboard-owner
-retry curl -fsSL --proto =https -o "$tmp/browser" https://registry.npmjs.org/agent-browser/-/agent-browser-0.41.1.tgz
-[[ "$(openssl dgst -sha512 -binary "$tmp/browser" | base64 -w0)" = "9DhCeIhcpxu3Mj+f25Bolk6N+BT5SpOttRSZw0Ytz5MZ8zpKeVp2bv9Zxo1gajlvZE3l//rOoiRdq+qTYHBg1Q==" ]] \
+pin="$(pinned agent-desktop)"; read -r _ url sum <<< "$pin"; fetch "$url" "$sum" "$tmp/desktop"
+mkdir -p /usr/local/lib/agent-desktop "$tmp/b" /usr/local/lib/agent-browser
+tar -xzf "$tmp/desktop" -C /usr/local/lib/agent-desktop --no-same-owner agent-desktop agent-desktop-linux-clipboard-owner
+pin="$(pinned agent-browser)"; read -r _ url sum <<< "$pin" # npm's checksum is a SHA-512
+retry curl -fsSL --proto =https -o "$tmp/browser" "$url"
+[[ "$(openssl dgst -sha512 -binary "$tmp/browser" | base64 -w0)" = "$sum" ]] \
     || { echo "agent-browser is not the pinned file" >&2; exit 1; }
 tar -xzf "$tmp/browser" -C "$tmp/b" --no-same-owner
-cp -r "$tmp/b/package/." /usr/local/lib/agent-browser/0.41.1/
-find /usr/local/lib/agent-browser/0.41.1/bin -type f ! -name "agent-browser-linux-$X64" -delete
-chmod 755 "/usr/local/lib/agent-browser/0.41.1/bin/agent-browser-linux-$X64"
-ln -s "agent-browser-linux-$X64" /usr/local/lib/agent-browser/0.41.1/bin/agent-browser
+cp -r "$tmp/b/package/." /usr/local/lib/agent-browser/
+find /usr/local/lib/agent-browser/bin -type f ! -name "agent-browser-linux-$X64" -delete
+chmod 755 "/usr/local/lib/agent-browser/bin/agent-browser-linux-$X64"
+ln -s "agent-browser-linux-$X64" /usr/local/lib/agent-browser/bin/agent-browser
 # The browser never runs as root, and other users drive the desktop only when they are in this group.
 useradd --system --user-group --no-create-home --home-dir /var/lib/cove-browser --shell /usr/sbin/nologin cove-browser
 install -d -m 0700 -o cove-browser -g cove-browser /var/lib/cove-browser
@@ -52,11 +48,8 @@ visudo -cqf "$RUN/sudoers"; install -m 0440 "$RUN/sudoers" /etc/sudoers.d/cove-d
 
 # The first-call commands
 F=$lib/first-call; mkdir -p "$F/pins"
-install -m 0755 "$RUN/first-call/first-call" "$F/first-call"; install -m 0644 "$RUN"/first-call/*.env "$F/pins/"
-# For arm64 each pin ends with what differs there: another file of the same version.
-if [[ "$CPU" = aarch64 ]]; then
-    for f in "$RUN"/first-call/arm64/*.env; do cat "$f" >> "$F/pins/${f##*/}"; done
-fi
+install -m 0755 "$RUN/first-call/first-call" "$F/first-call"
+python3 -I "$RUN/pins.py" fill "$PINS/agents" "$CPU" "$RUN/first-call" "$F/pins"; chmod 0644 "$F"/pins/*.env
 for k in claude:31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE firefox:14F26682D0916CDD81E37B6D61B7B526D98F0353; do
     g="$tmp/gpg-${k%%:*}"; mkdir -m 700 "$g"
     gpg --homedir "$g" --batch -q --import "$RUN/first-call/${k%%:*}.asc"
@@ -95,6 +88,7 @@ echo '{"$schema":"https://opencode.ai/config.json","autoupdate":false}' > /etc/o
 libraries="$PINS/agents/libraries.txt.xz"; [[ "$CPU" != aarch64 ]] || libraries="$PINS/agents/arm64/libraries.txt.xz"
 install -m 0644 "$libraries" "$doc/libraries.txt.xz"
 python3 -I "$RUN/parts.py" "$m" "$doc" > "$doc/parts.tsv"
+python3 -I "$RUN/pins.py" versions "$PINS/agents" > "$doc/versions.txt"
 chown -R -h root:root "$A" "$doc" /usr/local/lib/agent-browser /usr/local/lib/agent-desktop
 find "$A" ! -type l -perm /022 -exec chmod go-w {} +
 bash "$RUN/check.sh"

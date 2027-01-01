@@ -80,6 +80,7 @@ jobs:
           python3 tests/test-judge-findings.py
           python3 tests/test-disk-check.py
           python3 tests/test-large-libraries.py
+          python3 tests/test-agent-pins.py
           python3 shared/large/libraries.py --check
           python3 shared/large/libraries.py --arm64 --check
           tests/test-large-release.sh

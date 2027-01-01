@@ -1,5 +1,5 @@
 #!/bin/sh
-real=/usr/local/lib/agent-desktop/1.2.0/agent-desktop
+real=/usr/local/lib/agent-desktop/agent-desktop
 step_in=/usr/local/libexec/cove/desktop-step-in
 marker=/etc/cove/desktop
 rundir=/run/cove-desktop
