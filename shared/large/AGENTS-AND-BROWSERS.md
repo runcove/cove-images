@@ -12,6 +12,10 @@ Codex, Gemini CLI, Goose, agent-browser and agent-desktop (Apache-2.0); pi (MIT)
   agent-desktop, a line for each and every text once, and the texts of the six packages that bring none.
   [agent-libraries.py](agent-libraries.py) writes it from the lock files of exactly these versions.
 
+**How they are checked when an image is built:** each file by its checksum. Goose, agent-browser and agent-desktop also by the
+statement that their maker's release workflow signed about the files it built ([pins/agents/signed](pins/agents/signed)). For the npm packages npm's
+signature is checked too. It says that npm published the package, not who wrote it.
+
 **Claude Code** is in the image too, and it isn't open source: whoever uses it accepts
 [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance). It is the unchanged file from `downloads.claude.ai`, checked by its
 SHA-256 and Anthropic's signature when the image is built, in `/opt/cove/first-call/claude` for every user. Everybody signs in with an account or key of

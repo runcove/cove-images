@@ -1,16 +1,19 @@
 #!/bin/bash
 # The coding agents that may be in the image, each at the version that ../../pins/agents names, and the first-call commands for the others.
-# Nothing of npm's install scripts runs. npm checks each package against package-lock.json.
+# Nothing of npm's install scripts runs. npm checks each package against package-lock.json, and npm's signature on it.
 # shellcheck source-path=SCRIPTDIR source=../files/common.sh
 . "$(dirname "$0")/common.sh"
+# shellcheck source=signatures.sh
+. "$RUN/signatures.sh"
 export HOME="$tmp/home" MISE_DATA_DIR=/usr/local/share/mise MISE_GLOBAL_CONFIG_FILE=/etc/mise/config.toml
 PATH="/usr/local/share/mise/shims:$PATH"
 A=/opt/cove/agents doc=/usr/share/doc/cove-agents lib=/usr/local/libexec/cove; mkdir -p "$HOME" "$A/npm" "$doc" "$lib"
 cp -r "$RUN/licences/." "$doc/"
 
 # Codex, Gemini CLI, pi
+python3 -I "$RUN/pins.py" lock "$PINS/agents"
 cp "$PINS"/agents/package{,-lock}.json "$A/npm/"
-(cd "$A/npm" && retry npm ci --ignore-scripts --no-fund --no-audit --omit=dev)
+(cd "$A/npm" && retry npm ci --ignore-scripts --no-fund --no-audit --omit=dev && retry npm audit signatures --omit=dev)
 one() { [[ $# = 1 && -x "$1" ]] || { echo "expected one program: $*" >&2; exit 1; }; echo "$1"; }
 m="$A/npm/node_modules"
 mapfile -t codex < <(find "$m" -path "*/vendor/$CPU-*/bin/codex" -type f)
@@ -23,16 +26,19 @@ done
 
 # Goose, agent-desktop, agent-browser
 pinned() { python3 -I "$RUN/pins.py" file "$PINS/agents" "$1" "$CPU"; } # its version, address and checksum
-pin="$(pinned goose)"; read -r _ url sum <<< "$pin"; fetch "$url" "$sum" "$tmp/goose"
+pin="$(pinned goose)"; read -r version url sum <<< "$pin"; fetch "$url" "$sum" "$tmp/goose"
+built_by "$tmp/goose" goose aaif-goose/goose "refs/tags/v$version"
 mkdir "$tmp/g"; tar -xjf "$tmp/goose" -C "$tmp/g" --no-same-owner ./goose
 install -m 0755 "$tmp/g/goose" /usr/local/bin/goose
 pin="$(pinned agent-desktop)"; read -r _ url sum <<< "$pin"; fetch "$url" "$sum" "$tmp/desktop"
+built_by "$tmp/desktop" agent-desktop vercel-labs/agent-desktop refs/heads/main
 mkdir -p /usr/local/lib/agent-desktop "$tmp/b" /usr/local/lib/agent-browser
 tar -xzf "$tmp/desktop" -C /usr/local/lib/agent-desktop --no-same-owner agent-desktop agent-desktop-linux-clipboard-owner
 pin="$(pinned agent-browser)"; read -r _ url sum <<< "$pin" # npm's checksum is a SHA-512
 retry curl -fsSL --proto =https -o "$tmp/browser" "$url"
 [[ "$(openssl dgst -sha512 -binary "$tmp/browser" | base64 -w0)" = "$sum" ]] \
     || { echo "agent-browser is not the pinned file" >&2; exit 1; }
+built_by "$tmp/browser" agent-browser vercel-labs/agent-browser refs/heads/main
 tar -xzf "$tmp/browser" -C "$tmp/b" --no-same-owner
 cp -r "$tmp/b/package/." /usr/local/lib/agent-browser/
 find /usr/local/lib/agent-browser/bin -type f ! -name "agent-browser-linux-$X64" -delete
@@ -56,7 +62,7 @@ for k in claude:31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE firefox:14F26682D0916CD
     gpg --homedir "$g" --batch --export "${k#*:}" > "$F/pins/${k%%:*}.gpg"; gpgconf --homedir "$g" --kill all
     [[ -s "$F/pins/${k%%:*}.gpg" ]] || { echo "the key of ${k%%:*} is not the expected one" >&2; exit 1; }
 done
-bash "$RUN/crush-signature.sh" "$F/pins/crush.env"
+crush_signed "$F/pins/crush.env"
 for f in "$F"/pins/*.env; do n="$(basename "$f" .env)"; [[ ! -e "/usr/local/bin/$n" ]]; ln -s "$F/first-call" "/usr/local/bin/$n"; done
 ln -s "$F/first-call" /usr/local/bin/first-call
 # Claude Code is in the image, as its maker publishes it: first-call fetches it here as it fetches the others later,

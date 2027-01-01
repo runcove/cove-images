@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """test-agent-pins.py: the versions of the coding agents stand in shared/large/pins/agents and nowhere else."""
+import base64
 import importlib.util
 import json
 import pathlib
@@ -107,6 +108,56 @@ class AgentPins(unittest.TestCase):
             (self.tmp / "package.json").write_text(json.dumps(package | {"dependencies": dependencies}))
             with self.assertRaises(SystemExit):
                 pins.versions(self.tmp)
+
+    def test_the_lock_file(self):
+        """Each package is npm's own of that name."""
+        pins.lock(PINS)
+        whole = json.loads((PINS / "package-lock.json").read_text())
+        name = "node_modules/@openai/codex"
+        good = whole["packages"][name]
+        for change in ({"resolved": good["resolved"].replace("codex/-/codex", "kodex/-/kodex")}, {"resolved": good["resolved"].replace("registry.npmjs.org", "example.org")},
+                       {"version": "0.1.0"}, {"integrity": "sha1-" + "A" * 27 + "="}, {"integrity": ""}, {"resolved": "git+https://github.com/openai/codex.git"}):
+            with self.subTest(change):
+                (self.tmp / "package-lock.json").write_text(json.dumps(whole | {"packages": whole["packages"] | {name: good | change}}))
+                with self.assertRaises(SystemExit):
+                    pins.lock(self.tmp)
+
+    def test_the_makers_statements(self):
+        """Each is about the pinned files. That it is signed, and by whom, the build asks cosign."""
+        for name in ("goose", "agent-desktop", "agent-browser"):
+            bundle = json.loads((PINS / f"signed/{name}.json").read_text())
+            statement = json.loads(base64.b64decode(bundle["dsseEnvelope"]["payload"]))
+            sums = {d for s in statement["subject"] for d in s["digest"].values()}
+            for processor in pins.PROCESSORS:
+                pin = REAL[name][processor]
+                self.assertIn(pin.get("sha256") or base64.b64decode(pin["sha512"]).hex(), sums, name)
+
+    def test_who_has_to_have_signed(self):
+        """install.sh's own lines with a stand-in for cosign: an unpacked file was accepted before, and a refusal ends it."""
+        script = (STAGE / "install.sh").read_text()
+        calls = re.findall(r"(?m)^built_by .*$", script)
+        self.assertEqual(len(calls), 3)
+        for call in calls:
+            file = re.search(r'"(\$tmp/\w+)"', call)[1]
+            self.assertLess(script.index(call), re.search(rf'(?m)^.*tar -x\w+ "{re.escape(file)}"', script).start())
+        self.assertLess(script.index("npm audit signatures"), script.index('ln -sfn "$(one'))
+        self.assertLess(script.index("crush_signed "), script.index('ln -s "$F/first-call" "/usr/local/bin/$n"'))
+        (self.tmp / "cosign").write_text('#!/bin/bash\nprintf "%s\\n" "$@" >> "$SEEN"; [[ "$*" != *"$REFUSED"* ]]\n')
+        (self.tmp / "cosign").chmod(0o755)
+        def run(refused):
+            seen = self.tmp / "seen"
+            seen.write_text("")
+            code = f'set -euo pipefail; . "{STAGE}/signatures.sh"; version=1.2.3; ' + "; ".join(calls) + "; echo all"
+            done = subprocess.run(["bash", "-c", code], capture_output=True, text=True, check=False,
+                                  env={"PATH": "/usr/bin:/bin", "tmp": str(self.tmp), "PINS": "/pins", "CPU": "x86_64", "SEEN": str(seen), "REFUSED": refused})
+            return done.returncode, done.stdout.endswith("all\n"), seen.read_text()
+        code, through, seen = run("nobody")
+        self.assertEqual((code, through), (0, True))
+        self.assertEqual(re.findall(r"(?m)^https://github\.com/.*$", seen), ["https://github.com/aaif-goose/goose/.github/workflows/release.yml@refs/tags/v1.2.3"] + [
+            f"https://github.com/vercel-labs/{n}/.github/workflows/release.yml@refs/heads/main" for n in ("agent-desktop", "agent-browser")])
+        for name in ("goose", "desktop", "browser"):
+            code, through, _ = run(f"{self.tmp}/{name}")
+            self.assertEqual((code, through), (1, False))
 
     def test_no_version_stands_anywhere_else(self):
         """Otherwise a night that moves the pins leaves it behind. Two scripts say in a comment which version somebody looked at."""

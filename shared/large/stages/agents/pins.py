@@ -3,6 +3,7 @@
 
 Usage: pins.py versions <pins>                      "<name> <version>" of each agent in the image
        pins.py file <pins> <name> <processor>       "<version> <address> <checksum>" of its file
+       pins.py lock <pins>                          is each package of npm's lock file from npm, under its own name?
        pins.py fill <pins> <processor> <from> <to>  the first-call programs' files, with what the pins say put in
 
 <pins> is ../../pins/agents: pins.json, and package.json for the three that come from npm. <processor> is x86_64 or
@@ -58,6 +59,16 @@ def versions(folder):
     return found
 
 
+def lock(folder):
+    """npm's signature is on a name, a version and a checksum. So the file that the lock names has to be that package's own."""
+    for path, package in json.loads((pathlib.Path(folder) / "package-lock.json").read_text())["packages"].items():
+        name = package.get("name") or path.rpartition("node_modules/")[2]
+        if path and not package.get("inBundle"):
+            url = f"https://registry.npmjs.org/{name}/-/{name.rpartition('/')[2]}-{package.get('version')}.tgz"
+            if package.get("resolved") != url or not re.fullmatch(f"sha512-{FORMS['sha512']}", package.get("integrity", "")):
+                sys.exit(f"package-lock.json: {path} is not {url} with a SHA-512")
+
+
 def file(folder, name, processor):
     pin = read(folder)[name]
     part = pin[processor]
@@ -84,6 +95,8 @@ def main():
     match sys.argv[1:]:
         case ["versions", folder]:
             print("".join(f"{n} {v}\n" for n, v in versions(folder).items()), end="")
+        case ["lock", folder]:
+            lock(folder)
         case ["file", folder, name, ("x86_64" | "aarch64") as processor]:
             print(*file(folder, name, processor))
         case ["fill", folder, ("x86_64" | "aarch64") as processor, texts, to]:
