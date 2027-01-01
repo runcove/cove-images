@@ -16,7 +16,7 @@ It reads the disk itself (debugfs, no mount, no root). The image is refused for:
   - a program with a setuid or setgid bit, or with file capabilities;
   - a file that is not as its package brought it, and a packaged file that is missing. A file of no package is searched like
     any other, and not reported for itself. What dpkg-divert moved is looked for in its new place;
-  - a file that the build had dpkg-divert move, and not a package;
+  - a file that dpkg-divert moved for no package, or for one that is not installed;
   - what every VM must have of its own: a password, a server key of SSH, a key that lets somebody in, a machine ID;
   - an account besides root that can log in, and a file or folder that everybody may write to (a folder with the sticky bit
     may be);
@@ -380,14 +380,17 @@ def packaged(disk, there):
             else:
                 digest, _, path = line.partition("  ")
                 files.setdefault(place("/" + path.removeprefix("./"), package), set()).add(digest)
+    installed = set()
     for block in status.split("\n\n"):
         package = re.match(r"Package: (\S+)", block)
+        if package and re.search(r"^Status: \S+ \S+ installed$", block, re.M):
+            installed.add(package[1])
         section = re.search(r"^Conffiles:\n((?: .*\n?)+)", block, re.M)
         for line in section[1].splitlines() if section else ():
             path, digest, *state = line.split()
             if "obsolete" not in state and "remove-on-upgrade" not in state:
                 files[place(path, package[1])] = {digest}
-    return {p: (s, "md5") for p, s in files.items()}, names, signers, [(old, new) for (old, by), new in moved.items() if by == ":"]
+    return {p: (s, "md5") for p, s in files.items()}, names, signers, [(old, new) for (old, by), new in moved.items() if by not in installed]
 
 
 def pattern(text):
@@ -477,7 +480,7 @@ def search(disk, initrd, words):
     for package, key in signers:
         found.append(("signer", f"{package} {key}", "the package and the key that signed it are {}") if key else ("", package, "the package {} has no signature"))
     for old, new in moved:
-        found.append(("moved", f"{old} {new}", "dpkg-divert moved a file, and not for a package: {}"))
+        found.append(("moved", f"{old} {new}", "dpkg-divert moved a file, and not for a package that is installed: {}"))
     return found + own(disk, there)
 
 
