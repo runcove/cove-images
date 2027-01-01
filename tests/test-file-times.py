@@ -3,6 +3,7 @@
 the same content, made on different days, give the same disk. No image, no root, no mount. Needs sfdisk, mke2fs, debugfs and e2fsck.
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -24,6 +25,10 @@ MADE, DAY = file_times.MADE, 86400
 SNAPSHOT, MOMENT = "20261226T100000Z", 1798279200
 PACKAGED = MOMENT - 20 * DAY  # younger than MADE
 UUID = "0b6a3c1e-7d2f-4f6e-9a51-2c8d7e4b9f10"
+
+
+def by(content):
+    return file_times.by_content(hashlib.sha256(content.encode() if isinstance(content, str) else content).digest())
 
 
 class FileTimes(unittest.TestCase):
@@ -86,7 +91,7 @@ class FileTimes(unittest.TestCase):
             disks.append(self.disk(tree))
         self.assertEqual(disks[0].read_bytes(), disks[1].read_bytes())
         every = {"ctime", "atime", "mtime", "crtime"}
-        for path, when in {"/": MADE, "/usr/bin": MADE, "/usr/bin/tool": MADE, "/usr/bin/second-name": MADE, "/usr/bin/link": MADE,
+        for path, when in {"/": MADE, "/usr/bin": MADE, "/usr/bin/tool": by("a tool\n"), "/usr/bin/second-name": by("a tool\n"), "/usr/bin/link": MADE,
                            "/lost+found": MADE, "<8>": MADE, "/usr/bin/packaged": PACKAGED, "/usr/lib/old/packaged.py": PACKAGED}.items():
             self.assertEqual(self.times(disks[1], path), dict.fromkeys(every, when), path)
 
@@ -110,9 +115,33 @@ class FileTimes(unittest.TestCase):
         self.assertEqual(self.compiled(tree, "usr/lib/old").read_bytes(), old)
         self.assertEqual({f: f.read_bytes() for f in before}, before, "another kind, a wrong one and one without source stay")
         # Python itself takes it, once the source has its time.
-        os.utime(tree / "usr/lib/new/built.py", (MADE, MADE))
+        os.utime(tree / "usr/lib/new/built.py", (by("x = 1\n"),) * 2)
         said = subprocess.run([sys.executable, "-v", "-B", "-c", "import built"], cwd=tree / "usr/lib/new", env={"PYTHONPATH": "."}, capture_output=True, text=True, check=True).stderr
         self.assertRegex(said, r"built\.cpython-\d+\.pyc matches")
+
+    def test_same_size_other_content(self):
+        seen = []
+        for name, text in (("one", "version 1\n"), ("two", "version 2\n")):
+            tree = self.tree(name, MOMENT + DAY)
+            (tree / "usr/bin/tool").write_text(text)
+            self.step("tree", tree)
+            disk = self.disk(tree)
+            seen.append(self.times(disk, "/usr/bin/tool")["mtime"])
+            self.assertEqual(seen[-1], by(text))
+            self.assertEqual(self.times(disk, "/usr/lib/new/built.py")["mtime"], by("x = 1\n"))
+        self.assertNotEqual(*seen)
+        self.assertTrue(all(MADE <= when < MADE + file_times.SPAN < MOMENT for when in seen))
+
+    def test_content_is_read_right_from_the_disk(self):
+        tree = self.tree("t", MOMENT + DAY)
+        contents = {"empty": b"", "one-block": b"x" * 4096, "long": os.urandom(3_000_001), "zeros": bytes(70_000),
+                    "ends-in-zeros": b"a" + bytes(99_999), "holes": b"".join(os.urandom(4096) + bytes(8192) for _ in range(200))}
+        for name, content in contents.items():
+            (tree / name).write_bytes(content)
+        disk = self.disk(tree)
+        # "holes" has more pieces than an inode holds, so they are listed in a block of their own.
+        self.assertIn("ETB", subprocess.run(["debugfs", "-R", "stat /holes", f"{disk}?offset=1048576"], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual({n: self.times(disk, f"/{n}")["mtime"] for n in contents}, {n: by(c) for n, c in contents.items()})
 
     def test_folders_of_fonts(self):
         tree = self.tree("t", MOMENT + DAY)
