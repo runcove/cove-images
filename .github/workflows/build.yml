@@ -92,6 +92,7 @@ jobs:
           python3 tests/test-arm64.py
           tests/test-image-check.sh
           tests/test-few-programs.sh
+          tests/test-second-source.sh
           tests/test-sandbox-variable.sh
           tests/test-base-lacks.sh
           python3 tests/test-both-families.py

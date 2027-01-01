@@ -58,6 +58,8 @@ changed	debian-* ubuntu-*	/etc/pam.d/login	shared/mkosi.postinst.chroot: Ubuntu'
 changed	*	/etc/pam.d/sshd	shared/mkosi.postinst.chroot: Ubuntu's message of the day is off
 changed	debian-* ubuntu-*	/etc/zsh/zprofile	shared/mkosi.extra
 changed	debian-* ubuntu-*	/etc/zsh/zshrc	shared/mkosi.postinst.chroot: the lines at its end
+changed	fedora-* rocky-*	/etc/profile	shared/few-programs.sh
+changed	fedora-* rocky-*	/etc/bashrc	shared/few-programs.sh
 changed	fedora-* rocky-*	/etc/zshrc	shared/mkosi.postinst.chroot: the lines at its end
 changed	*	/usr/lib/os-release	mkosi adds IMAGE_ID
 changed	debian-13-* ubuntu-2604-*	/usr/share/terminfo/g/ghostty	shared/mkosi.extra
