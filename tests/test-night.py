@@ -281,7 +281,7 @@ class Night(unittest.TestCase):
         head = f"# Written by shared/rpm/lock.sh. The newest packages of {NEW}\n"
         (self.root / "rpm-1/packages.lock").write_text(head + packages("x-2-1.x86_64"))
         held, changed = self.rpm(head + packages("x-1-1.x86_64"))
-        self.assertEqual((held[0]["why"], changed), ("ValueError: older than before: x", False))
+        self.assertEqual((held[0]["why"], held[0]["withdrawn"], changed), ("Withdrawn: older than before: x", True, False))
 
     def test_a_loaded_image_adds_to_the_published_small_one(self):
         """Its list is worked out from the list of the small image it is built on, not from main's."""
@@ -320,6 +320,7 @@ class Night(unittest.TestCase):
                 mock.patch.object(versions, "library_gap", gap), mock.patch.object(versions, "texts"), mock.patch.object(versions, "sources"):
             versions.tools("slim", args, note)
         found = versions.tools_of(versions.read_pins(folder))
+        self.withdrawn = {h["tool"] for h in note["held"] if h.get("withdrawn")}
         return {t: versions.version(p) for t, p in found.items()}, {h["tool"]: h["why"] for h in note["held"]}, {m["tool"] for m in note["moved"]}
 
     def test_one_tool_stays_behind_alone(self):
@@ -336,6 +337,17 @@ class Night(unittest.TestCase):
         self.assertRegex(held["bat"], "older")
         self.assertRegex(held["fzf"], "another checksum")
         self.assertEqual(moved, {"tokei"})
+        self.assertEqual(self.withdrawn, {"bat", "fzf"})
+        self.tools(lock(bat=("1.1.0", B), fzf=("0.76.0", A), tokei=("12.10.0", B)), env("2026.12.14", "2.2.3"), refuse=("bat",))
+        self.assertEqual(self.withdrawn, set()) # it stays behind for another reason
+
+    def test_what_is_withdrawn_is_told_first(self):
+        held = [{"tool": f"t{n}", "stays": "1", "refused": "2", "why": "no text"} for n in range(12)] + [{"tool": "gone", "stays": "2", "refused": "1", "why": "older\n::x", "withdrawn": True}]
+        with mock.patch.dict(versions.os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(io.StringIO()) as said:
+            versions.tell(held)
+        lines = said.getvalue().splitlines()
+        self.assertEqual((len(lines), lines[0]), (10, "::warning title=withdrawn::gone stays at 2, not 1: older ::x"))
+        self.assertRegex(lines[9], "title=held::4 more: t8, t9, t10, t11")
 
     def test_when_nothing_can_be_found_out_all_stay(self):
         for new in ({"side_effect": RuntimeError("rate limit")}, {"new_lock": lock(bat=("1.1.0", B)), "new_env": env("2026.12.21", "2.2.4")}):

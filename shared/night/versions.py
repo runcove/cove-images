@@ -250,6 +250,10 @@ def run(*command):
                            + " ".join(done.stderr.strip().splitlines()[-3:])[:300])
 
 
+class Withdrawn(ValueError):
+    """What we have is not what its maker offers any more. We keep it, and a person has to hear of it the same morning."""
+
+
 def unchanged(commit, *paths):
     return not subprocess.run(["git", "-C", ROOT, "diff", "--quiet", commit, "HEAD", "--", *paths], check=False, capture_output=True).returncode
 
@@ -326,7 +330,9 @@ def tools(side, args, note):
     for tool in sorted(now):
         a, b = version(was[tool]), version(now[tool])
         if tool in held:
-            note["held"].append({"tool": tool, "stays": a, "refused": b, "why": held[tool]})
+            # Another checksum for the same version, or an older version than ours.
+            back = {"withdrawn": True} if number(b) < number(a) or a == b and sums(was[tool]) != sums(now[tool]) else {}
+            note["held"].append({"tool": tool, "stays": a, "refused": b, "why": held[tool], **back})
         elif was[tool] != now[tool]:
             note["moved"].append({"tool": tool, "from": a, "to": b})
 
@@ -486,12 +492,13 @@ def rpm_list(image, side, args, note):
             if not new.startswith("# ") or not re.search(rf" {STAMP}\n", new) or len(new.splitlines()) < len(old.splitlines()) * 0.8:
                 raise ValueError("the new list is not whole")
             if back := older(old, new):
-                raise ValueError(f"older than before: {', '.join(back[:5])}")
+                raise Withdrawn(f"older than before: {', '.join(back[:5])}")
             if why := bundle.why_not(str(lock.relative_to(ROOT)), lock.read_bytes()):
                 raise ValueError(why)
         except Exception as e: # pylint: disable=broad-except
             lock.write_text(old)
-            note["held"].append({"tool": f"the packages of {image.name}{' (arm64)' if 'arm64' in lock.name else ''}", "stays": "the list it had", "refused": "", "why": f"{type(e).__name__}: {str(e)[:300]}"})
+            note["held"].append({"tool": f"the packages of {image.name}{' (arm64)' if 'arm64' in lock.name else ''}", "stays": "the list it had", "refused": "",
+                                 "why": f"{type(e).__name__}: {str(e)[:300]}", **({"withdrawn": True} if isinstance(e, Withdrawn) else {})})
             continue
         finally:
             if base:
@@ -537,13 +544,19 @@ def main():
     bundle.pack(args.out)
     for m in note["moved"]:
         say(f"{m['tool']}: {m['from']} -> {m['to']}")
-    for n, h in enumerate(note["held"]):
-        # GitHub shows at most ten such lines of a step to somebody without a login; the watch reads them.
+    tell(note["held"])
+
+
+def tell(held):
+    """To the log, and where the office's watch reads it without a login: as annotations, which GitHub shows ten of for a step. What a
+    maker has withdrawn comes first and has a title of its own. All of them are in the versions file too."""
+    held = sorted(held, key=lambda h: not h.get("withdrawn"))
+    for n, h in enumerate(held):
         text = f"{h['tool']} stays at {h['stays']}, not {h['refused'] or 'renewed'}: {h['why']}".replace("\n", " ")
-        if n == 9 and len(note["held"]) > 10:
-            text = f"{len(note['held']) - 9} more: " + ", ".join(x["tool"] for x in note["held"][9:])
+        if n == 9 and len(held) > 10:
+            text = f"{len(held) - 9} more: " + ", ".join(x["tool"] for x in held[9:])
         if os.environ.get("GITHUB_ACTIONS") and n < 10:
-            print(f"::warning title=held::{text}")
+            print(f"::warning title={'withdrawn' if h.get('withdrawn') else 'held'}::{text}")
         say(f"HELD: {h['tool']}: {h['why']}")
 
 
