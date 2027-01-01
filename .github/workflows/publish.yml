@@ -1,5 +1,6 @@
 # Builds images and, once it is switched on, puts them into the registry and signs them: after a push to main those that
-# changed, and every night all of them with that day's versions.
+# changed, and every night all of them with that day's versions. The coding agents (Claude Code, Codex and the others) don't move
+# at night: a pull request brings newer ones. shared/night/README.md says that, and how a bad night is taken back.
 #
 # THE SWITCHES are repository variables, and only the exact value "yes" switches one on. Without them this only builds.
 #   PUBLISH_AND_SIGN   publishing and signing at all

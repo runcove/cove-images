@@ -13,6 +13,9 @@
 # repository, started by the schedule. Nothing is taken from that run, no file and no output; the small image comes from the
 # registry, its signature checked. NEVER workflow_call, for the reason in publish.yml.
 #
+# The coding agents (Claude Code, Codex and the others) don't move at night: a pull request brings newer ones.
+# shared/night/README.md says that, and how a bad night is taken back.
+#
 # THE LABEL "latest" is for those who build on these images. It moves last, after the signature was checked.
 #
 # THE SIGNER: the certificate names this file, not publish.yml. Whoever checks a large image's signature has to expect
