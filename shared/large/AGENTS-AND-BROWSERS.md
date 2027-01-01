@@ -14,7 +14,8 @@ Codex, Gemini CLI, Goose, agent-browser and agent-desktop (Apache-2.0); pi (MIT)
 
 **How they are checked when an image is built:** each file by its checksum. Goose, agent-browser and agent-desktop also by the
 statement that their maker's release workflow signed about the files it built ([pins/agents/signed](pins/agents/signed)). For the npm packages npm's
-signature is checked too. It says that npm published the package, not who wrote it.
+signature is checked for that version in npm's registry, not for the file that was installed; that one has the checksum of our lock file, which
+may name only npm's own address of that version. The signature says that npm published the version, not who wrote it.
 
 **Claude Code** is in the image too, and it isn't open source: whoever uses it accepts
 [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance). It is the unchanged file from `downloads.claude.ai`, checked by its

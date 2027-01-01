@@ -3,7 +3,7 @@
 
 Usage: pins.py versions <pins>                      "<name> <version>" of each agent in the image
        pins.py file <pins> <name> <processor>       "<version> <address> <checksum>" of its file
-       pins.py lock <pins>                          is each package of npm's lock file from npm, under its own name?
+       pins.py lock <pins>                          is each package of npm's lock file npm's own file of that name and version?
        pins.py fill <pins> <processor> <from> <to>  the first-call programs' files, with what the pins say put in
 
 <pins> is ../../pins/agents: pins.json, and package.json for the three that come from npm. <processor> is x86_64 or
@@ -45,6 +45,14 @@ ADDRESSES = {
 }
 
 
+# npm's lock file: a package's folder, its version, and what its entry may say
+PATH = r"node_modules/(@[\w-][\w.-]*/)?[\w-][\w.-]*(/node_modules/(@[\w-][\w.-]*/)?[\w-][\w.-]*)*"
+RELEASE = r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
+ENTRY = {"version", "resolved", "integrity", "license", "engines", "dependencies", "optional", "cpu", "os", "libc", "bin", "funding", "peer", "peerDependencies",
+         "peerDependenciesMeta", "hasInstallScript", "optionalDependencies", "deprecated"}
+CODEX = ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64")
+
+
 def read(folder):
     """{program: {version, size, date, x86_64: {url, sha256}, aarch64: {...}}}, every value of its form."""
     pins = json.loads((pathlib.Path(folder) / "pins.json").read_text())
@@ -77,13 +85,35 @@ def versions(folder):
 
 
 def lock(folder):
-    """npm's signature is on a name, a version and a checksum. So the file that the lock names has to be that package's own."""
-    for path, package in json.loads((pathlib.Path(folder) / "package-lock.json").read_text())["packages"].items():
-        name = package.get("name") or path.rpartition("node_modules/")[2]
-        if path and not package.get("inBundle"):
-            url = f"https://registry.npmjs.org/{name}/-/{name.rpartition('/')[2]}-{package.get('version')}.tgz"
-            if package.get("resolved") != url or not re.fullmatch(f"sha512-{FORMS['sha512']}", package.get("integrity", "")):
-                sys.exit(f"package-lock.json: {path} is not {url} with a SHA-512")
+    """Each package is fetched from npm's own address for its name and version, with a SHA-512. This matters, as `npm audit signatures`
+    asks the registry about a name and a version, and not about the file that was installed.
+
+    What is not known here is refused: a package that lies inside another one (inBundle), a link, a bundle. npm installs these too,
+    from wherever the lock file says."""
+    folder = pathlib.Path(folder)
+    asked, whole = (json.loads((folder / f).read_text()) for f in ("package.json", "package-lock.json"))
+    if set(asked) != {"name", "private", "dependencies"}:
+        sys.exit(f"package.json: only a name, private and dependencies, not {', '.join(sorted(asked))}")
+    packages = whole["packages"]
+    if set(whole) != {"name", "lockfileVersion", "requires", "packages"} or whole["lockfileVersion"] != 3 \
+            or packages.get("") != {k: asked[k] for k in ("name", "dependencies")}:
+        sys.exit("package-lock.json: not one of version 3 for this package.json")
+    codex = packages.get(f"node_modules/{NPM['codex']}", {}).get("version")
+    for path, package in packages.items():
+        if not path:
+            continue
+        name, version = path.rpartition("node_modules/")[2], package.get("version", "")
+        if not re.fullmatch(PATH, path, re.A) or not re.fullmatch(RELEASE, version, re.A):
+            sys.exit(f"package-lock.json: {path} {version}: not a package's folder and a version")
+        if more := set(package) - ENTRY:
+            # Codex's program is published as versions of @openai/codex itself, one for each platform.
+            own = next((p for p in CODEX if path == f"node_modules/{NPM['codex']}-{p}"), None)
+            if more != {"name"} or not own or (package["name"], version) != (NPM["codex"], f"{codex}-{own}"):
+                sys.exit(f"package-lock.json: {path} has what is not expected there: {', '.join(sorted(more))}")
+            name = package["name"]
+        url = f"{NPMS}{name}/-/{name.rpartition('/')[2]}-{version}.tgz"
+        if package.get("resolved") != url or not re.fullmatch(f"sha512-{FORMS['sha512']}", package.get("integrity", "")):
+            sys.exit(f"package-lock.json: {path} is not {url} with a SHA-512")
 
 
 def file(folder, name, processor):
