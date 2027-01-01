@@ -3,18 +3,21 @@
 
 Usage: update-agents.py                       every program to its newest version
        update-agents.py goose claude          only these
-       update-agents.py opencode=2.0.3        exactly this version, also a new major one, a younger or an older one
+       update-agents.py opencode=2.0.3        exactly this version: for a new major one, or not the newest
        with --without-texts: leave out the licence texts at the end (they need cargo and several minutes)
 
 Linux, needs the network, npm and gpg. It writes pins/agents: pins.json, package.json and its lock file, the makers' signed
 statements (signed/) and the licence texts. The newest version is the highest one that is out for COOLDOWN_HOURS, without
-a change of the major number: such a one is only named, since somebody should read first what changes.
+a change of the major number: such a one is only named, since somebody should read first what changes. It never takes a younger or an
+older version, also not when asked: the signed statements say who built a file, not that it is the one to have today. How a program goes
+back: AGENTS-AND-BROWSERS.md.
 
 Each program goes alone. Where a file, a checksum or the maker's signature is missing or wrong, or the licence is another one, that one
 stays as it is, is named at the end, and the exit code is 1. The signatures are checked by the same lines as in the build (stages/agents).
 Firefox isn't here: its first call takes the current one. Nothing of what is fetched is run.
 """
 import base64
+import concurrent.futures
 import datetime
 import gzip
 import hashlib
@@ -97,6 +100,10 @@ def choose(name, old, offered, asked, say, majors=True):
     if asked:
         if asked not in offered:
             raise Stays(f"its maker offers no {asked}")
+        if number(asked) < number(old):
+            raise Stays(f"{asked} is older. It never goes back by this command: see AGENTS-AND-BROWSERS.md")
+        if when(offered[asked]) > limit():
+            raise Stays(f"{asked} is not out for {COOLDOWN_HOURS} hours yet")
         return asked
     if (name, "*") in bad:
         return old
@@ -207,7 +214,7 @@ def claude(pin, asked, say, work):
     manifest = json.loads((work / "manifest.json").read_text())
     if manifest["version"] != version:
         raise Stays(f"the signed list of {version} is that of {manifest['version']}")
-    if not asked and when(manifest["buildDate"]) > limit():
+    if when(manifest["buildDate"]) > limit():
         raise Stays(f"{version} was built on {manifest['buildDate']}, not {COOLDOWN_HOURS} hours ago")
     new = pin | {"version": version}
     for p, platform in zip(agent_pins.PROCESSORS, ("linux-x64", "linux-arm64"), strict=True):
@@ -242,12 +249,14 @@ def chromium(pins, asked, say):
         named = {b["name"]: b.get("browserVersion") for b in json.load(tar.extractfile("package/browsers.json"))["browsers"]}
     out = {}
     for name in CHROMIUM:
-        pin, version = pins[name], asked or named[name]
+        pin, version = pins[name], named[name]
+        if asked and asked != version:
+            raise Stays(f"Playwright {newest} names {version}, not {asked}")
         if version == pin["version"] or not asked and (name, "*") in not_these():
             continue
         if why := not_these().get((name, version)):
             raise Stays(f"not-these.tsv names {version}: {why}")
-        if not asked and number(version) < number(pin["version"]):
+        if number(version) < number(pin["version"]):
             raise Stays(f"Playwright {newest} names the older {version}")
         day = when(offered[newest])
         new = pin | {"version": version, "date": f"{day.day} {day:%B %Y}"}
@@ -288,12 +297,9 @@ def from_npm(names, asked, staged, work, say):
         except (Stays, OSError, ValueError, LookupError) as e:
             held[name] = reason(e)
     def take(some):
-        folder = npm_lock({agent_pins.NPM[n]: (have | some)[n] for n in agent_pins.NPM}, datetime.datetime.now(datetime.timezone.utc) if any(asked.get(n) for n in some) else limit(), work)
-        try:
-            agent_pins.lock(folder)
-        except SystemExit as e:
-            raise Stays(str(e)) from e
-        for f in ("package.json", "package-lock.json"):
+        folder = npm_lock({agent_pins.NPM[n]: (have | some)[n] for n in agent_pins.NPM}, limit(), work)
+        npm_signed(folder, staged)
+        for f in ("package.json", "package-lock.json", "signed/npm.json"):
             shutil.copyfile(folder / f, staged / f)
     try:
         if wanted:
@@ -309,6 +315,30 @@ def from_npm(names, asked, staged, work, say):
         if len(wanted) > 1 and len(good) == len(wanted):
             say(f"npm's three went only one after the other: {together}")
     return held
+
+
+def npm_signed(folder, staged):
+    """Write signed/npm.json for the lock file in folder and the other pins of staged, and check all of it as the build does."""
+    try:
+        agent_pins.lock(folder)
+        shutil.copyfile(staged / "pins.json", folder / "pins.json")
+        shutil.copytree(staged / "signed", folder / "signed", dirs_exist_ok=True)
+        have, want = json.loads((staged / "signed/npm.json").read_text()), agent_pins.published(folder)
+        def ask_npm(package):
+            name, _, version = package.rpartition("@")
+            offered = {s["keyid"]: s["sig"] for s in ask(f"{NPM}{name.replace('/', '%2f')}/{version}")["dist"].get("signatures", [])}
+            # The key in use now first: it is the last one in pins.py.
+            keyid = next((k for k in reversed(agent_pins.KEYS) if k in offered), None)
+            if not keyid:
+                raise Stays(f"npm signed no {package} with a key that is in pins.py")
+            return keyid, offered[keyid]
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            new = dict(zip(missing := [p for p in want if p not in have], pool.map(ask_npm, missing), strict=True))
+        lines = [f" {json.dumps(p)}: {json.dumps(list(new.get(p) or have[p]))}" for p in sorted(want)]
+        (folder / "signed/npm.json").write_text("{\n" + ",\n".join(lines) + "\n}\n")
+        agent_pins.signed(folder)
+    except SystemExit as e:
+        raise Stays(str(e)) from e
 
 
 def scripts_and_new(before, after):
@@ -387,6 +417,12 @@ def update(asked, staged, work, say):
                 signed(name, new, staged, work)
             pins[name] = new
             write()
+            if name in built_by():
+                both = pathlib.Path(tempfile.mkdtemp(dir=work))
+                for f in ("package.json", "package-lock.json"):
+                    shutil.copyfile(staged / f, both / f)
+                npm_signed(both, staged)
+                shutil.copyfile(both / "signed/npm.json", staged / "signed/npm.json")
             agent_pins.read(staged)
         except (Stays, OSError, ValueError, LookupError, SystemExit) as e:
             held[name], pins[name] = reason(e), was

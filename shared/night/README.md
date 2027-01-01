@@ -24,6 +24,9 @@ neither is what was published after it from a commit that did not have the line 
 **When nobody knows yet what is wrong:** first set the repository's variable `PUBLISH_NIGHTLY` to `no` and cancel a run that is at
 work. Nights then build and publish nothing. Whoever may change the repository's settings can do that. Step 1 works in that state too.
 
+**A bad coding agent** goes back by an ordinary change to its pins, since no command takes an older version of it:
+[AGENTS-AND-BROWSERS.md](../large/AGENTS-AND-BROWSERS.md) says how. The images that have it are found and put on the list as above.
+
 **Who has to hear of it:**
 
 - Who follows `latest` gets the good image with the next pull, without doing anything.

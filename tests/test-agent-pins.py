@@ -190,6 +190,39 @@ class AgentPins(unittest.TestCase):
         (self.tmp / "package-lock.json").write_text(json.dumps(whole | {"packages": packages | {"node_modules/fresh": fresh, f"{codex}/node_modules/fresh": fresh}}))
         pins.lock(self.tmp)
 
+    def test_npms_signatures(self):
+        """On the name, the version and the checksum that our own files have, with the key in pins.py."""
+        shutil.copytree(PINS, self.tmp / "pins")
+        here = self.tmp / "pins"
+        self.assertEqual(pins.signed(here), len(pins.published(PINS)))
+        npm, lock = (json.loads((here / f).read_text()) for f in ("signed/npm.json", "package-lock.json"))
+        first, last = (next(p for p in npm if p.startswith(n)) for n in ("@openai/codex@", "ws@"))
+        old, new = pins.KEYS
+        for why, change in {"another's signature": {first: npm[last]}, "no signature": {first: [new, ""]}, "another key": {first: ["SHA256:other", npm[first][1]]},
+                            "the other key": {first: [old, npm[first][1]]}, "one too many": {"fresh@1.0.0": npm[first]}}.items():
+            with self.subTest(why), self.assertRaises(SystemExit):
+                (here / "signed/npm.json").write_text(json.dumps(npm | change))
+                pins.signed(here)
+        with self.subTest("one too few"), self.assertRaises(SystemExit):
+            (here / "signed/npm.json").write_text(json.dumps({p: s for p, s in npm.items() if p != last}))
+            pins.signed(here)
+        (here / "signed/npm.json").write_text(json.dumps(npm))
+        # The case that npm's own command doesn't see: our lock file has another checksum than npm.
+        entry = lock["packages"]["node_modules/ws"]
+        (here / "package-lock.json").write_text(json.dumps(lock | {"packages": lock["packages"] | {"node_modules/ws": entry | {"integrity": "sha512-" + "A" * 86 + "=="}}}))
+        with self.assertRaisesRegex(SystemExit, "npm did not sign ws@"):
+            pins.signed(here)
+        shutil.copy(PINS / "package-lock.json", here)
+        # An older version's file with its right checksum and statement is not this version's. (goose's file names have no version: there
+        # cosign asks for the version's tag, see test_the_makers_statements.)
+        for name in ("agent-desktop", "agent-browser"):
+            changed = json.loads(json.dumps(REAL[name]).replace(REAL[name]["version"], "9.9.9"))
+            (here / "pins.json").write_text(json.dumps(REAL | {name: changed}))
+            (here / "signed/npm.json").write_text(json.dumps({p.replace(f"agent-browser@{REAL['agent-browser']['version']}", "agent-browser@9.9.9") if name == "agent-browser" else p: s for p, s in npm.items()}))
+            with self.subTest(name), self.assertRaises(SystemExit):
+                pins.signed(here)
+        self.assertIn('pins.py" signed "$PINS/agents"', (STAGE / "install.sh").read_text())
+
     def test_the_makers_statements(self):
         """Each is about the pinned files. That it is signed, and by whom, the build asks cosign."""
         for name in ("goose", "agent-desktop", "agent-browser"):

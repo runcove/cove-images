@@ -9,6 +9,7 @@ import io
 import json
 import pathlib
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -79,8 +80,22 @@ class UpdateAgents(unittest.TestCase):
     def releases(self, name, *some):
         self.web[API + "/".join(REAL[name]["x86_64"]["url"].split("/")[3:5]) + "/releases?per_page=100"] = list(some)
 
-    def statement(self, kind="https://slsa.dev/provenance/v1"):
-        return {"attestations": [{"bundle": {"dsseEnvelope": {"payload": base64.b64encode(json.dumps({"predicateType": kind}).encode()).decode()}}}]}
+    def statement(self, *files, kind="https://slsa.dev/provenance/v1"):
+        """files: (name, checksum in hex)"""
+        said = {"predicateType": kind, "subject": [{"name": n, "digest": {"x": d}} for n, d in files]}
+        return {"attestations": [{"bundle": {"dsseEnvelope": {"payload": base64.b64encode(json.dumps(said).encode()).decode()}}}]}
+
+    def npm_signs(self, name, version, integrity, signed=None):
+        """npm's answer for one version, signed with a key that counts as npm's during this test."""
+        key = self.tmp / "npm.key"
+        if not key.exists():
+            subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key], check=True, capture_output=True)
+            public = subprocess.run(["openssl", "ec", "-in", key, "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+            patch = mock.patch.dict(agents.agent_pins.KEYS, {"SHA256:test": base64.b64encode(public).decode()})
+            patch.start()
+            self.addCleanup(patch.stop)
+        signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key], input=(signed or f"{name}@{version}:{integrity}").encode(), check=True, capture_output=True).stdout
+        self.web[f"{NPM}{name.replace('/', '%2f')}/{version}"] = {"dist": {"integrity": integrity, "signatures": [{"keyid": "SHA256:test", "sig": base64.b64encode(signature).decode()}]}}
 
     def package(self, name, versions, latest=None, **entries):
         self.web[NPM + name.replace("/", "%2f")] = {
@@ -108,9 +123,12 @@ class UpdateAgents(unittest.TestCase):
         self.assertEqual({n: p for n, p in new.items() if n != "crush"}, {n: p for n, p in REAL.items() if n != "crush"})
         self.assertIn(big, " ".join(self.said))
         self.assertEqual(self.checked, [("crush", small)])
-        # Somebody asks for it: the new major one, the young one, the one before
-        for asked in (big, young, small):
-            self.assertEqual(self.update(crush=asked)[0]["crush"]["version"], asked)
+        # Somebody asks for it: a new major one. Never a young one or the one before, also not then
+        for asked, why in ((young, "not out for 72 hours"), (old, "is older")):
+            got, held = self.update(crush=asked)
+            self.assertEqual(got["crush"]["version"], small)
+            self.assertIn(why, held["crush"])
+        self.assertEqual(self.update(crush=big)[0]["crush"]["version"], big)
 
     def test_which_release_not(self):
         old = REAL["crush"]["version"]
@@ -172,9 +190,13 @@ class UpdateAgents(unittest.TestCase):
         file = self.pins / "signed/goose.json"
         before = file.read_bytes()
         self.assertIn("404", self.update(goose="")[1]["goose"])
-        self.web[address] = self.statement("https://in-toto.io/attestation/release/v0.2")
+        self.web[address] = self.statement(kind="https://in-toto.io/attestation/release/v0.2")
         self.assertIn("signed no statement", self.update(goose="")[1]["goose"])
-        self.web[address] = self.statement()
+        files = [(u.rpartition("/")[2], sha(u.encode())) for u in (REAL["goose"][p]["url"].replace(old, new) for p in agents.agent_pins.PROCESSORS)]
+        for wrong in ([], files[:1], [(f"old-{n}", d) for n, d in files], [(n, "0" * 64) for n, _ in files]):
+            self.web[address] = self.statement(*wrong)
+            self.assertIn("says nothing of", self.update(goose="")[1]["goose"])
+        self.web[address] = self.statement(*files)
         self.refuse = "goose"
         self.assertEqual(self.update(goose=""), (REAL, {"goose": "not its maker's"}))
         self.assertEqual(file.read_bytes(), before)
@@ -194,7 +216,19 @@ class UpdateAgents(unittest.TestCase):
         old = REAL["agent-browser"]["version"]
         new = raised(old)
         self.package("agent-browser", {old: 30, new: 10, raised(old, by=2): 9, raised(old, by=3): 1}, **{"e" + raised(old, by=2).replace(".", "_"): {"deprecated": "broken"}})
-        self.web[f"{NPM}-/npm/v1/attestations/agent-browser@{new}"] = self.statement()
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(new.encode()).digest()).decode()
+        says = f"{NPM}-/npm/v1/attestations/agent-browser@{new}"
+        # The statement is signed for "main": that it is about this version, its own words have to say.
+        self.npm_signs("agent-browser", new, integrity)
+        self.web[says] = self.statement((f"pkg:npm/agent-browser@{old}", hashlib.sha512(new.encode()).hexdigest()))
+        self.assertIn("says nothing of", self.update(agent_browser="")[1]["agent-browser"])
+        self.web[says] = self.statement((f"pkg:npm/agent-browser@{new}", hashlib.sha512(new.encode()).hexdigest()))
+        for signed in (f"agent-browser@{old}:{integrity}", f"agent-browser@{new}:sha512-other"):
+            self.npm_signs("agent-browser", new, integrity, signed)
+            self.assertIn("npm did not sign", self.update(agent_browser="")[1]["agent-browser"])
+        self.web[f"{NPM}agent-browser/{new}"]["dist"]["signatures"][0]["keyid"] = "SHA256:other"
+        self.assertIn("with a key that is in pins.py", self.update(agent_browser="")[1]["agent-browser"])
+        self.npm_signs("agent-browser", new, integrity)
         pin = self.update(agent_browser="")[0]["agent-browser"]
         self.assertEqual((pin["version"], pin["x86_64"]), (new, pin["aarch64"]))
         self.assertEqual(pin["x86_64"], {"url": f"{NPM}agent-browser/-/agent-browser-{new}.tgz", "sha512": base64.b64encode(hashlib.sha512(new.encode()).digest()).decode()})
@@ -221,7 +255,6 @@ class UpdateAgents(unittest.TestCase):
             pin = self.update(claude="")[0]["claude"]
             self.assertEqual((pin["version"], pin["size"], pin["x86_64"]["sha256"], pin["aarch64"]["sha256"]), (new, "about 326 MB", "1" * 64, "2" * 64))
             self.assertEqual(signed.call_args.args[2], "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE")
-            self.update(claude=old)
             for more, why in (({"version": old}, "is that of"), ({"days": 1}, "was built")):
                 (self.pins / "pins.json").write_text(json.dumps(REAL, indent=1) + "\n")
                 offer(**more)
@@ -277,6 +310,19 @@ class UpdateAgents(unittest.TestCase):
             now = agents.agent_pins.versions(self.pins)
             self.assertEqual([now[n] for n in ("codex", "gemini", "pi")], [new["codex"], have["gemini"], new["pi"]])
             self.assertTrue(all(before < datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=71) for _, before in asked))
+            self.assertEqual(agents.agent_pins.signed(self.pins), 140)
+            # A package in another version, which npm signed, or didn't
+            package_ = next(p for k, p in lock["packages"].items() if k == "node_modules/ws")
+            package_["version"], package_["integrity"] = "99.0.0", "sha512-" + "A" * 86 + "=="
+            package_["resolved"] = f"{NPM}ws/-/ws-99.0.0.tgz"
+            broken.clear()
+            self.npm_signs("ws", "99.0.0", package_["integrity"], "ws@98.0.0:" + package_["integrity"])
+            self.assertIn("npm did not sign ws@99.0.0", self.update(gemini="")[1]["gemini"])
+            self.npm_signs("ws", "99.0.0", package_["integrity"])
+            self.assertEqual(self.update(gemini="")[1], {})
+            self.assertEqual(json.loads((self.pins / "signed/npm.json").read_text())["ws@99.0.0"][0], "SHA256:test")
+            new["gemini"] = raised(new["gemini"])
+            self.package(agents.agent_pins.NPM["gemini"], {have["gemini"]: 30, new["gemini"]: 10})
             # A lock file that takes a package from elsewhere
             broken.clear()
             lock["packages"]["node_modules/@openai/codex"]["resolved"] = "https://example.org/codex.tgz"
