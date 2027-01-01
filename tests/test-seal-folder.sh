@@ -76,13 +76,18 @@ profiles() { # <family>: with a fresh tree, whose stage brought "own" and a newe
     cat > "$T/run-lines" <<'RUN'
 shopt -s nullglob; made=()
 refuse() { echo "seal: refused: $*" >&2; exit 1; }
+named() { case "${1##*/}" in README | *.dpkg-* | *.orig | *"~") ;; *) grep -v '^#' "$1" || true ;; esac; } # what the parser finds in a file of a folder
 in_tree() {
     local features="" f k
+    if [[ "$*" == "apparmor_parser --skip-kernel-load --names /run/layer-seal/ask" ]]; then
+        for f in "$R"/run/layer-seal/ask/*; do [[ "$(cat "$f")" != broken ]] || return 1; named "$f"; done; return
+    fi
     [[ "$*" == "apparmor_parser --skip-kernel-load --write-cache "*" --cache-loc=/var/cache/apparmor /etc/apparmor.d" ]] || refuse "another call: $*"
     for f in "$@"; do [[ "$f" != --kernel-features=* ]] || features="$R${f#*=}"; done
     [[ "$(readlink "$R/proc/self/fd/3")" == /var/cache/apparmor/k1.0 ]] || { echo "Could not get cachename"; mkdir "$R/var/cache/apparmor/k1.0"; cp "$features" "$R/var/cache/apparmor/k1.0/.features"; return; }
     k="$R/var/cache/apparmor/${OTHER:-$(cat "$features")}.0"; mkdir "$k"; cp "$features" "$k/.features"
-    for f in "$R"/etc/apparmor.d/*; do [[ -f "$f" && "${f##*/}" != "${SKIP:-}" ]] || continue; echo "compiled $(cat "$f")" > "$k/${f##*/}"; done
+    for f in "$R"/etc/apparmor.d/*; do [[ -f "$f" && "${f##*/}" != "${SKIP:-}" && -n "$(named "$f")" ]] || continue
+        [[ ! -L "$R/etc/apparmor.d/force-complain/${f##*/}" ]] || continue; echo "compiled $(cat "$f")" > "$k/${f##*/}"; done
 }
 RUN
     FAMILY="$1" base="$T/aa/base" R="$T/aa/tree" in="$T/aa/tree/run/layer-seal" bash -euo pipefail <(cat "$T/run-lines" "$T/lines") > "$T/log" 2>&1
@@ -95,6 +100,14 @@ profiles redhat || fail "a system without AppArmor"; [[ "$(have)" = *"a:compiled
 ! profiles debian 'cp -r "$T/aa/base/var/cache/apparmor/k1.0" "$T/aa/base/var/cache/apparmor/k2.0"' || fail "a base for two kernels is taken"
 ! SKIP=own profiles debian || fail "a profile that was not compiled is taken"; grep -q "profile own was not compiled" "$T/log" || fail "it does not name the profile"
 SKIP=own profiles debian 'mkdir "$T/aa/tree/etc/apparmor.d/disable"; ln -s ../own "$T/aa/tree/etc/apparmor.d/disable/own"' || fail "a profile that is switched off is refused"
+for f in x.dpkg-dist x.dpkg-old x.dpkg-new x.orig "x~" README; do
+    F="$f" profiles debian 'echo x > "$T/aa/tree/etc/apparmor.d/$F"' || fail "$f is refused, which the parser leaves out"
+    [[ "$(have)" != *"compiled x"* && ! -e "$T/aa/tree/run/layer-seal/ask" ]] || fail "$f left something"
+done
+profiles debian 'echo "# nothing" > "$T/aa/tree/etc/apparmor.d/remark"' || fail "a file without a profile is refused"
+profiles debian 'mkdir "$T/aa/tree/etc/apparmor.d/force-complain"; ln -s /etc/apparmor.d/own "$T/aa/tree/etc/apparmor.d/force-complain/own"' || fail "a profile that only complains is refused"
+SKIP=own profiles debian 'mkdir "$T/aa/tree/etc/apparmor.d/disable"; ln -s /etc/apparmor.d/own "$T/aa/tree/etc/apparmor.d/disable/own"' || fail "a profile switched off by a link from / is refused"
+! SKIP=own profiles debian 'echo broken > "$T/aa/tree/etc/apparmor.d/own"' || fail "a file that the parser can't read is taken"
 ! OTHER=k2 profiles debian || fail "profiles for another kernel are taken"; grep -q "compiled for another kernel" "$T/log" || fail "it does not say that the kernel is another"
 ok "AppArmor's profiles are compiled anew for the base's kernel, a stage's own too, before the files get their times"
 

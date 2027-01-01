@@ -112,9 +112,16 @@ if [[ "$FAMILY" == debian ]]; then
     fi
     in_tree apparmor_parser --skip-kernel-load --write-cache --kernel-features=/run/layer-seal/features --cache-loc=/var/cache/apparmor /etc/apparmor.d
     cmp "${features[0]}" "$compiled/$kernel/.features" || refuse "AppArmor's profiles were compiled for another kernel than the base's"
-    # It ends well also when it could write nothing.
+    # It ends well also when it could write nothing. What it leaves out on purpose may be there: a profile that is switched off or only
+    # complains, and a file in which it finds no profile when it goes through a folder (a package's leftover, a README, only remarks).
     for f in "$R"/etc/apparmor.d/*; do
-        [[ ! -f "$f" || -s "$compiled/$kernel/${f##*/}" || -e "$R/etc/apparmor.d/disable/${f##*/}" ]] || refuse "AppArmor's profile ${f##*/} was not compiled"
+        name="${f##*/}" d="$R/etc/apparmor.d"
+        [[ -f "$f" && ! -s "$compiled/$kernel/$name" ]] || continue
+        # Links, which often lead to a place that is there only inside the image
+        [[ ! -L "$d/disable/$name" && ! -e "$d/disable/$name" && ! -L "$d/force-complain/$name" && ! -e "$d/force-complain/$name" ]] || continue
+        mkdir "$in/ask"; cp "$f" "$in/ask/"
+        profiles="$(in_tree apparmor_parser --skip-kernel-load --names /run/layer-seal/ask)" && [[ -z "$profiles" ]] || refuse "AppArmor's profile $name was not compiled"
+        rm -r "$in/ask"
     done
 fi
 # Profiles: end
