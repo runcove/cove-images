@@ -75,25 +75,25 @@ jobs:
         run: |
           # test-first-call.sh plays root in a namespace of its own, which Ubuntu refuses an ordinary user by default.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          python3 tests/test-large-inputs.py
-          tests/test-seal-folder.sh
-          python3 tests/test-judge-findings.py
-          python3 tests/test-disk-check.py
-          python3 tests/test-file-times.py
-          python3 tests/test-large-libraries.py
-          python3 tests/test-agent-pins.py
-          python3 tests/test-update-agents.py
-          python3 tests/test-npm-install.py
-          python3 shared/large/libraries.py --check
-          python3 shared/large/libraries.py --arm64 --check
-          tests/test-large-release.sh
-          tests/test-first-call.sh
-          tests/test-first-call-renew.sh
-          tests/test-desktop-screen.sh
-          tests/test-browser-run.sh
-          tests/test-scan-kernel.sh
-          python3 shared/large/agent-libraries.py --check
-          python3 shared/large/agent-libraries.py --arm64 --check
+          tests/limit.sh 120 python3 tests/test-large-inputs.py
+          tests/limit.sh 120 tests/test-seal-folder.sh
+          tests/limit.sh 120 python3 tests/test-judge-findings.py
+          tests/limit.sh 120 python3 tests/test-disk-check.py
+          tests/limit.sh 120 python3 tests/test-file-times.py
+          tests/limit.sh 120 python3 tests/test-large-libraries.py
+          tests/limit.sh 120 python3 tests/test-agent-pins.py
+          tests/limit.sh 120 python3 tests/test-update-agents.py
+          tests/limit.sh 120 python3 tests/test-npm-install.py
+          tests/limit.sh 120 python3 shared/large/libraries.py --check
+          tests/limit.sh 120 python3 shared/large/libraries.py --arm64 --check
+          tests/limit.sh 120 tests/test-large-release.sh
+          tests/limit.sh 120 tests/test-first-call.sh
+          tests/limit.sh 120 tests/test-first-call-renew.sh
+          tests/limit.sh 120 tests/test-desktop-screen.sh
+          tests/limit.sh 120 tests/test-browser-run.sh
+          tests/limit.sh 120 tests/test-scan-kernel.sh
+          tests/limit.sh 120 python3 shared/large/agent-libraries.py --check
+          tests/limit.sh 120 python3 shared/large/agent-libraries.py --arm64 --check
       - id: images
         env:
           IMAGE: ${{ inputs.image }}

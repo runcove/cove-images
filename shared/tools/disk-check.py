@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """disk-check.py: search a finished image for what nobody meant to put into it.
 
-Usage: disk-check.py --image <name> [--initrd <initrd.img>] [--list <list.tsv> ...] [--trace <word> ...] <disk.raw>
+Usage: disk-check.py --image <name> [--initrd <initrd.img>] [--list <list.tsv> ...] [--trace <word> ...] [--minutes <n>] <disk.raw>
 
 Without --list it uses the two lists here, ../disk-check.tsv and ../large/disk-check.tsv. An initrd in the disk's /boot is read
 in any case. So `disk-check.py --image debian-13-slim golden.raw` also does for an image that is out already.
@@ -33,10 +33,12 @@ of its images: one that matches nothing gives a warning. The log is public, so w
 kind and its place.
 The sums compared are those the image itself holds: this finds what the build did, not somebody who changes both.
 
-Exit 0: clean. 1: refused, a line per reason. 2: something could not be read, so nothing is known about the image.
+Exit 0: clean. 1: refused, a line per reason. 2: something could not be read, so nothing is known about the image; also when the search
+isn't done after --minutes.
 """
 import argparse
 import bisect
+import concurrent.futures.process
 import gzip
 import hashlib
 import importlib.util
@@ -46,6 +48,7 @@ import multiprocessing
 import os
 import pathlib
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -132,6 +135,28 @@ def found_in_each(pieces, words):
                 kinds.add((kind, waiting[bisect.bisect_right(starts, at) - 1][0]))
             waiting, starts, size = [], [], 0
     return kinds
+
+
+@contextmanager
+def workers(count):
+    """Processes to share the work. One that is killed, for want of memory say, is an error here: multiprocessing.Pool would wait for its
+    answer for ever. It may hang too when it is ended in the middle of the work, so after an error all the rest is done first."""
+    try:
+        with concurrent.futures.ProcessPoolExecutor(count, multiprocessing.get_context("fork")) as pool:
+            yield pool
+    except concurrent.futures.process.BrokenProcessPool as e:
+        raise Unreadable("one of the processes of the search was killed") from e
+
+
+def give_up_after(minutes):
+    """The whole search ends then, with an error: nothing it waits for may hold up a build, and nothing unsearched passes."""
+    def stop(*_):
+        print(f"disk-check: ERROR: not done after {minutes:g} minutes, so the disk was not searched", file=sys.stderr, flush=True)
+        for process in multiprocessing.active_children():
+            process.kill()
+        os._exit(2) # without waiting for anything
+    signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, minutes * 60)
 
 
 @contextmanager
@@ -433,16 +458,16 @@ def search(disk, initrd, words):
         part[0] += (disk.sizes[inode] if inode in kinds else 0) + 20000
         part[1].append(inode)
     read, places = {}, set()
-    with multiprocessing.get_context("fork").Pool(processes) as pool:
-        files = [pool.apply_async(read_files, (disk, sorted(chosen), {i: kinds[i] for i in chosen if i in kinds}, words)) for _, chosen in parts if chosen]
-        whole = [pool.apply_async(read_piece, (disk.path, start, end, words)) for start, end in pieces(disk.path)]
-        able = pool.apply_async(capabilities, (disk, regular))
+    with workers(processes) as pool:
+        files = [pool.submit(read_files, disk, sorted(chosen), {i: kinds[i] for i in chosen if i in kinds}, words) for _, chosen in parts if chosen]
+        whole = [pool.submit(read_piece, disk.path, start, end, words) for start, end in pieces(disk.path)]
+        able = pool.submit(capabilities, disk, regular)
         for part in files:
-            made, seams = part.get()
+            made, seams = part.result()
             read |= made
             places |= seams
-        hits = [hit for part in whole for hit in part.get()]
-        able = able.get()
+        hits = [hit for part in whole for hit in part.result()]
+        able = able.result()
     places = {(kind, path) for kind, inode in places for path in paths[inode]}
     owner = owners(disk, {at for _, at in hits})
     for kind, at in hits:
@@ -555,8 +580,10 @@ def main():
     ap.add_argument("--initrd", type=pathlib.Path)
     ap.add_argument("--list", type=pathlib.Path, action="append")
     ap.add_argument("--trace", action="append", default=[])
+    ap.add_argument("--minutes", type=float, default=10, help="give up after so long, as an error (10; our own disks take seconds)")
     ap.add_argument("disk")
     args = ap.parse_args()
+    give_up_after(args.minutes)
     words = [word.encode() for word in args.trace]
     try:
         if any(len(word) < 8 for word in words):

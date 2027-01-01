@@ -85,30 +85,31 @@ jobs:
           "$RUNNER_TEMP/bin/zizmor" --offline .github/workflows
       - name: Tests
         run: |
-          python3 shared/tools/update-pins.py --check
-          python3 tests/test-build-record.py
-          python3 tests/test-pack.py
-          python3 tests/test-token-stays.py
-          python3 tests/test-arm64.py
-          tests/test-image-check.sh
-          tests/test-few-programs.sh
-          tests/test-second-source.sh
-          tests/test-sandbox-variable.sh
-          python3 tests/test-both-families.py
-          python3 tests/test-disk-check.py
-          python3 tests/test-file-times.py
-          tests/test-drop-package-files.sh
-          tests/test-agent.sh
-          python3 tests/test-sources.py
-          python3 tests/test-libraries.py
-          python3 tests/test-workflows.py
-          python3 tests/test-rpm.py
-          python3 tests/test-night.py
-          python3 tests/test-night-rules.py
-          tests/test-changed.sh
-          tests/test-scan-kernel.sh
-          tests/test-check-public.sh
-          tests/check-public.sh
+          tests/test-limit.sh
+          tests/limit.sh 120 python3 shared/tools/update-pins.py --check
+          tests/limit.sh 120 python3 tests/test-build-record.py
+          tests/limit.sh 120 python3 tests/test-pack.py
+          tests/limit.sh 120 python3 tests/test-token-stays.py
+          tests/limit.sh 120 python3 tests/test-arm64.py
+          tests/limit.sh 120 tests/test-image-check.sh
+          tests/limit.sh 120 tests/test-few-programs.sh
+          tests/limit.sh 120 tests/test-second-source.sh
+          tests/limit.sh 120 tests/test-sandbox-variable.sh
+          tests/limit.sh 120 python3 tests/test-both-families.py
+          tests/limit.sh 120 python3 tests/test-disk-check.py
+          tests/limit.sh 120 python3 tests/test-file-times.py
+          tests/limit.sh 120 tests/test-drop-package-files.sh
+          tests/limit.sh 120 tests/test-agent.sh
+          tests/limit.sh 120 python3 tests/test-sources.py
+          tests/limit.sh 120 python3 tests/test-libraries.py
+          tests/limit.sh 120 python3 tests/test-workflows.py
+          tests/limit.sh 120 python3 tests/test-rpm.py
+          tests/limit.sh 120 python3 tests/test-night.py
+          tests/limit.sh 120 python3 tests/test-night-rules.py
+          tests/limit.sh 120 tests/test-changed.sh
+          tests/limit.sh 120 tests/test-scan-kernel.sh
+          tests/limit.sh 120 tests/test-check-public.sh
+          tests/limit.sh 120 tests/check-public.sh
 
   images:
     name: Which images to build
