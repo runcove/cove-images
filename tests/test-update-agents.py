@@ -267,7 +267,8 @@ class UpdateAgents(unittest.TestCase):
                 raise agents.Stays(f"npm: no {bad[0]}")
             folder = pathlib.Path(tempfile.mkdtemp(dir=self.work))
             (folder / "package.json").write_text(json.dumps(package | {"dependencies": dependencies}))
-            (folder / "package-lock.json").write_text(json.dumps(lock))
+            root = {"": {"name": package["name"], "dependencies": dependencies}}
+            (folder / "package-lock.json").write_text(json.dumps(lock | {"packages": lock["packages"] | root}))
             return folder
         with mock.patch.object(agents, "npm_lock", npm_lock):
             broken.add(agents.agent_pins.NPM["gemini"])
