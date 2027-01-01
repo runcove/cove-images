@@ -13,7 +13,8 @@ for name in codex gemini goose pi agent-browser agent-desktop claude; do
 done
 # What a tool prints goes to the check first: a pipe could hide that the tool failed.
 for name in agent-browser agent-desktop; do
-    help="$(cd / && env -i HOME="$(getent passwd "$user" | cut -d: -f6)" PATH=/usr/local/bin:/usr/bin:/bin timeout 60 runuser -u "$user" -- "$name" --help < /dev/null 2>&1)"
+    help="$(cd / && timeout 60 runuser -u "$user" -- env -i HOME="$(getent passwd "$user" | cut -d: -f6)" PATH=/usr/local/bin:/usr/bin:/bin "$name" --help < /dev/null 2>&1)" \
+        || { echo "$name --help: $help" >&2; exit 1; }
     bash "$(dirname "$0")/valopts-check.sh" "$name" /usr/local/libexec/cove/desktop-step-in <<< "$help"
 done
 for name in claude junie crush opencode chromium chromium-headless-shell firefox; do

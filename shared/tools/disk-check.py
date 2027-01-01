@@ -15,7 +15,8 @@ It reads the disk itself (debugfs, no mount, no root). The image is refused for:
   - a password or a disk key in the initrd;
   - a program with a setuid or setgid bit, or with file capabilities;
   - a file that is not as its package brought it, and a packaged file that is missing. A file of no package is searched like
-    any other, and not reported for itself;
+    any other, and not reported for itself. What dpkg-divert moved is looked for in its new place;
+  - a file that the build had dpkg-divert move, and not a package;
   - what every VM must have of its own: a password, a server key of SSH, a key that lets somebody in, a machine ID;
   - an account besides root that can log in, and a file or folder that everybody may write to (a folder with the sticky bit
     may be);
@@ -25,7 +26,8 @@ It reads the disk itself (debugfs, no mount, no root). The image is refused for:
 What an image may have of these stands in the lists, one line each, with tabs between:
     what    images    path    reason
 "what" is key, trace, setuid, setgid, the capabilities (cap_net_raw=ep), changed, missing, state (a file in /var/lib/systemd), log,
-history (never one in /root or /home) or signer (its path is the package, a space and the key's ID). "images" are names, `*` stands
+history (never one in /root or /home), signer (its path is the package, a space and the key's ID) or moved (the old path, a space and
+the new one). "images" are names, `*` stands
 for any part of one. In a path, `*` stands for anything but a slash, `**` for anything. Each line must match something in each
 of its images: one that matches nothing gives a warning. The log is public, so what was found is never printed, only its
 kind and its place.
@@ -59,7 +61,7 @@ sys.modules["image_check"] = image_check  # so that its classes reach the proces
 spec.loader.exec_module(image_check)
 rpmdb, tool, Unreadable = image_check.rpmdb, image_check.tool, image_check.Unreadable
 
-WHATS = ("key", "trace", "setuid", "setgid", "changed", "missing", "state", "log", "history", "signer")
+WHATS = ("key", "trace", "setuid", "setgid", "changed", "missing", "state", "log", "history", "signer", "moved")
 PIECE = 64 << 20
 REACH = 4096  # how far a key's first line may be from its header; pieces of the disk overlap by it
 # After a header: line ends, also written as \n, the quotes and signs of source code, and lines such as "Proc-Type: ...".
@@ -352,7 +354,7 @@ def packaged(disk, there):
                 names[path] = names.get(path, True) and bool(flags & GHOST)
                 if mode & 0o170000 == FILE and not flags & GHOST:
                     files.setdefault(path, set()).add(digest)
-        return {p: (s, "sha256") for p, s in files.items()}, names, signers
+        return {p: (s, "sha256") for p, s in files.items()}, names, signers, []
 
     info = {inode: path.rpartition("/")[2] for path, (inode, _) in there.items()
             if path.startswith("/var/lib/dpkg/info/") and path.endswith((".list", ".md5sums"))}
@@ -379,12 +381,13 @@ def packaged(disk, there):
                 digest, _, path = line.partition("  ")
                 files.setdefault(place("/" + path.removeprefix("./"), package), set()).add(digest)
     for block in status.split("\n\n"):
+        package = re.match(r"Package: (\S+)", block)
         section = re.search(r"^Conffiles:\n((?: .*\n?)+)", block, re.M)
         for line in section[1].splitlines() if section else ():
             path, digest, *state = line.split()
             if "obsolete" not in state and "remove-on-upgrade" not in state:
-                files[real(path)] = {digest}
-    return {p: (s, "md5") for p, s in files.items()}, names, signers
+                files[place(path, package[1])] = {digest}
+    return {p: (s, "md5") for p, s in files.items()}, names, signers, [(old, new) for (old, by), new in moved.items() if by == ":"]
 
 
 def pattern(text):
@@ -414,7 +417,7 @@ def search(disk, initrd, words):
     for path, (inode, mode) in there.items():
         paths.setdefault(inode, []).append(path)
     regular = sorted({inode for inode, mode in there.values() if mode & 0o170000 == FILE})
-    sums, names, signers = packaged(disk, there)
+    sums, names, signers, moved = packaged(disk, there)
     kinds = {there[p][0]: how for p, (_, how) in sums.items() if p in there and there[p][1] & 0o170000 == FILE}
 
     # A part for each process, of about the same size.
@@ -473,6 +476,8 @@ def search(disk, initrd, words):
             found.append(("missing", path, "{} is missing, a package brought it"))
     for package, key in signers:
         found.append(("signer", f"{package} {key}", "the package and the key that signed it are {}") if key else ("", package, "the package {} has no signature"))
+    for old, new in moved:
+        found.append(("moved", f"{old} {new}", "dpkg-divert moved a file, and not for a package: {}"))
     return found + own(disk, there)
 
 

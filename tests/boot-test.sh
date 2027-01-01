@@ -78,11 +78,14 @@ want "version" "$cove_version" "$(cat /etc/cove/version)"
 asked few-programs && want "programs a command over SSH and a login start" "at most 4" "$(n=$(for how in "SSH_CLIENT=x bash -c" "A=1 bash -lc"; do
     env -i HOME=/root USER=root TERM=xterm-256color PATH=/usr/sbin:/usr/bin strace -f -qq -e trace=execve -e signal=none -o /run/started env $how true > /dev/null 2>&1
     echo $(($(grep -c "execve.* = 0$" /run/started) - 2)); done | sort -n | tr "\n" " "); set -- $n; [ $1 -ge 0 ] && [ $2 -le 4 ] && echo "at most 4" || echo "$n")"
-# What sshd and PAM give a command, before any shell reads a file of its own. The disk is a copy, so the key goes with it.
-mkdir -p -m 700 /root/.ssh; ssh-keygen -q -t ed25519 -N "" -f /run/boot-test-key; cat /run/boot-test-key.pub >> /root/.ssh/authorized_keys
+# What sshd and PAM give a command, before any shell reads a file of its own. SELinux lets a service's ssh-keygen write to .ssh, and not
+# to /run. The folder has to have its label before. The disk is a copy, and the key is gone again after the question.
+key=/root/.ssh/boot-test-key; mkdir -p -m 700 /root/.ssh; restorecon -R /root/.ssh 2>/dev/null
+ssh-keygen -q -t ed25519 -N "" -f $key; cat $key.pub >> /root/.ssh/authorized_keys
 chmod 600 /root/.ssh/authorized_keys; restorecon -R /root/.ssh 2>/dev/null
-asked is-sandbox && want "IS_SANDBOX for a command over SSH" "IS_SANDBOX=1" "$(env -u IS_SANDBOX ssh -F none -i /run/boot-test-key -o BatchMode=yes -o StrictHostKeyChecking=no \
+asked is-sandbox && want "IS_SANDBOX for a command over SSH" "IS_SANDBOX=1" "$(env -u IS_SANDBOX ssh -F none -i $key -o BatchMode=yes -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 'tr "\0" "\n" < /proc/$$/environ | grep ^IS_SANDBOX=' 2>&1)"
+rm -f $key $key.pub /root/.ssh/authorized_keys
 want "swap" /dev/zram0 "$(swapon --noheadings --show=NAME)"
 want "vault runs" yes "$(vault version 2>&1 | grep -q "^Vault v[0-9]" && echo yes || echo no)"
 want "machine-id length" 32 "$(tr -d '\n' < /etc/machine-id | wc -c)"

@@ -94,6 +94,7 @@ jobs:
           tests/test-few-programs.sh
           tests/test-sandbox-variable.sh
           tests/test-base-lacks.sh
+          python3 tests/test-both-families.py
           python3 tests/test-disk-check.py
           python3 tests/test-file-times.py
           tests/test-drop-package-files.sh

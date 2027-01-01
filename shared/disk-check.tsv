@@ -79,6 +79,7 @@ changed	fedora-* rocky-*	/etc/selinux/targeted/policy/policy.*	SELinux's rules, 
 changed	fedora-* rocky-10-*	/etc/selinux/targeted/contexts/files/file_contexts*	the same
 changed	fedora-* rocky-*	/var/lib/selinux/targeted/active/*	the same
 # Files of packages that are missing.
+moved	ubuntu-*	/etc/apt/apt.conf.d/20packagekit /etc/apt/20packagekit.off	shared/mkosi.postinst.chroot: apt tells nothing to a service that is masked
 missing	ubuntu-*	/usr/lib/modules/**/zfs	the kernel's modules for ZFS, which the recipe deletes
 missing	ubuntu-*	/usr/lib/modules/**/zfs/*.ko.zst	the same
 missing	debian-*-slim ubuntu-*-slim	/var/lib/apt/lists/partial	an empty folder, which apt makes again

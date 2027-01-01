@@ -277,6 +277,36 @@ class DiskCheck(unittest.TestCase):
         self.write("/var/lib/dpkg/diversions", "/usr/bin/tool\n/usr/bin/tool.real\nother\n")
         self.allowed()
 
+    def test_a_diverted_configuration_file(self):
+        """As the recipe moves PackageKit's file for apt: not for another package, but for the machine, which dpkg writes as ":"."""
+        ours = ("moved", "*", "/etc/tool.conf /etc/tool.conf.off", "x")
+        (self.tree / "etc/tool.conf").rename(self.tree / "etc/tool.conf.off")
+        self.write("/var/lib/dpkg/diversions", "/etc/tool.conf\n/etc/tool.conf.off\n:\n")
+        self.allowed(ours)
+        self.write("/etc/tool.conf.off", "another setting\n")
+        self.refused("'/etc/tool.conf.off' is not as its package brought it")
+        (self.tree / "etc/tool.conf.off").unlink()
+        self.refused("'/etc/tool.conf.off' is missing, a package brought it")
+
+    def test_a_diversion_that_no_line_names(self):
+        moved = "dpkg-divert moved a file, and not for a package: '/etc/tool.conf /etc/elsewhere'"
+        (self.tree / "etc/tool.conf").rename(self.tree / "etc/elsewhere")
+        self.write("/var/lib/dpkg/diversions", "/etc/tool.conf\n/etc/elsewhere\n:\n")
+        self.refused(moved)
+        self.lines = [("moved", "*", "/etc/tool.conf /etc/tool.conf.off", "x")]
+        self.refused(moved)
+        (self.tree / "etc/elsewhere").unlink()
+        self.refused(moved, "'/etc/elsewhere' is missing, a package brought it")
+
+    def test_a_missing_configuration_file(self):
+        """Also when its content lies somewhere else, and when dpkg-divert moved another file."""
+        (self.tree / "etc/tool.conf").rename(self.tree / "etc/tool.conf.off")
+        self.refused("'/etc/tool.conf' is missing, a package brought it")
+        self.write("/etc/other.off", "x")
+        self.write("/var/lib/dpkg/diversions", "/etc/other\n/etc/other.off\n:\n")
+        self.lines = [("moved", "*", "/etc/other /etc/other.off", "x")]
+        self.refused("'/etc/tool.conf' is missing, a package brought it")
+
     def test_lines(self):
         self.lines = [("changed", "*", "/usr/none/**", "x"), ("changed", "other-*", "/usr/not-for-this-one", "x")]
         code, out = self.check()
