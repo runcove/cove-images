@@ -129,6 +129,8 @@ The same in both, unless it says otherwise:
   it is first called.
 - **Command-line tools:** `kubectl`, `helm`, `k9s`, OpenTofu (`tofu`), `act`, `lazygit`, `just`, `hyperfine`, `watchexec`, `git-lfs`.
 - **Media:** `ffmpeg` and ImageMagick.
+- **Temporary files** go to `/var/tmp`, on the disk and not in memory (`TMPDIR`). So what a program puts there survives a
+  restart, and is in copies of the VM.
 - **A desktop,** Xfce, with a viewer for the browser on your own machine. It is off until somebody runs `cove-desktop on`.
 - **Coding agents:** Claude Code, Codex, Gemini CLI, Goose and pi; agent-browser and agent-desktop, with which an agent uses a browser and the desktop.
 - **The shell names the package of a command that isn't there,** also without a network (`command-not-found`). On Debian

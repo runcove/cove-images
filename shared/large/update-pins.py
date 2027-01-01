@@ -31,9 +31,10 @@ TOKEN = os.environ.get("VERSIONS_TOKEN", "")
 
 def get(url):
     headers = {"User-Agent": "cove-pins"}
+    request = urllib.request.Request(url, headers=headers)
     if url.startswith("https://api.github.com/") and TOKEN:
-        headers["Authorization"] = f"Bearer {TOKEN}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=300) as r:
+        request.add_unredirected_header("Authorization", f"Bearer {TOKEN}")  # For this server only.
+    with urllib.request.urlopen(request, timeout=300) as r:
         return r.read()
 
 
