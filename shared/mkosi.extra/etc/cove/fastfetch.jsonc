@@ -20,13 +20,13 @@
     { "type": "cpu", "key": "CPU" },
     { "type": "memory", "key": "Memory" },
     { "type": "disk", "key": "Disk", "folders": "/" },
-    { "type": "command", "key": "Image", "text": "cat /etc/cove/image-variant 2>/dev/null || echo unknown" },
-    { "type": "command", "key": "Cove", "text": "cat /etc/cove/version 2>/dev/null || echo unknown" },
+    { "type": "command", "key": "Image", "text": "l=; read -r l 2>/dev/null </etc/cove/image-variant; echo \"${l:-unknown}\"" },
+    { "type": "command", "key": "Cove", "text": "l=; read -r l 2>/dev/null </etc/cove/version; echo \"${l:-unknown}\"" },
     { "type": "separator" },
-    { "type": "command", "key": "Runtimes", "text": "cat /etc/cove/runtimes.list 2>/dev/null" },
-    { "type": "command", "key": "Agents", "text": "cat /etc/cove/agents.list 2>/dev/null" },
-    { "type": "command", "key": "Infra", "text": "cat /etc/cove/infra.list 2>/dev/null" },
-    { "type": "command", "key": "Tools", "text": "cat /etc/cove/tools.list 2>/dev/null || echo none" },
-    { "type": "command", "key": "Aliases", "text": "cat /etc/cove/aliases.list 2>/dev/null" }
+    { "type": "command", "key": "Runtimes", "text": "l=; read -r l 2>/dev/null </etc/cove/runtimes.list; [ -z \"$l\" ] || echo \"$l\"" },
+    { "type": "command", "key": "Agents", "text": "l=; read -r l 2>/dev/null </etc/cove/agents.list; [ -z \"$l\" ] || echo \"$l\"" },
+    { "type": "command", "key": "Infra", "text": "l=; read -r l 2>/dev/null </etc/cove/infra.list; [ -z \"$l\" ] || echo \"$l\"" },
+    { "type": "command", "key": "Tools", "text": "l=; read -r l 2>/dev/null </etc/cove/tools.list; echo \"${l:-none}\"" },
+    { "type": "command", "key": "Aliases", "text": "l=; read -r l 2>/dev/null </etc/cove/aliases.list; [ -z \"$l\" ] || echo \"$l\"" }
   ]
 }

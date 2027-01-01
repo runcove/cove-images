@@ -6,6 +6,9 @@ case "$-" in *i*) ;; *) return ;; esac
 
 # Prepend mise shims so the binary resolves regardless of profile.d ordering.
 export PATH="/usr/local/share/mise/shims:$PATH"
+# mise first: it puts the real tools on PATH before the shims, so that this file, each prompt
+# and 03-cove-tools.sh start a tool directly and not mise and then the tool.
+command -v mise >/dev/null 2>&1 && eval "$(mise activate bash)"
 command -v starship >/dev/null 2>&1 || return
 export STARSHIP_CONFIG=/etc/starship.toml
 eval "$(starship init bash)"

@@ -69,6 +69,10 @@ want "/dev/$tty" "root:root 600" "$(stat -c '%U:%G %a' /dev/$tty)"
 want "read-ahead of the disk" 256 "$(cat /sys/block/vda/queue/read_ahead_kb)"
 want "udev rules that failed" 0 "$(journalctl -b --no-pager -o cat | grep -c 'cove.*\.rules.*\(Could not\|Failed\)')"
 want "version" "$cove_version" "$(cat /etc/cove/version)"
+# The system's own files start up to four. On Fedora and Rocky they would start some twenty: shared/few-programs.sh.
+want "programs a command over SSH and a login start" "at most 4" "$(n=$(for how in "SSH_CLIENT=x bash -c" "A=1 bash -lc"; do
+    env -i HOME=/root USER=root TERM=xterm-256color PATH=/usr/sbin:/usr/bin strace -f -qq -e trace=execve -e signal=none -o /run/started env $how true > /dev/null 2>&1
+    echo $(($(grep -c "execve.* = 0$" /run/started) - 2)); done | sort -n | tr "\n" " "); set -- $n; [ $1 -ge 0 ] && [ $2 -le 4 ] && echo "at most 4" || echo "$n")"
 want "swap" /dev/zram0 "$(swapon --noheadings --show=NAME)"
 want "vault runs" yes "$(vault version 2>&1 | grep -q "^Vault v[0-9]" && echo yes || echo no)"
 want "machine-id length" 32 "$(tr -d '\n' < /etc/machine-id | wc -c)"

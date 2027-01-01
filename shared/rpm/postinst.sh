@@ -16,5 +16,7 @@ for name in neovim ncdu kitty-terminfo; do
 done
 # Where pip is the system's package, the system's updates bring a newer one.
 [[ ! -e "$SRCDIR/image/mkosi.images/slim/pip.conf" ]] || sed -i 's/^uv, its Python, pip, /uv, its Python, /' /root/AGENTS.md /etc/skel/AGENTS.md
+# Its shells read /etc/profile.d for each command sent over SSH too, and the files there start some twenty programs.
+sh "$SRCDIR/shared/few-programs.sh"
 # SELinux: enforcing, as Fedora has it, with the one rule the guest agent needs. finish.sh labels the files.
 semodule -N -i "$SRCDIR/shared/rpm/cove-agent.cil"
