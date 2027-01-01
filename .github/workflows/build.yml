@@ -241,6 +241,13 @@ jobs:
           device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
           docker run --rm --network none "${device[@]}" -e COVE_VERSION="$COVE_VERSION" \
             -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder /repo/tests/boot-test.sh /image 1500 12
+      - name: Updates in a VM
+        timeout-minutes: 15
+        run: |
+          # With a network, which the start test has none of. Not on arm64, where the VM is emulated: apt and dnf are the same there.
+          device=(); [ ! -e /dev/kvm ] || device=(--device /dev/kvm)
+          docker run --rm "${device[@]}" -v "$PWD:/repo:ro" -v "$STATE/image:/image:ro" builder \
+            /repo/tests/boot-test.sh --updates /image 800
       - name: What nobody meant to be on the disk
         run: |
           # Before anything leaves this machine. shared/tools/disk-check.py says what it looks for, and names only the places.

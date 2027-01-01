@@ -39,6 +39,7 @@
         msg: "vm-check: {{ item }}"
       loop:
         - "/usr/local/libexec/cove/check-desktop-off # The desktop is off after the start"
+        - "bash /run/vm-checks/desktop-caches.sh # The image's own caches of fonts and icons count"
         - "bash /run/vm-checks/desktop-on.sh # Any user switches the desktop on, and its session runs"
         - "bash /run/vm-checks/desktop-viewer.sh # The viewer answers on its port, and to nobody else"
         - "bash /run/vm-checks/desktop-screen.sh # The screen server is ours and scrolls smoothly"

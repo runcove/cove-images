@@ -184,6 +184,14 @@ class Workflows(unittest.TestCase):
             self.assertTrue(leaves and at < min(leaves), name)
         self.assertIn(f"--hostname {FLOWS['build-large']['jobs']['build']['env']['BUILD_CONTAINER']} ", (ROOT / "shared/large/layer.sh").read_text())
 
+    def test_updates_are_tried_in_a_vm(self):
+        """The start test has no network, so this step is the only one that sees a package manager at work."""
+        for name in ("build", "build-large"):
+            [step] = [s for s in FLOWS[name]["jobs"]["build"]["steps"] if "boot-test.sh --updates" in s.get("run", "")]
+            self.assertNotIn("continue-on-error", step)
+            self.assertNotIn("--network none", step["run"])
+            self.assertEqual(step.get("if", "env.TYPE != 'arm64'"), "env.TYPE != 'arm64'")
+
     def test_who_can_start_what(self):
         """Never workflow_call: any repository could then sign with these files' names."""
         on = FLOWS["publish"][True]  # YAML 1.1 reads "on" as true
