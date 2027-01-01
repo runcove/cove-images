@@ -29,7 +29,7 @@ for p in gemini pi; do
 done
 
 # Goose, agent-desktop, agent-browser
-pinned() { python3 -I "$RUN/pins.py" file "$PINS/agents" "$1" "$CPU"; } # its version, address and checksum
+pinned() { python3 -I "$RUN/pins.py" file "$PINS/agents" "$1" "${2:-$CPU}"; } # its version, address and checksum
 pin="$(pinned goose)"; read -r version url sum <<< "$pin"; fetch "$url" "$sum" "$tmp/goose"
 built_by "$tmp/goose" goose aaif-goose/goose "refs/tags/v$version"
 mkdir "$tmp/g"; tar -xjf "$tmp/goose" -C "$tmp/g" --no-same-owner ./goose
@@ -38,16 +38,20 @@ pin="$(pinned agent-desktop)"; read -r _ url sum <<< "$pin"; fetch "$url" "$sum"
 built_by "$tmp/desktop" agent-desktop vercel-labs/agent-desktop refs/heads/main
 mkdir -p /usr/local/lib/agent-desktop "$tmp/b" /usr/local/lib/agent-browser
 tar -xzf "$tmp/desktop" -C /usr/local/lib/agent-desktop --no-same-owner agent-desktop agent-desktop-linux-clipboard-owner
-pin="$(pinned agent-browser)"; read -r _ url sum <<< "$pin" # npm's checksum is a SHA-512
-retry curl -fsSL --proto =https -o "$tmp/browser" "$url"
-[[ "$(openssl dgst -sha512 -binary "$tmp/browser" | base64 -w0)" = "$sum" ]] \
-    || { echo "agent-browser is not the pinned file" >&2; exit 1; }
-built_by "$tmp/browser" agent-browser vercel-labs/agent-browser refs/heads/main
-tar -xzf "$tmp/browser" -C "$tmp/b" --no-same-owner
-cp -r "$tmp/b/package/." /usr/local/lib/agent-browser/
-find /usr/local/lib/agent-browser/bin -type f ! -name "agent-browser-linux-$X64" -delete
-chmod 755 "/usr/local/lib/agent-browser/bin/agent-browser-linux-$X64"
-ln -s "agent-browser-linux-$X64" /usr/local/lib/agent-browser/bin/agent-browser
+# agent-browser is two packages of npm's: the program for this processor type, and one with its skills and licences. The program looks for
+# the skills in the folders above its own. What else is in them (npm's starter, its scripts) is left out.
+from_npm() { # <file> <address> <npm's checksum, a SHA-512>
+    retry curl -fsSL --proto =https -o "$1" "$2"
+    [[ "$(openssl dgst -sha512 -binary "$1" | base64 -w0)" = "$3" ]] || { echo "$2 is not the pinned file" >&2; exit 1; }
+}
+pin="$(pinned agent-browser)"; read -r _ url sum <<< "$pin"; from_npm "$tmp/browser" "$url" "$sum"
+built_by "$tmp/browser" "cli-linux-$X64-gnu" vercel-labs/agent-browser refs/heads/main
+pin="$(pinned agent-browser both)"; read -r _ url sum <<< "$pin"; from_npm "$tmp/skills" "$url" "$sum"
+built_by "$tmp/skills" agent-browser vercel-labs/agent-browser refs/heads/main
+tar -xzf "$tmp/browser" -C "$tmp/b" --no-same-owner package/bin/agent-browser
+install -D -m 0755 "$tmp/b/package/bin/agent-browser" /usr/local/lib/agent-browser/bin/agent-browser
+tar -xzf "$tmp/skills" -C /usr/local/lib/agent-browser --strip-components=1 --no-same-owner \
+    package/LICENSE package/README.md package/package.json package/skill-data package/skills package/cli/src/native/a11y
 # The browser never runs as root, and other users drive the desktop only when they are in this group.
 useradd --system --user-group --no-create-home --home-dir /var/lib/cove-browser --shell /usr/sbin/nologin cove-browser
 install -d -m 0700 -o cove-browser -g cove-browser /var/lib/cove-browser

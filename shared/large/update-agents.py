@@ -51,7 +51,10 @@ GITHUB = ("goose", "agent-desktop", "crush", "opencode", "junie")
 CHROMIUM = ("chromium", "chromium-headless-shell")
 # What install.sh takes out of each archive
 HOLDS = {"goose": ["./goose"], "agent-desktop": ["agent-desktop", "agent-desktop-linux-clipboard-owner"],
-         "agent-browser": ["package/bin/agent-browser-linux-x64", "package/bin/agent-browser-linux-arm64"]}
+         "agent-browser": ["package/bin/agent-browser"]}
+# and out of the package with agent-browser's skills and licences
+SKILLS = ["package/LICENSE", "package/README.md", "package/package.json", "package/skill-data/core/SKILL.md", "package/skills/agent-browser/SKILL.md",
+          "package/cli/src/native/a11y/LICENSE-axe-core.txt"]
 # Each one's own licence in its source: repository, tag, file. Claude Code's is in its npm package; Chromium has Google's terms on
 # a web page, which no version names.
 LICENCES = {"goose": ("aaif-goose/goose", "v{}", "LICENSE"), "agent-desktop": ("vercel-labs/agent-desktop", "v{}", "LICENSE"),
@@ -116,7 +119,7 @@ def choose(name, old, offered, asked, say, majors=True):
 
 
 def address(name, processor, version):
-    return agent_pins.ADDRESSES[name][agent_pins.PROCESSORS.index(processor)].replace("{}", version)
+    return agent_pins.ADDRESSES[name][agent_pins.FILES.index(processor)].replace("{}", version)
 
 
 def not_these():
@@ -193,12 +196,14 @@ def npm_versions(name):
 
 
 def agent_browser(pin, asked, say):
-    offered, entries = npm_versions("agent-browser")
-    version = choose("agent-browser", pin["version"], offered, asked, say)
+    """Three packages of one version. One that isn't there for all of them yet, or that one of them has withdrawn, doesn't count."""
+    of = {package: npm_versions(package) for package in agent_pins.npm_files(pin)}
+    everywhere = set.intersection(*(set(times) for times, _ in of.values()))
+    version = choose("agent-browser", pin["version"], {v: max((times[v] for times, _ in of.values()), key=when) for v in everywhere}, asked, say)
     if version == pin["version"]:
         return pin
-    file = {"url": address("agent-browser", "x86_64", version), "sha512": entries[version]["dist"]["integrity"].removeprefix("sha512-")}
-    return {"version": version, "x86_64": file, "aarch64": file}
+    return {"version": version} | {part: {"url": address("agent-browser", part, version), "sha512": entries[version]["dist"]["integrity"].removeprefix("sha512-")}
+                                   for part, (_, entries) in zip(agent_pins.FILES, of.values(), strict=True)}
 
 
 def claude(pin, asked, say, work):
@@ -349,40 +354,49 @@ def scripts_and_new(before, after):
 
 
 def built_by():
-    """{program: its line in install.sh}: who has to have signed it stands there, once."""
-    return {m[2]: m[0] for m in re.finditer(r'(?m)^built_by "\$tmp/(\w+)" (\S+) .*$', (STAGE / "install.sh").read_text())}
+    """{program: {its statement in signed/: its line in install.sh}}: who has to have signed it stands there, once. $X64 in the
+    statement's name is npm's word for the processor type."""
+    found = {}
+    for m in re.finditer(r'(?m)^built_by "\$tmp/\w+" "?([^ "]+)"? [\w-]+/([\w-]+) .*$', (STAGE / "install.sh").read_text()):
+        found.setdefault(m[2], {})[m[1]] = m[0]
+    return found
 
 
 def statement(name, pin, staged):
-    """Fetch the release workflow's signed statement about these files. Whether it is signed, the shell lines ask."""
-    if name == "agent-browser":
-        offered = ask(f"{NPM}-/npm/v1/attestations/{name}@{pin['version']}")["attestations"]
+    """Fetch the release workflow's signed statements about these files. Whether they are signed, the shell lines ask."""
+    if npm := agent_pins.npm_files(pin):
+        where = [f"{NPM}-/npm/v1/attestations/{package.replace('/', '%2f')}@{pin['version']}" for package in npm]
     else:
-        offered = ask(f"https://api.github.com/repos/{repository(name)}/attestations/sha256:{pin['x86_64']['sha256']}")["attestations"]
-    bundles = [a["bundle"] for a in offered
-               if json.loads(base64.b64decode(a["bundle"]["dsseEnvelope"]["payload"]))["predicateType"] == "https://slsa.dev/provenance/v1"]
-    if not bundles:
-        raise Stays("its maker's release workflow signed no statement about it")
-    (staged / f"signed/{name}.json").write_text(json.dumps(bundles[0], indent=1, sort_keys=True) + "\n")
+        where = [f"https://api.github.com/repos/{repository(name)}/attestations/sha256:{pin['x86_64']['sha256']}"]
+    for file, url in zip(agent_pins.statements(name, pin), where, strict=True):
+        bundles = [a["bundle"] for a in ask(url)["attestations"]
+                   if json.loads(base64.b64decode(a["bundle"]["dsseEnvelope"]["payload"]))["predicateType"] == "https://slsa.dev/provenance/v1"]
+        if not bundles:
+            raise Stays(f"its maker's release workflow signed no statement about it ({file})")
+        (staged / "signed" / file).write_text(json.dumps(bundles[0], indent=1, sort_keys=True) + "\n")
 
 
 def signed(name, pin, staged, work):
-    """The build's own check, for the files of both processor types."""
+    """The build's own check, for the files of both processor types, and the one that is for both."""
     crush = name == "crush"
-    for p in agent_pins.PROCESSORS:
+    for p in (p for p in agent_pins.FILES if p in pin):
         if crush:
             (work / "crush.env").write_text(f"VERSION={pin['version']}\nURL={pin[p]['url']}\nSHA256={pin[p]['sha256']}\n")
             call = 'crush_signed "$tmp/crush.env"'
         else:
-            data, line = get(pin[p]["url"]), built_by()[name]
+            data, x64 = get(pin[p]["url"]), {"x86_64": "x64", "aarch64": "arm64"}.get(p, "")
+            file = pin[p]["url"].split("/")[-3] if "sha512" in pin[p] else name # npm's name of the package, as in its statement's
+            line = next((line for says, line in built_by()[name].items() if says.replace("$X64", x64) == file), None)
+            if not line:
+                raise Stays(f"install.sh has no line that checks who built {file}")
             want = pin[p].get("sha256") or base64.b64decode(pin[p]["sha512"]).hex()
             if hashlib.new("sha256" if "sha256" in pin[p] else "sha512", data).hexdigest() != want:
                 raise Stays(f"{pin[p]['url']} does not have its checksum")
             with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-                if missing := set(HOLDS[name]) - {m.name for m in tar if m.isfile()}:
+                if missing := set(SKILLS if p == agent_pins.BOTH else HOLDS[name]) - {m.name for m in tar if m.isfile()}:
                     raise Stays(f"{pin['version']} has no {' and no '.join(sorted(missing))} in its archive any more: install.sh has to change first")
             (work / re.search(r'"\$tmp/(\w+)"', line)[1]).write_bytes(data)
-            call = f"version={pin['version']}; {line}"
+            call = f"version={pin['version']}; X64={x64}; {line}"
         # common.sh has retry and fetch; its own folder for what it fetches is not this one.
         code = f'. "{STAGE.parent}/files/common.sh"; rm -rf "$tmp"; trap - EXIT; tmp="$1" PINS="$2" OWN="$2/arm64"; . "{STAGE}/signatures.sh"; {call}'
         done = subprocess.run(["bash", "-c", code, "-", work, staged.parent], check=False, capture_output=True, text=True)

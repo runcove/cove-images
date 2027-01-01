@@ -4,6 +4,7 @@ package of the others lacks.
 
 Usage: agent-libraries.py --work <folder>     write pins/agents/libraries.txt.xz (needs the network and cargo)
        agent-libraries.py --check             does that file fit the pins? The build runs this first
+       with --work and --all: also the agents that have not changed
        with --arm64: the same for pins/agents/arm64/libraries.txt.xz, the file of the arm64 images
 
 licences/libraries.py does the work, as for the base's programs, and says how. Here are the agents' differences: some
@@ -11,6 +12,10 @@ come from npm and have a sha512, and Codex holds libraries straight from git. An
 one of its repository at the commit, or else the tag, it was made from. agent-library-parts.tsv has what no lock file
 names (V8's parts, libcap), agent-library-exceptions.tsv what upstream states where there is no text.
 Nothing of what is downloaded is run or compiled.
+
+An agent of the same version and download, so with the same lock file, keeps its texts as they are in the file, unless an
+exception for one of its libraries is another now; the run names each one it keeps. For all of them again: --all, which is
+needed after a change to this script, licences/libraries.py or agent-library-parts.tsv.
 """
 import base64
 import hashlib
@@ -211,6 +216,7 @@ def as_base(pins):
 
 
 base.for_arm64 = for_arm64
+base.VERSION_OF = lambda name: "npm" if name == "packages without a text" else pinned()[name][0]
 base.pinned, base.libraries_of = lambda: as_base(pinned()), libraries_of
 if __name__ == "__main__":
     base.main()

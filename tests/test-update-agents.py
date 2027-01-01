@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -213,25 +214,42 @@ class UpdateAgents(unittest.TestCase):
         self.assertEqual((set(held), new["crush"], new["opencode"]["version"]), ({"crush", "junie"}, REAL["crush"], raised(REAL["opencode"]["version"])))
 
     def test_agent_browser(self):
+        """Three packages with one version: the program for each processor type, and the skills for both."""
         old = REAL["agent-browser"]["version"]
-        new = raised(old)
-        self.package("agent-browser", {old: 30, new: 10, raised(old, by=2): 9, raised(old, by=3): 1}, **{"e" + raised(old, by=2).replace(".", "_"): {"deprecated": "broken"}})
-        integrity = "sha512-" + base64.b64encode(hashlib.sha512(new.encode()).digest()).decode()
-        says = f"{NPM}-/npm/v1/attestations/agent-browser@{new}"
-        # The statement is signed for "main": that it is about this version, its own words have to say.
-        self.npm_signs("agent-browser", new, integrity)
-        self.web[says] = self.statement((f"pkg:npm/agent-browser@{old}", hashlib.sha512(new.encode()).hexdigest()))
-        self.assertIn("says nothing of", self.update(agent_browser="")[1]["agent-browser"])
-        self.web[says] = self.statement((f"pkg:npm/agent-browser@{new}", hashlib.sha512(new.encode()).hexdigest()))
-        for signed in (f"agent-browser@{old}:{integrity}", f"agent-browser@{new}:sha512-other"):
-            self.npm_signs("agent-browser", new, integrity, signed)
-            self.assertIn("npm did not sign", self.update(agent_browser="")[1]["agent-browser"])
-        self.web[f"{NPM}agent-browser/{new}"]["dist"]["signatures"][0]["keyid"] = "SHA256:other"
-        self.assertIn("with a key that is in pins.py", self.update(agent_browser="")[1]["agent-browser"])
-        self.npm_signs("agent-browser", new, integrity)
+        new, later, young = raised(old), raised(old, by=2), raised(old, by=3)
+        npm = list(agents.agent_pins.npm_files(REAL["agent-browser"]))
+        self.assertEqual(npm, ["@agent-browser/cli-linux-x64-gnu", "@agent-browser/cli-linux-arm64-gnu", "agent-browser"])
+        for package in npm:
+            self.package(package, {old: 30, new: 10, later: 9, young: 1}, **{"e" + later.replace(".", "_"): {"deprecated": "broken"}} if package == npm[1] else {})
+        def integrity(package):
+            return self.web[NPM + package.replace("/", "%2f")]["versions"][new]["dist"]["integrity"]
+        def says(package, version=new):
+            checksum = base64.b64decode(integrity(package).removeprefix("sha512-")).hex()
+            self.web[f"{NPM}-/npm/v1/attestations/{package.replace('/', '%2f')}@{new}"] = self.statement((f"pkg:npm/{package.replace('@', '%40')}@{version}", checksum))
+        for package in npm:
+            self.npm_signs(package, new, integrity(package))
+            says(package)
+        # Each of the three has to be right by itself.
+        for package in npm:
+            with self.subTest(package):
+                # The statement is signed for "main": that it is about this version, its own words have to say.
+                says(package, old)
+                self.assertIn("says nothing of", self.update(agent_browser="")[1]["agent-browser"])
+                says(package)
+                for signed in (f"{package}@{old}:{integrity(package)}", f"{package}@{new}:sha512-other"):
+                    self.npm_signs(package, new, integrity(package), signed)
+                    self.assertIn("npm did not sign", self.update(agent_browser="")[1]["agent-browser"])
+                self.web[f"{NPM}{package.replace('/', '%2f')}/{new}"]["dist"]["signatures"][0]["keyid"] = "SHA256:other"
+                self.assertIn("with a key that is in pins.py", self.update(agent_browser="")[1]["agent-browser"])
+                self.npm_signs(package, new, integrity(package))
+        # A version that one of them doesn't have yet is none.
+        whole = self.web[NPM + "agent-browser"]
+        self.web[NPM + "agent-browser"] = whole | {"versions": {v: e for v, e in whole["versions"].items() if v != new}}
+        self.assertEqual(self.update(agent_browser="")[0]["agent-browser"], REAL["agent-browser"])
+        self.web[NPM + "agent-browser"] = whole
         pin = self.update(agent_browser="")[0]["agent-browser"]
-        self.assertEqual((pin["version"], pin["x86_64"]), (new, pin["aarch64"]))
-        self.assertEqual(pin["x86_64"], {"url": f"{NPM}agent-browser/-/agent-browser-{new}.tgz", "sha512": base64.b64encode(hashlib.sha512(new.encode()).digest()).decode()})
+        self.assertEqual(pin, {"version": new} | {part: {"url": f"{NPM}{package}/-/{package.rpartition('/')[2]}-{new}.tgz", "sha512": integrity(package).removeprefix("sha512-")}
+                                                  for part, package in zip(agents.agent_pins.FILES, npm, strict=True)})
 
     def test_claude(self):
         old = REAL["claude"]["version"]
@@ -310,7 +328,7 @@ class UpdateAgents(unittest.TestCase):
             now = agents.agent_pins.versions(self.pins)
             self.assertEqual([now[n] for n in ("codex", "gemini", "pi")], [new["codex"], have["gemini"], new["pi"]])
             self.assertTrue(all(before < datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=71) for _, before in asked))
-            self.assertEqual(agents.agent_pins.signed(self.pins), 140)
+            self.assertEqual(agents.agent_pins.signed(self.pins), 142)
             # A package in another version, which npm signed, or didn't
             package_ = next(p for k, p in lock["packages"].items() if k == "node_modules/ws")
             package_["version"], package_["integrity"] = "99.0.0", "sha512-" + "A" * 86 + "=="
@@ -376,8 +394,12 @@ class UpdateAgents(unittest.TestCase):
     def test_what_install_takes_out(self):
         """HOLDS names just what install.sh unpacks or runs."""
         script = (agents.STAGE / "install.sh").read_text()
-        for text in ('--no-same-owner ./goose\n', "--no-same-owner agent-desktop agent-desktop-linux-clipboard-owner\n", '"/usr/local/lib/agent-browser/bin/agent-browser-linux-$X64"'):
+        for text in ('--no-same-owner ./goose\n', "--no-same-owner agent-desktop agent-desktop-linux-clipboard-owner\n", '--no-same-owner package/bin/agent-browser\n'):
             self.assertIn(text, script)
+        taken = re.search(r'(?s)tar -xzf "\$tmp/skills" .*?\n    (package/.*?)\n', script)[1].split()
+        for file in agents.SKILLS:
+            self.assertTrue(any(file == t or file.startswith(t + "/") for t in taken), file)
+        self.assertTrue(all(any(file == t or file.startswith(t + "/") for file in agents.SKILLS) for t in taken))
         self.assertEqual(set(agents.HOLDS), set(agents.built_by()))
 
     def test_a_wrong_word(self):
