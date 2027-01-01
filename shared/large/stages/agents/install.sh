@@ -1,8 +1,8 @@
 #!/bin/bash
 # The coding agents that may be in the image, each at the version that ../../pins/agents names, and the first-call commands for the others.
-# Nothing of npm's install scripts runs. npm checks each package against package-lock.json, and `pins.py signed` checks npm's signature on the
-# name, version and checksum that stand there. `npm audit signatures` asks the registry about that version, NOT about the installed file; it
-# also knows when a version came out, and whether its key was still in use then.
+# Nothing of npm's install scripts runs. What npm signed = what the lock file says = what is installed: `pins.py signed` checks the first, on
+# each name, version and checksum, npm the checksums, and `pins.py installed` the whole second one. `npm audit signatures` asks the registry
+# about a version, NOT about the installed file; it also knows when a version came out, and whether its key was still in use then.
 # shellcheck source-path=SCRIPTDIR source=../files/common.sh
 . "$(dirname "$0")/common.sh"
 # shellcheck source=signatures.sh
@@ -15,7 +15,9 @@ cp -r "$RUN/licences/." "$doc/"
 # Codex, Gemini CLI, pi
 python3 -I "$RUN/pins.py" signed "$PINS/agents"
 cp "$PINS"/agents/package{,-lock}.json "$A/npm/"
-(cd "$A/npm" && retry npm ci --ignore-scripts --no-fund --no-audit --omit=dev && retry npm audit signatures --omit=dev)
+(cd "$A/npm" && retry npm ci --ignore-scripts --no-fund --no-audit --omit=dev)
+python3 -I "$RUN/pins.py" installed "$PINS/agents" "$A/npm" "$CPU" # before anything uses it
+(cd "$A/npm" && retry npm audit signatures --omit=dev)
 one() { [[ $# = 1 && -x "$1" ]] || { echo "expected one program: $*" >&2; exit 1; }; echo "$1"; }
 m="$A/npm/node_modules"
 mapfile -t codex < <(find "$m" -path "*/vendor/$CPU-*/bin/codex" -type f)

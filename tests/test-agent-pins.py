@@ -171,7 +171,34 @@ class AgentPins(unittest.TestCase):
             "no version": {"node_modules/fresh": {k: v for k, v in fresh.items() if k != "version"}},
             "a folder outside": {"node_modules/../fresh": fresh}, "a workspace": {"fresh": fresh}, "a hidden folder": {"node_modules/.bin": fresh},
             "a word that nobody knows": {"node_modules/fresh": fresh | {"from": "https://example.org"}},
+            "under npm's own folder name": {"node_modules/fresh/node_modules/node_modules": fresh}, "no text as a version": {"node_modules/fresh": fresh | {"version": 1}},
+            "no text as an address": {"node_modules/fresh": fresh | {"resolved": None}}, "no text as a checksum": {"node_modules/fresh": fresh | {"integrity": ["sha512-"]}},
         }
+        # One package can name another one by an address, and npm follows that, whatever the other one's own entry says.
+        elsewhere = ("http://127.0.0.1:8000/x.tgz", "https://registry.npmjs.org/fresh/-/fresh-1.0.0.tgz", "git+https://example.org/x.git", "github:somebody/fresh", "somebody/fresh",
+                     "file:x.tgz", "x.tgz", "1.0.0-x.tgz", "1.0.0-x.TAR.GZ", ".", "..", "../fresh", "~/fresh", "/fresh", "npm:fresh@1.0.0", "npm:@openai/codex@" + good["version"],
+                     "workspace:*", "latest", "next", "", " ", "1.0.0 latest", "^1.0.0 || latest", "^1.0.0\nlatest", "1.0.0 -", "- 1.0.0", "^", "\u0661.0.0", None, 1, ["1.0.0"], {"1": "1"}, True)
+        for field in ("dependencies", "optionalDependencies", "peerDependencies"):
+            for spec in elsewhere:
+                cases[f"{field}: {spec!r}"] = {"node_modules/fresh": fresh | {field: {"ws": spec}}}
+            for name in ("../ws", "a/b", "@a/b/c", ".bin", "", "@a", "node_modules", "ws@1", "http://example.org"):
+                cases[f"{field} of {name!r}"] = {"node_modules/fresh": fresh | {field: {name: "1.0.0"}}}
+            cases[f"{field}: a list"] = {"node_modules/fresh": fresh | {field: ["ws"]}}
+        six = good["optionalDependencies"]
+        for why, change in {"one platform for another": {"@openai/codex-linux-x64": six["@openai/codex-linux-arm64"]}, "another version": {"@openai/codex-linux-x64": "npm:@openai/codex@0.1.0-linux-x64"},
+                            "another package": {"@openai/codex-linux-x64": f"npm:fresh@{good['version']}-linux-x64"}, "under a seventh name": {"codex": six["@openai/codex-linux-x64"]}}.items():
+            cases[f"Codex's platforms: {why}"] = {codex: good | {"optionalDependencies": six | change}}
+        cases["Codex's platforms, but not as optional ones"] = {codex: good | {"dependencies": six}}
+        cases["Codex's platforms, from another package"] = {"node_modules/fresh": fresh | {"optionalDependencies": six}}
+        for field, values in {
+            "bin": ("x.js", {"x": "../x.js"}, {"x": "/bin/sh"}, {"x": "a/../../x.js"}, {"../x": "x.js"}, {"a/x": "x.js"}, {"x": ""}, {"x": None}, {"x": "a\nb"}, {"gemini": "x.js"}, {"codex": "x.js"}),
+            "peerDependenciesMeta": ({"ws": {"optional": False}}, {"ws": {"optional": 1}}, {"ws": {"optional": True, "from": "x"}}, {"../ws": {"optional": True}}, True),
+            "hasInstallScript": (False, "true", 1, None), "optional": (False, "true", 1), "peer": (False, 1), "os": ("linux", [], ["a b"], [None]), "cpu": ("x64", ["../x"]),
+            "libc": ("glibc", [""]), "engines": (["node"], {"node": "1\n::x"}, {"node": 1}), "license": (["MIT"], {"type": "MIT"}, "MIT\nx", None),
+            "funding": (1, {"url": "a\x1b[0m"}, [None]), "deprecated": (True, "a\n::error::b"),
+        }.items():
+            for value in values:
+                cases[f"{field}: {value!r}"] = {"node_modules/fresh": fresh | {field: value}}
         for change in ({"resolved": good["resolved"].replace("codex/-/codex", "kodex/-/kodex")}, {"resolved": good["resolved"].replace("registry.npmjs.org", "example.org")},
                        {"version": "0.1.0"}, {"integrity": "sha1-" + "A" * 27 + "="}, {"integrity": ""}, {"resolved": "git+https://github.com/openai/codex.git"}):
             cases[str(change)] = {codex: good | change}
@@ -185,10 +212,73 @@ class AgentPins(unittest.TestCase):
             for more in ({"workspaces": ["fresh"]}, {"bundleDependencies": True}, {"overrides": {"fresh": "https://example.org/fresh.tgz"}}):
                 refused(package=asked | more)
             refused(package=asked | {"dependencies": asked["dependencies"] | {"fresh": "1.0.0"}})
+            for spec in ("^1.0.0", "latest", "https://example.org/x.tgz", "npm:fresh@1.0.0", "x.tgz", None):
+                for change in ({"@openai/codex": spec}, {"fresh": spec}):
+                    both = asked["dependencies"] | change
+                    refused(whole | {"packages": packages | {"": packages[""] | {"dependencies": both}}}, asked | {"dependencies": both})
+            refused(whole | {"packages": {p: e for p, e in packages.items() if p != codex}} | {"name": "x"}, asked | {"private": False, "overrides": {}})
         # The plain package itself is fine, also inside another one's folder.
         (self.tmp / "package.json").write_text(json.dumps(asked))
         (self.tmp / "package-lock.json").write_text(json.dumps(whole | {"packages": packages | {"node_modules/fresh": fresh, f"{codex}/node_modules/fresh": fresh}}))
         pins.lock(self.tmp)
+        fine = {"dependencies": {"ws": "^1.2.3", "@a/b": ">=3.25.0 <4 || ^4.0.0-beta.1 || 5.x", "c": "*", "d": "1.0.0 - 2", "e": "~1", "f": ">= 14.13", "g": "v1.0.0"}, "bin": {"x": "./bin/x.js", "y": "y"},
+                "funding": [{"type": "x", "url": "https://example.org"}], "os": ["!win32"], "peerDependenciesMeta": {"ws": {"optional": True}}, "optional": True, "peer": True, "hasInstallScript": True}
+        (self.tmp / "package-lock.json").write_text(json.dumps(whole | {"packages": packages | {"node_modules/fresh": fresh | fine}}))
+        pins.lock(self.tmp)
+
+    def test_what_npm_installed(self):
+        """npm's own list and the folders, against our lock file. With a real npm: test-npm-install.py"""
+        whole = json.loads((PINS / "package-lock.json").read_text())
+        (self.tmp / "package-lock.json").write_text(json.dumps(whole))
+        packages = {p: e for p, e in whole["packages"].items() if p and not ("os" in e and (e["os"], e["cpu"]) != (["linux"], ["x64"]))}
+        here = self.tmp / "npm"
+        def put(path, name, version):
+            (here / path).mkdir(parents=True, exist_ok=True)
+            (here / path / "package.json").write_text(json.dumps({"name": name, "version": version}))
+        def listed(entries):
+            (here / "node_modules/.package-lock.json").write_text(json.dumps({"packages": entries}))
+        for path, entry in packages.items():
+            put(path, entry.get("name") or path.rpartition("node_modules/")[2], entry["version"])
+        (here / "node_modules/.bin").mkdir()
+        for program, package in pins.NPM.items():
+            (here / "node_modules" / package / "x.js").touch()
+            (here / "node_modules/.bin" / program).symlink_to(f"../{package}/x.js")
+        listed(packages)
+        self.assertEqual(pins.installed(self.tmp, here, "x86_64"), len(packages))
+        def refused(says, processor="x86_64"):
+            with self.assertRaisesRegex(SystemExit, says):
+                pins.installed(self.tmp, here, processor)
+        refused("codex-linux-arm64 is missing", "aarch64")
+        ws = packages["node_modules/ws"]
+        for change in ({"version": "9.9.9"}, {"resolved": "http://127.0.0.1/x.tgz"}, {"integrity": "sha512-x"}, {"inBundle": True}, {"bin": {"x": "x"}}):
+            listed(packages | {"node_modules/ws": ws | change})
+            refused("node_modules/ws is ")
+        listed(packages | {"node_modules/fresh": ws})
+        refused("fresh is not in our lock file")
+        listed({p: e for p, e in packages.items() if p != "node_modules/ws"})
+        refused("ws is missing")
+        listed(packages)
+        put("node_modules/fresh", "fresh", "1.0.0")
+        refused("the folder node_modules/fresh is nowhere in the list")
+        shutil.rmtree(here / "node_modules/fresh")
+        put("node_modules/ws/node_modules/@a/fresh", "@a/fresh", "1.0.0")
+        refused("the folder node_modules/ws/node_modules/@a/fresh is nowhere")
+        shutil.rmtree(here / "node_modules/ws/node_modules")
+        put("node_modules/ws", "ws", "9.9.9")
+        refused("ws holds ws 9.9.9")
+        put("node_modules/ws", "ws", ws["version"])
+        (here / "node_modules/ws").rename(here / "elsewhere")
+        refused("the folder node_modules/ws is missing")
+        (here / "node_modules/ws").symlink_to(here / "elsewhere")
+        refused("node_modules/ws holds")
+        (here / "node_modules/ws").unlink()
+        (here / "elsewhere").rename(here / "node_modules/ws")
+        (here / "node_modules/.bin/gemini").unlink()
+        (here / "node_modules/.bin/gemini").symlink_to("../ws/package.json")
+        refused("bin/gemini leads out of")
+        text = (STAGE / "install.sh").read_text()
+        order = [text.index(x) for x in ('pins.py" signed', "npm ci", 'pins.py" installed "$PINS/agents" "$A/npm" "$CPU"', "npm audit signatures --omit", "/usr/local/bin/codex")]
+        self.assertEqual(order, sorted(order))
 
     def test_npms_signatures(self):
         """On the name, the version and the checksum that our own files have, with the key in pins.py."""
@@ -212,6 +302,18 @@ class AgentPins(unittest.TestCase):
         (here / "package-lock.json").write_text(json.dumps(lock | {"packages": lock["packages"] | {"node_modules/ws": entry | {"integrity": "sha512-" + "A" * 86 + "=="}}}))
         with self.assertRaisesRegex(SystemExit, "npm did not sign ws@"):
             pins.signed(here)
+        # One version in two folders, with two checksums: whichever comes last, and also where it is agent-browser's.
+        other = "sha512-" + "A" * 86 + "=="
+        browser = {"version": REAL["agent-browser"]["version"], "integrity": other, "resolved": REAL["agent-browser"]["x86_64"]["url"]}
+        packages = lock["packages"]
+        for more in ({"node_modules/marked/node_modules/ws": entry | {"integrity": other}}, {"node_modules/agent-browser": browser}):
+            for both in (packages | more, {"": packages[""]} | more | packages):
+                (here / "package-lock.json").write_text(json.dumps(lock | {"packages": both}))
+                with self.assertRaisesRegex(SystemExit, "has two different checksums"):
+                    pins.signed(here)
+        # The same one twice is fine.
+        (here / "package-lock.json").write_text(json.dumps(lock | {"packages": packages | {"node_modules/marked/node_modules/ws": entry}}))
+        self.assertEqual(pins.signed(here), len(npm))
         shutil.copy(PINS / "package-lock.json", here)
         # An older version's file with its right checksum and statement is not this version's. (goose's file names have no version: there
         # cosign asks for the version's tag, see test_the_makers_statements.)
