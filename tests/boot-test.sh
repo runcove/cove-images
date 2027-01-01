@@ -75,11 +75,12 @@ want "resolvers of a VM that is given none" "1.1.1.1 1.0.0.1 " "$(awk '$1 == "na
 want "the file cove's container builds need" "root:root 644" "$(stat -c '%U:%G %a' /etc/ssh/sshd_config.d/00-cove-hardening.conf)"
 if [ $ssh = ssh ]; then
     want "/etc/shadow" root:shadow "$(stat -c %U:%G /etc/shadow)"
-    # The image brings them compiled. One that AppArmor takes for older than its source is compiled anew and written there.
+    # The image brings them compiled. One that AppArmor takes for older than its source is compiled anew and written there,
+    # with its source's time: when the file itself was changed tells it.
     compiled="$(find /var/cache/apparmor -type f ! -name .features | wc -l)"
     want "AppArmor" active "$(systemctl is-active apparmor.service)"
     want "AppArmor's compiled profiles, all loaded" yes "$([ "$compiled" -gt 0 ] && [ "$(wc -l < /sys/kernel/security/apparmor/profiles)" -ge "$compiled" ] && echo yes || echo no)"
-    want "AppArmor profiles compiled anew at the start" "" "$(find /var/cache/apparmor -type f -newermt "$(uptime -s)" | tr '\n' ' ')"
+    want "AppArmor profiles compiled anew at the start" "" "$(find /var/cache/apparmor -type f -newerct "$(uptime -s)" | tr '\n' ' ')"
 else
     want "/etc/shadow" "root:root 0" "$(stat -c '%U:%G %a' /etc/shadow)"
     want "SELinux" Enforcing "$(getenforce)"
