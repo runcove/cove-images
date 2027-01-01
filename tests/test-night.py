@@ -427,6 +427,17 @@ class Night(unittest.TestCase):
         self.assertEqual(lines[1], "::error title=packages not renewed::the packages of rpm-1 stays at the list it had, not renewed: RuntimeError: no network")
         self.assertRegex(lines[2], "^::warning title=held::t0 ")
 
+    def test_a_loaded_image_whose_small_one_has_no_list_is_an_error(self):
+        """The whole command: the bases' file names only the images whose small one has its versions file in the registry."""
+        bases, said = self.root.parent / "bases", io.StringIO()
+        bases.write_text("")
+        words = ["versions.py", "large", "--work", str(self.root.parent / "work"), "--out", str(self.out), "--bases", str(bases)]
+        with mock.patch.object(versions.sys, "argv", words), mock.patch.object(versions, "tools"), mock.patch.object(bundle, "still_there", lambda _folders: []), \
+                mock.patch.dict(versions.os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+            versions.main()
+        self.assertEqual(said.getvalue(), "::error title=packages not renewed::the packages of deb-2 stays at the list it had, not renewed: "
+                                          "its small image's versions file is not in the registry\n")
+
     def test_the_loaded_list_needs_no_more_rights(self):
         """One of rpm's plugins asks for a namespace, which the night's container may not have: then there would be no list."""
         text = (ROOT / "shared/large/lock-rpm.sh").read_text()
