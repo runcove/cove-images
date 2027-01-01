@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""labels.py <disk.raw> <tree>: give every file on the disk its SELinux label, by the image's own policy, and read all of them back.
+"""labels.py <disk.raw> <tree> | --none <disk.raw>: give every file on the disk its SELinux label, by the image's own policy, and read all of them back.
 
 For a system that has SELinux. seal.sh runs it last, as root of a user namespace: such a root can't write a label into a
 file system that is mounted, so debugfs writes them into the finished disk. The tree is where the disk was made from; its own
 matchpathcon says each label.
+
+--none is for a system without SELinux: it takes away the labels that a build machine with SELinux left on the disk. In the tree nobody can,
+because that machine's kernel shows its own label for every file and refuses to remove it.
 """
 import collections
 import importlib.util
@@ -61,9 +64,37 @@ def read(fs, inodes):
     return found
 
 
+def labelled(fs, inodes):
+    """The inodes that have a label, whatever it says."""
+    script = "".join(f"ea_list <{i}>\n" for i in inodes).encode()
+    out = subprocess.run(["debugfs", "-f", "-", fs], input=script, capture_output=True, check=True).stdout.decode(errors="replace")
+    found, answered, asked = [], 0, None
+    for line in out.splitlines():
+        if question := re.fullmatch(r"debugfs: +ea_list <(\d+)>", line):
+            asked, answered = int(question[1]), answered + 1
+        elif re.match(r"\s*security\.selinux \(\d+\)", line):
+            found.append(asked)
+    if answered != len(inodes):
+        sys.exit(f"labels: {answered} answers for {len(inodes)} files")
+    return found
+
+
+def none(path):
+    disk = image_check.Disk(path)
+    inodes = sorted({2} | {inode for _, inode, _ in disk.walk()})
+    if have := labelled(disk.fs, inodes):
+        script = "".join(f"ea_rm <{i}> security.selinux\n" for i in have).encode()
+        subprocess.run(["debugfs", "-w", "-f", "-", disk.fs], input=script, capture_output=True, check=True)
+        if left := labelled(disk.fs, have):
+            sys.exit(f"labels: {len(left)} files still have a label, such as inode {left[0]}")
+    print(f"labels: taken from {len(have)} of {len(inodes)} files")
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
+    if sys.argv[1] == "--none":
+        return none(sys.argv[2])
     disk, tree = image_check.Disk(sys.argv[1]), os.path.realpath(sys.argv[2])
     paths, inode_of, seen = collections.defaultdict(list), {"/": 2}, {2}
     paths["dir"].append("/")

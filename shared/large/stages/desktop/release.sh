@@ -12,7 +12,7 @@
 # DESKTOP_DOC is for the test only: a folder it may write to.
 target="${SYSTEM,,}-$OS_VERSION" doc="${DESKTOP_DOC:-/usr/share/doc/cove-desktop}"
 for program in voxl xvfb; do
-    name="$program-$target-amd64" file="$tmp/$program.tar.gz"
+    name="$program-$target-$AMD64" file="$tmp/$program.tar.gz"
     sum="$(awk -v n="$name.tar.gz" '$2 == n { print $1 }' <<< "$SHA256SUMS")"
     [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "release.env has no checksum for $name" >&2; exit 1; }
     if [[ -e "$RUN/release/$name.tar.gz" ]]; then

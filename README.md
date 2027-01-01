@@ -177,6 +177,9 @@ has each one's maker, address, check and terms.
 does so under [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance), with an account or key of their own. These
 images are cove's; Anthropic did not make them and does not endorse them.
 
+It doesn't update itself. In a VM that you keep, `sudo first-call --renew claude` fetches Anthropic's current stable version for every
+user. [More about that](shared/large/AGENTS-AND-BROWSERS.md#in-the-image).
+
 ### Not there at all
 
 - **Aider:** its newest release (0.86.2, February 2026) pins Python libraries with known weaknesses. It comes back once a
@@ -195,7 +198,8 @@ Everything else is scanned, and a serious weakness that has a repair stops the b
 
 ### How they are built
 
-`shared/large/fetch-base.sh` fetches the published small image and checks its signature. `shared/large/layer.sh` puts the stages in
+`shared/large/fetch-base.sh` fetches the published small image and checks its signature. For an image of your own on
+top of a loaded one, `BASE_WORKFLOW=publish-large.yml` in its `image.env` names the workflow that signs those. `shared/large/layer.sh` puts the stages in
 `shared/large/stages/` on top, in a container and without root (for Fedora with the packages that `fedora-44-loaded/packages.lock` names;
 `shared/large/lock-rpm.sh` renews it), and `shared/large/pack.sh` packs the result.
 [build-large.yml](.github/workflows/build-large.yml) has the exact commands. Every download has its version and checksum in
@@ -242,6 +246,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
 | `licences/sources.py` | downloads the source package of every package in an image, checked against the archive's signature; `licences/rpm-sources.py` does it for Fedora and Rocky |
 | `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
+| `shared/night/` | works out a night's versions, says what a night may change, and lets exceptions for weaknesses end on their day. Its README says what doesn't move at night and how a bad night is taken back |
 | `.github/changed.sh` | says which images a change is for; only those are built |
 | `tests/` | the start test (`boot-test.sh`), and tests of the scripts |
 
@@ -287,6 +292,10 @@ only for that: cove can't start VMs on ARM servers yet. What differs is in `shar
 (hvc0) and the pins of what comes from outside the distribution's archive. Fedora's and Rocky's packages for arm64 are in a list of
 their own, `packages.arm64.lock` (`shared/rpm/lock.sh <image> --arm64` renews it). The kernel is the distribution's, unpacked, as a
 Mac starts nothing else. Debian 12's has the console's driver as a module, so its initrd brings that along.
+
+The loaded images are prepared for it, and none is built yet: that needs a published slim image with an arm64 half, and arm64
+files of the desktop's viewer. What their stages fetch for arm64 stands in `shared/large/pins/arm64/`,
+`shared/large/pins/agents/arm64/` and `shared/large/stages/agents/first-call/arm64/`, in the same versions as for x86-64.
 
 **Its start test is emulated.** GitHub's ARM machines may offer no virtualization, so the image is started on a processor that
 qemu imitates, on Linux. The log says so, and says it too if the machine had the real one. No build starts the image on a Mac.

@@ -3,6 +3,9 @@
 # and seals the tree <lower> (an overlay's lowerdir list, in the folder given first) in one more
 # overlay, so the kept folders stay as the playbooks left them, and writes <run>/disk/golden.raw.
 # Arguments: see the call in layer.sh.
+# With "plain" as <lower>, the folder given first is itself the tree: nothing is mounted, and the tree is changed.
+# seal-folder.sh calls it like that, for a build that may not mount anything. "plain-no-devices" is the same without
+# making device files.
 set -euo pipefail
 cd "$1"; shift
 lower="$1" run="$2" disk="$3" base="$4" shared="$5" image="$6"
@@ -12,11 +15,32 @@ refuse() { echo "seal: refused: $*" >&2; exit 1; }
 # shellcheck source=/dev/null
 . "$image/image.env"
 FAMILY="${FAMILY:-debian}"
-mkdir -p "$run/upper" "$run/ovl" "$R"
-LIBMOUNT_FORCE_MOUNT2=always mount -t overlay overlay -o "userxattr,volatile,lowerdir=$lower,upperdir=$run/upper,workdir=$run/ovl" "$R"
-mount --rbind /dev "$R/dev"; mount -t proc proc "$R/proc"
-# sshd wants its folder in /run before it tells its settings, which the seal reads.
-mount -t tmpfs -o mode=755 tmpfs "$R/run"; mkdir -m 755 "$R/run/sshd"
+made=()
+unmake() { [[ "${#made[@]}" -eq 0 ]] || rm -rf "${made[@]}"; made=(); }
+if [[ "$lower" == plain* ]]; then
+    R="$PWD"; trap unmake EXIT
+    # The programs of the image that the seal calls need these four. Everything made here goes again below.
+    [[ -d "$R/dev" && -d "$R/run" ]] || refuse "$R has no /dev or /run"
+    for d in "null 1 3" "zero 1 5" "random 1 8" "urandom 1 9"; do
+        read -r name major minor <<< "$d"
+        [[ ! -e "$R/dev/$name" ]] || continue
+        if [[ "$lower" == plain-no-devices ]]; then
+            # An empty file takes what they write to /dev/null. Without the others OpenSSL asks the kernel for random bytes.
+            [[ "$name" != null ]] || { made+=("$R/dev/null"); install -m 666 /dev/null "$R/dev/null"; }
+            continue
+        fi
+        mknod -m 666 "$R/dev/$name" c "$major" "$minor" || refuse "this container may not make device files (it needs CAP_MKNOD, or --no-devices)"
+        made+=("$R/dev/$name")
+    done
+    for d in sshd layer-seal; do [[ ! -e "$R/run/$d" ]] || refuse "/run/$d is in the tree already"; done
+    mkdir -m 755 "$R/run/sshd"; made+=("$R/run/sshd" "$R/run/layer-seal")
+else
+    mkdir -p "$run/upper" "$run/ovl" "$R"
+    LIBMOUNT_FORCE_MOUNT2=always mount -t overlay overlay -o "userxattr,volatile,lowerdir=$lower,upperdir=$run/upper,workdir=$run/ovl" "$R"
+    mount --rbind /dev "$R/dev"; mount -t proc proc "$R/proc"
+    # sshd wants its folder in /run before it tells its settings, which the seal reads.
+    mount -t tmpfs -o mode=755 tmpfs "$R/run"; mkdir -m 755 "$R/run/sshd"
+fi
 
 # What starting the tree in a container and installing packages left behind.
 rm -f "$R"/etc/ssh/ssh_host_*
@@ -62,7 +86,7 @@ COVE_BOX_ROOT="$R" COVE_SEAL_TEST=1 APT_HOSTS="${APT_HOSTS:?}" sh "$shared/seal/
 # The same two files as ../mkosi.finalize puts into the base last.
 last_files=(etc/resolv.conf etc/ssh/sshd_config.d/00-cove-hardening.conf)
 for f in "${last_files[@]}"; do install -D -m 0644 "$shared/last/$f" "$R/$f"; done
-umount "$R/proc" "$R/run"; umount -l "$R/dev"
+if [[ "$lower" == plain* ]]; then unmake; else umount "$R/proc" "$R/run"; umount -l "$R/dev"; fi
 # The start tests look here for systemd's version. pack.sh writes the whole record in its place.
 python3 -I - "$R/usr/share/doc/cove-box/packages.tsv" > "$run/disk/sources.json" <<'P'
 import csv, json, sys
@@ -92,8 +116,12 @@ if [[ "$FAMILY" == redhat ]]; then
     grep -qx 'SELINUX=enforcing' "$R/etc/selinux/config" || refuse "SELinux is not enforcing in this image"
     python3 -I "$shared/large/labels.py" "$new" "$R"
     part "write SELinux's labels"
-    e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the file system has errors after the labels" >&2; exit 1; }
+else
+    # On a machine with SELinux mke2fs copies that machine's labels, which mean nothing in an image without it.
+    python3 -I "$shared/large/labels.py" --none "$new"
+    part "take the build machine's labels away"
 fi
+e2fsck -fn "$new?offset=$start" >/dev/null || { echo "seal: the file system has errors after the labels" >&2; exit 1; }
 for f in "${last_files[@]}"; do
     debugfs -R "cat /$f" "$new?offset=$start" 2>/dev/null | cmp -s - "$shared/last/$f" || refuse "/$f on the disk is not shared/last/$f"
 done

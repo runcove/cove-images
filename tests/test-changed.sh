@@ -7,10 +7,11 @@ bad=0 A='["a"]' B='["b"]' BOTH='["a","b"]' NONE='[]'
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 git init -q -b main "$T/r"; cd "$T/r"
-mkdir -p .github/workflows a b shared licences/a licences/b tests
+mkdir -p .github/workflows a b shared/night licences/a licences/b tests
 cp "$script" .github/
 for f in a/image.env b/image.env b/conf shared/build.sh README.md LICENSE licences/{a,b}/{packages,built-in-sources}.tsv licences/list.py \
     tests/{boot-test,other}.sh .github/workflows/{build,publish}.yml .grype.yaml; do echo "$f" > "$f"; done
+printf '# image\tlabel\treason\n' > shared/night/taken-back.tsv
 commit() { git add -A; git commit -qm x; }
 commit; start="$(git rev-parse HEAD)"
 want() { # <what> <expected> <changed.sh's arguments>...
@@ -74,8 +75,15 @@ cat > "$T/bin/curl" <<'C'
 url="${*: -1}"
 case "$url" in
     *scope=repository:own/cove-a:pull) echo '{"token": "t"}' ;;
-    *own/cove-a/tags/list*) echo "$TAGS" ;;
+    *own/cove-a/tags/list*)
+        while [ $# -gt 1 ]; do [ "$1" != -D ] || headers="$2"; shift; done
+        # A list in two parts, as the registry gives a long one: the newest label is in the second.
+        case "$url" in
+            *last=*) echo '{"tags": ["2026-02-01.10"]}'; : > "$headers" ;;
+            *) echo "$TAGS"; printf 'HTTP/2 200\r\n%s\r\n' "${LINK:-x: y}" > "$headers" ;;
+        esac ;;
     *own/cove-a/manifests/2026-02-01.10) echo "{\"annotations\": {\"org.opencontainers.image.revision\": \"$NEW\"}}" ;;
+    *own/cove-a/manifests/2026-02-01.9) echo "{\"annotations\": {\"org.opencontainers.image.revision\": \"$OLDER\"}}" ;;
     *) echo "curl: 403 $url" >&2; exit 22 ;;
 esac
 C
@@ -84,6 +92,10 @@ export NEW="$start" TAGS='{"tags": ["2026-02-01.10", "2026-02-01.9", "2026-02-01
 want "a is published and the same, b isn't there" "$B" --published Own
 echo new >> a/image.env; commit; echo new >> README.md; commit
 want "a changed before the last push" "$BOTH" --published own
+NEW="$(git rev-parse HEAD)" TAGS='{"tags": ["2026-01-31"]}' LINK='link: </v2/own/cove-a/tags/list?last=x&n=1000>; rel="next"' want "the newest label is on the next page" "$B" --published own
+printf 'a\t2026-02-01.10\twhy\nb\t2026-02-01.9\twhy\n' >> shared/night/taken-back.tsv
+NEW="$(git rev-parse HEAD)" OLDER="$start" want "a's newest image was taken back: the one before counts" "$BOTH" --published own
+git checkout -q shared/night/taken-back.tsv
 NEW="$(git rev-parse HEAD)" want "a is published again" "$B" --published own
 TAGS='{"tags": ["sha256-ff"]}' want "a has no date label" "$BOTH" --published own
 TAGS='no JSON' want "the list is not readable" "$BOTH" --published own

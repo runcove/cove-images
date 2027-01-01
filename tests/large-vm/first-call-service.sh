@@ -38,7 +38,7 @@ if grep -h ^user "$S"/said.chrome* "$S/said.firefox" | grep -v "namespaces yes";
 # The limit still holds for a program in a place that a user can write to.
 if [[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2> /dev/null)" = 1 ]]; then
     install -d -o beforehand /home/beforehand/chrome-linux64
-    runuser -u beforehand -- cp /opt/cove/first-call/chromium/*/chrome-linux64/chrome /home/beforehand/chrome-linux64/chrome
+    runuser -u beforehand -- cp /opt/cove/first-call/chromium/*/chrome-linux*/chrome /home/beforehand/chrome-linux64/chrome
     rm -f "$S/said.chrome"; runuser -l beforehand -c "chrome-linux64/chrome once"
     grep -q "namespaces no" "$S/said.chrome" || fail "a user's own program has user namespaces"
 fi

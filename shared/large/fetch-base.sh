@@ -3,7 +3,9 @@
 # is built on (BASE and BASE_DIGEST in its image.env) from ghcr.io, without a login. Every part is
 # checked against the digest of the index, and the index's signature before anything else: it must
 # come from this repository's publishing workflow (pins/cosign.env). It writes golden.raw, vmlinuz,
-# initrd.img and boot_cmdline. Needs curl, jq and zstd.
+# initrd.img and boot_cmdline, of the variant for the processor type it runs on. Needs curl, jq and zstd.
+# The slim images are signed by publish.yml, and the loaded ones by publish-large.yml: to build on one of those, image.env
+# says BASE_WORKFLOW=publish-large.yml. There is no third value.
 set -euo pipefail
 shopt -s inherit_errexit
 die() { echo "fetch-base: ERROR: $*" >&2; exit 1; }
@@ -11,8 +13,20 @@ die() { echo "fetch-base: ERROR: $*" >&2; exit 1; }
 . "${1:?usage: fetch-base.sh <image folder> <new folder>}/image.env"
 # shellcheck source=/dev/null
 . "$(dirname "$0")/pins/cosign.env"
+case "${COVE_MACHINE:-$(uname -m)}" in
+    x86_64) arch=amd64 ;;
+    aarch64)
+        arch=arm64
+        # shellcheck source=/dev/null
+        . "$(dirname "$0")/pins/arm64/cosign.env" ;;
+    *) die "x86_64 and aarch64 only" ;;
+esac
 out="${2:?usage: fetch-base.sh <image folder> <new folder>}"
 [[ "${BASE:-}" =~ ^[a-z0-9.-]+$ && "${BASE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "image.env needs BASE and BASE_DIGEST"
+case "${BASE_WORKFLOW:=publish.yml}" in
+    publish.yml | publish-large.yml) SIGNER="${SIGNER/"/publish.yml@"/"/$BASE_WORKFLOW@"}" ;;
+    *) die "BASE_WORKFLOW is publish.yml or publish-large.yml, not $BASE_WORKFLOW" ;;
+esac
 mkdir -p "$out"; [[ -z "$(ls -A "$out")" ]] || die "$out is not empty"
 name="${BASE_OWNER:-runcove}/cove-$BASE"
 ask() { curl -fsSL --proto '=https' --retry 3 "$@"; }
@@ -28,7 +42,7 @@ signed() { # <types>
     DOCKER_CONFIG="$T/docker" "$T/cosign" verify --certificate-oidc-issuer "$SIGNER_ISSUER" --certificate-identity "$SIGNER" \
         -a name="cove-$BASE" -a arch="$1" "ghcr.io/$name@$BASE_DIGEST" > "$T/signature" 2> "$T/log"
 }
-signed amd64 || signed amd64+arm64 \
+{ [[ "$arch" == amd64 ]] && signed amd64; } || signed amd64+arm64 \
     || { tail -5 "$T/log" >&2; die "$name@$BASE_DIGEST has no signature of $SIGNER"; }
 token="$(ask --max-time 60 "https://ghcr.io/token?scope=repository:$name:pull" | jq -er .token)" || die "no anonymous token for $name"
 part() { # <manifests | blobs> <digest> <file>
@@ -37,8 +51,8 @@ part() { # <manifests | blobs> <digest> <file>
     echo "${2#sha256:}  $3" | sha256sum -c --quiet - || die "$2 of $name is not what its digest says"
 }
 part manifests "$BASE_DIGEST" "$out/index.json"
-manifest="$(jq -er '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | if length == 1 then .[0].digest else error("not one") end' "$out/index.json")" \
-    || die "$name has not exactly one amd64 variant"
+manifest="$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] | if length == 1 then .[0].digest else error("not one") end' "$out/index.json")" \
+    || die "$name has not exactly one $arch variant"
 part manifests "$manifest" "$out/manifest.json"
 part blobs "$(jq -er .config.digest "$out/manifest.json")" "$out/config.json"
 layer() { jq -er --arg t "application/vnd.cove.$1" '[.layers[] | select(.mediaType == $t)] | if length == 1 then .[0].digest else error("not one") end' "$out/manifest.json"; }

@@ -1,7 +1,8 @@
 #!/bin/bash
 # scan-kernel.sh <grype> <tree>: look up the kernel of an unpacked Debian image in Debian's own data.
 # Debian signs its kernel in a package of its own (source linux-signed-amd64), which grype doesn't match with what Debian
-# publishes for `linux`. Both have the same version. Ubuntu's kernel is found by its package linux-modules-<version>.
+# publishes for `linux`. Both have the same version. Ubuntu's kernel is found by its package linux-modules-<version>, in the
+# image's own scan; here only the question whether grype knows Ubuntu's repairs at all, asked with an openssl that is far too old.
 # Fedora's and Rocky's packages, the kernel among them, are in the image's own scan. Nothing found there is normal for new packages, so here
 # only one question: does grype know their repairs at all? It must, for a kernel that is far too old.
 # Stops at a high or critical finding that has a fix, and when no kernel is found.
@@ -11,7 +12,11 @@ field() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$tree/etc/os-relea
 os="$(field ID) $(field VERSION_ID)"
 case "${os% *}" in
     debian) ;;
-    ubuntu) echo "scan-kernel: ubuntu: the kernel is in the image's own scan"; exit 0 ;;
+    ubuntu)
+        old="$("$grype" "pkg:deb/ubuntu/openssl@1.0-1?arch=amd64&distro=${os/ /-}" -q -o json < /dev/null)"
+        known="$(jq '[.matches[] | select(.vulnerability.fix.state == "fixed")] | length' <<< "$old")"
+        [ "$known" -gt 0 ] || { echo "scan-kernel: no repairs known of $os, so the image's own scan is blind" >&2; exit 1; }
+        echo "scan-kernel: ubuntu: $known repairs of an old openssl known; the kernel is in the image's own scan"; exit 0 ;;
     fedora | rocky)
         old="$("$grype" "pkg:rpm/${os% *}/kernel-core@1.0-1?arch=x86_64&distro=${os/ /-}&upstream=kernel-1.0-1.src.rpm" -q -o json < /dev/null)"
         known="$(jq '.matches | length' <<< "$old")"

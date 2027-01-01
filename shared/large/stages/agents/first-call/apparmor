@@ -4,12 +4,12 @@
 abi <abi/5.0>,
 include <tunables/global>
 
-profile cove-chromium /opt/cove/first-call/chromium/*/chrome-linux64/chrome flags=(unconfined) {
+profile cove-chromium /opt/cove/first-call/chromium/*/chrome-linux{64,-arm64}/chrome flags=(unconfined) {
   userns,
   @{exec_path} mr,
 }
 
-profile cove-chrome-headless-shell /opt/cove/first-call/chromium-headless-shell/*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+profile cove-chrome-headless-shell /opt/cove/first-call/chromium-headless-shell/*/chrome-headless-shell-linux{64,-arm64}/chrome-headless-shell flags=(unconfined) {
   userns,
   @{exec_path} mr,
 }

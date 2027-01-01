@@ -1,10 +1,11 @@
 #!/bin/bash
 # To be read by the checks of the first-call programs. stand_ins <name...>: a server on this machine has a small
-# script in each program's place, which says how it was started and stays. While the file $S/wait is there, the
-# server lets everybody wait. stand_ins_off puts everything back, also the program that the image has in that place.
+# script in each program's place, which names its version when asked, and else says how it was started and stays. While
+# the file $S/wait is there, the server lets everybody wait. stand_ins_off puts everything back, also the program that
+# the image has in that place.
 S=/run/stand-ins F=/usr/local/libexec/cove/first-call; PINS=$F/pins
 stand_ins() {
-    local name PROGRAM
+    local name PROGRAM VERSION
     mkdir -m 755 "$S" "$S/www"; cp -a "$PINS" "$S/pins"; : > "$S/requests"
     # Every user's stand-in writes here.
     chmod 1777 "$S"
@@ -23,10 +24,11 @@ P
     setsid python3 -I "$S/server.py" < /dev/null > /dev/null 2>&1 & server=$!
     for name in "$@"; do
         # shellcheck source=/dev/null
-        PROGRAM="$(. "$PINS/$name.env"; echo "$PROGRAM")"
+        read -r PROGRAM VERSION < <(. "$PINS/$name.env"; echo "$PROGRAM" "$VERSION")
         mkdir -p "$(dirname "$S/tree/$name/$PROGRAM")"
-        cat > "$S/tree/$name/$PROGRAM" <<'P'
-#!/bin/bash
+        # first-call asks some programs for their version before it takes them (TRY).
+        printf '#!/bin/bash\n[[ "$*" != --version ]] || { echo "%s (stand-in)"; exit; }\n' "$VERSION" > "$S/tree/$name/$PROGRAM"
+        cat >> "$S/tree/$name/$PROGRAM" <<'P'
 to="/run/stand-ins/said.$(basename "$0")"
 # A mount in a namespace of its own: what a sandbox needs, and what AppArmor's limit refuses.
 if unshare -Urm mount -t tmpfs none /mnt 2> /dev/null; then ns=yes; else ns=no; fi
