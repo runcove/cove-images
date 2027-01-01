@@ -36,8 +36,6 @@ ROOT = HERE.parent.parent
 STAMP = r"\d{8}T\d{6}Z"
 # An archive that stands still for so many days is told.
 STALE = 5
-# Which tool a line of a settings file belongs to, by the start of its name. The longer one first.
-OWNERS = {"RUSTUP": "rustup", "RUST": "rust", "MISE": "mise", "UV": "uv", "PYTHON": "python", "VAULT": "vault"}
 SIDES = {
     "slim": {"pins": "shared/slim/pins", "arm64": "shared/arm64/pins", "update": "shared/tools/update-pins.py", "libraries": "licences/libraries.py",
              "exceptions": "licences/library-exceptions.tsv", "grype": [".grype.yaml"]},
@@ -68,31 +66,7 @@ def get(url):
 
 # The pins, by tool
 
-def short(name):
-    """mise's name for a tool may name its place too: aqua:XAMPPRocky/tokei."""
-    return name.rpartition("/")[2]
-
-
-def split(file, text):
-    """(what is no tool's, {tool: its part}) of a pins file."""
-    head, parts, tool = "", {}, None
-    for line in text.splitlines(keepends=True):
-        if file == "mise.lock":
-            if m := re.match(r'\[\[tools\."?([^"\]]+)"?\]\]', line):
-                tool = short(m[1])
-        elif file.endswith(".env"):
-            tool = next((t for start, t in OWNERS.items() if line.startswith(f"{start}_")), None)
-        elif file == "licences.tsv":
-            tool = short(line.split("\t")[0])
-        elif file == "keyring.txt": # with all it needs, so one tool
-            tool = "keyring"
-        elif m := re.match(r"([A-Za-z0-9._-]+)==", line):
-            tool = m[1]
-        if tool:
-            parts[tool] = parts.get(tool, "") + line
-        else:
-            head += line
-    return head, parts
+split = bundle.rules.split
 
 
 def read_pins(folder):
@@ -220,12 +194,7 @@ def weaknesses(changed, side, grype, work):
 
 def not_this(what, number_):
     """The reason why no night may take this, from not-these.tsv, or None."""
-    for line in (ROOT / "shared/night/not-these.tsv").read_text().splitlines():
-        if line and not line.startswith("#"):
-            name, which, reason = line.split("\t")
-            if name == what and which in ("*", number_):
-                return f"not-these.tsv: {reason}"
-    return None
+    return next((f"not-these.tsv: {reason}" for name, which, reason in bundle.not_these() if name == what and which in ("*", number_)), None)
 
 
 def refused(tool, old, new, module, found, work):
@@ -544,6 +513,9 @@ def main():
     note = {"label": args.label or now.strftime("%Y-%m-%d"), "epoch": int(now.timestamp()), "commit": bundle.git("rev-parse", "HEAD").decode().strip(),
             "side": args.side, "held": [], "moved": []}
     images = [p.parent for p in sorted(ROOT.glob("*/image.env")) if ("BASE" in settings(p.parent)) == (args.side == "large")]
+    for what, which, reason in bundle.still_there((SIDES[args.side]["pins"], SIDES[args.side]["arm64"])):
+        note["held"].append({"tool": what, "stays": which, "refused": "", "withdrawn": True,
+                             "why": f"main's own pins hold it, and not-these.tsv names it ({reason}). No night can go below main: change main's pins"})
     yesterdays(args.yesterday, args.side)
     if args.bases:
         bases = dict(line.split() for line in args.bases.read_text().splitlines())

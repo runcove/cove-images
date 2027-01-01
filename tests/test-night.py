@@ -353,6 +353,58 @@ class Night(unittest.TestCase):
         self.tools(lock(bat=("1.1.0", B), fzf=("0.76.0", A), tokei=("12.10.0", B)), env("2026.12.14", "2.2.3"), refuse=("bat",))
         self.assertEqual(self.withdrawn, set()) # it stays behind for another reason
 
+    def not_these(self, text):
+        (self.root / "shared/night/not-these.tsv").write_text(f"# what\tversion\treason\n{text}")
+        (self.root / bundle.NOTE).unlink(missing_ok=True) # commit() takes everything
+        self.commit()
+        self.note()
+
+    def test_the_build_looks_at_the_list_too(self):
+        """The job that works the versions out runs the newest programs, so what it says about the list counts for nothing."""
+        pins, downloads, conf, rpms = "shared/slim/pins/mise.lock", "shared/slim/pins/downloads.env", "deb-1/mkosi.conf", "rpm-1/packages.lock"
+        self.not_these("bat\t1.1.0\tbad\nmise\t2026.12.21\tbad\nfzf\t*\twait\ndeb-1\t*\tbad\nrpm-1\t*\tbad\n")
+        files = {n: (self.root / n).read_text() for n in (pins, downloads, conf, rpms)}
+        def take(**changes):
+            note = (self.root / "night.json").read_bytes()
+            self.out.write_bytes(bundle.packed({bundle.NOTE: note, **{n: d.encode() for n, d in changes.items()}}))
+            try:
+                bundle.take(self.out)
+            except SystemExit as e:
+                return str(e)
+            finally:
+                self.git("checkout", "-q", ".")
+            return None
+        for name, text in {pins: lock(bat=("1.1.0", B), fzf=("0.76.0", A), tokei=("12.1.2", A)), downloads: env("2026.12.21", "2.2.3"), conf: files[conf].replace(OLD, NEW),
+                           rpms: files[rpms].replace("1-1", "1-2").replace(A, B)}.items():
+            with self.subTest(name):
+                self.assertNotEqual(text, files[name])
+                self.assertRegex(take(**{name: text}), "not-these.tsv: bad")
+        self.assertRegex(take(**{pins: lock(bat=("1.0.0", A), fzf=("0.77.0", B), tokei=("12.1.2", A))}), "fzf is in not-these.tsv: wait")
+        # Another version of the same tool goes in, and so does the commit's own file.
+        self.assertIsNone(take(**{pins: lock(bat=("1.2.0", B), fzf=("0.76.0", A), tokei=("12.1.3", B)), downloads: env("2026.12.22", "2.2.3")}))
+        self.assertIsNone(take(**files))
+        # Main's own pins have it: nothing is brought in, so the night goes on, and somebody is told.
+        self.not_these("bat\t1.0.0\tbad\ntokei\t1.0.0\tx\n")
+        self.assertIsNone(take(**files))
+        self.assertIsNone(take(**{pins: lock(bat=("1.1.0", B), fzf=("0.76.0", A), tokei=("12.1.2", A))}))
+        self.assertEqual(bundle.still_there(["shared/slim/pins"]), [["bat", "1.0.0", "bad"]])
+        # Last night's file has it: main's pins count.
+        self.not_these("")
+        self.write(pins, "1.0.0", "1.1.0")
+        bundle.pack(self.out)
+        self.git("checkout", "-q", ".")
+        (self.root / "night.json").unlink()
+        self.not_these("bat\t1.1.0\tbad\n")
+        versions.yesterdays(self.out, "slim")
+        self.assertEqual((self.root / pins).read_text(), files[pins])
+
+    def test_a_line_that_would_do_nothing_stops_the_night(self):
+        for line in ("bat\tv1.1.0\tbad", "bat 1.1.0 bad", "bat\t1.1.0", "bat\t1.1.0\t ", "bta\t1.1.0\tbad", "aqua:x/tokei\t1.1.0\tbad", "deb-1\t1.1.0\tbad", "deb-9\t*\tbad", "bat\t 1.1.0\tbad", "bat\t1\tbad"):
+            with self.subTest(line):
+                self.not_these(line + "\n")
+                self.refuses("not-these.tsv", bundle.not_these)
+                self.refuses("not-these.tsv", bundle.why_not, "shared/slim/pins/mise.lock", b"x")
+
     def test_what_is_withdrawn_is_told_first(self):
         held = [{"tool": f"t{n}", "stays": "1", "refused": "2", "why": "no text"} for n in range(12)] + [{"tool": "gone", "stays": "2", "refused": "1", "why": "older\n::x", "withdrawn": True}]
         with mock.patch.dict(versions.os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(io.StringIO()) as said:
@@ -446,6 +498,12 @@ class Night(unittest.TestCase):
         self.write(rpms, "1-1", "1-3")
         self.commit()
         self.assertEqual(start(), {conf})
+
+    def test_the_real_lists(self):
+        """Each line does something, and main's own pins have nothing that no night may take."""
+        with mock.patch.object(bundle, "ROOT", ROOT), mock.patch.object(bundle, "committed", lambda name: (ROOT / name).read_bytes() if (ROOT / name).is_file() else None):
+            self.assertEqual(bundle.still_there([]), [], "not-these.tsv names what main's own pins have: put the version before there")
+        published.taken_back()
 
     def test_the_real_pins_are_read_and_written_whole(self):
         for side in versions.SIDES.values():
@@ -564,7 +622,7 @@ class Published(unittest.TestCase):
             self.assertEqual(registry.newest("a"), ("2027-01-01", digest(index)))
             self.assertEqual(published.yesterday(registry, "slim"), b"the good file")
             self.assertEqual(published.free_label(registry, "slim", day), f"{day}.3")
-            self.assertEqual(published.go_back(registry), {"move": [{"image": "a-large", "label": "2027-01-01", "digest": digest(index)}], "stuck": []})
+            self.assertEqual(published.go_back(registry), {"move": [{"image": "a-large", "label": "2027-01-01", "digest": digest(index), "from": digest(b"bad")}], "stuck": []})
             registry.there["a-large"] = there | {"latest": index}
             self.assertEqual(published.go_back(registry), {"move": [], "stuck": []})
             for row in (("a", day), ("c", day, "why"), ("a", "latest", "why"), ("a", day, " ")):
@@ -628,7 +686,7 @@ class Published(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = pathlib.Path(folder.name) / "repo"
-        for name, text in {"x-slim/image.env": f"FAMILY=ubuntu\nSNAPSHOT={OLD}\n", "x-loaded/image.env": f"FAMILY=ubuntu\nBASE=x-slim\nSNAPSHOT={OLD}\n"}.items():
+        for name, text in {"x-slim/image.env": f"FAMILY=ubuntu\nSNAPSHOT={OLD}\n", "x-loaded/image.env": f"FAMILY=ubuntu\nBASE=x-slim\nSNAPSHOT={OLD}\n", "shared/night/not-these.tsv": "# x\n"}.items():
             (root / name).parent.mkdir(parents=True)
             (root / name).write_text(text)
         for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t", "commit", "-qm", "x"]):

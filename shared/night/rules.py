@@ -258,6 +258,62 @@ def lines(old, new, now):
                 moment(before[2], after[2], now, before[1].rstrip("="))
 
 
+# What no night may take (not-these.tsv)
+
+# Which tool a line of a settings file belongs to, by the start of its name. The longer one first.
+OWNERS = {"RUSTUP": "rustup", "RUST": "rust", "MISE": "mise", "UV": "uv", "PYTHON": "python", "VAULT": "vault"}
+
+
+def short(name):
+    """mise's name for a tool may name its place too: aqua:XAMPPRocky/tokei."""
+    return name.rpartition("/")[2]
+
+
+def split(file, text):
+    """(what is no tool's, {tool: its part}) of a pins file."""
+    head, parts, tool = "", {}, None
+    for line in text.splitlines(keepends=True):
+        if file == "mise.lock":
+            if m := re.match(r'\[\[tools\."?([^"\]]+)"?\]\]', line):
+                tool = short(m[1])
+        elif file.endswith(".env"):
+            tool = next((t for start, t in OWNERS.items() if line.startswith(f"{start}_")), None)
+        elif file == "licences.tsv":
+            tool = short(line.split("\t")[0])
+        elif file == "keyring.txt": # with all it needs, so one tool
+            tool = "keyring"
+        elif m := re.match(r"([A-Za-z0-9._-]+)==", line):
+            tool = m[1]
+        if tool:
+            parts[tool] = parts.get(tool, "") + line
+        else:
+            head += line
+    return head, parts
+
+
+def numbers_of(file, text):
+    """{tool: every version and date in its part}, wherever it stands: a version and its address may not say different things."""
+    return {tool: {m[0] for m in TOKEN.finditer(re.sub(SHA, "", part.replace("%2E", ".")))} for tool, part in split(file, text)[1].items()}
+
+
+def banned(name, old, new, rows):
+    """Why this file brings in something that not-these.tsv names, or None. What the commit has itself is not brought in."""
+    file = name.rpartition("/")[2]
+    if name in FILES and FILES[name] in (mise, settings, python, licences):
+        before, after = split(file, old)[1], split(file, new)[1]
+        then, now = numbers_of(file, old), numbers_of(file, new)
+        for what, which, reason in rows:
+            if before.get(what) != after.get(what) and (which == "*" or which in now.get(what, set()) - then.get(what, set())):
+                return f"{what} {'' if which == '*' else which + ' '}is in not-these.tsv: {reason}"
+    elif name not in FILES:
+        # The base of a loaded image is not one of its packages.
+        packages = lambda text: [line for line in text.splitlines() if not line.startswith("BASE_DIGEST=")]
+        for what, _, reason in rows:
+            if what == name.split("/", 1)[0] and packages(old) != packages(new):
+                return f"the packages of {what} are in not-these.tsv: {reason}"
+    return None
+
+
 SLIM, ARM64, LARGE, LARGE_ARM64 = "shared/slim/pins/", "shared/arm64/pins/", "shared/large/pins/", "shared/large/pins/arm64/"
 FILES = {
     **{f"{p}mise.lock": mise for p in (SLIM, ARM64, LARGE, LARGE_ARM64)},
@@ -279,8 +335,9 @@ def may_change(name):
     return FILES.get(name) or next((rule for path, rule in IMAGE.items() if path.fullmatch(name)), None)
 
 
-def why_not(name, old, new, now):
-    """Why a night may not give this file this content, or None. `old` is the commit's, `now` the moment, as 20270102T000000Z."""
+def why_not(name, old, new, now, rows=()):
+    """Why a night may not give this file this content, or None. `old` is the commit's, `now` the moment, as 20270102T000000Z, and
+    `rows` those of not-these.tsv."""
     if not (rule := may_change(name)):
         return "it is not a file that a night may change"
     if old == new:
@@ -291,6 +348,8 @@ def why_not(name, old, new, now):
             old, new = old.decode(), new.decode("utf-8")
             need(not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]", new), "there is a character in it that no such file has")
         rule(old, new, now)
+        if rule is not texts and (why := banned(name, old, new, rows)):
+            return why
     except UnicodeDecodeError:
         return "it is not text"
     except No as e:

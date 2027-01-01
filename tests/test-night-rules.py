@@ -53,7 +53,7 @@ class Rules(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         cls.root, cls.out = pathlib.Path(folder.name).resolve() / "repo", pathlib.Path(folder.name) / "night.tar"
-        for name in ALL:
+        for name in [*ALL, bundle.LIST]:
             (cls.root / name).parent.mkdir(parents=True, exist_ok=True)
             (cls.root / name).write_bytes((ROOT / name).read_bytes())
         for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t", "commit", "-qm", "x"]):

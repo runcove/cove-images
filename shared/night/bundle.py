@@ -27,6 +27,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 NOTE = "night.json"
 FORMS = {"label": r"\d{4}-\d\d-\d\d(\.\d+)?", "commit": r"[0-9a-f]{40}"}
 MOST = 20_000_000
+LIST = "shared/night/not-these.tsv"
 # The time of the files' dates can be a little ahead of another machine's clock.
 AHEAD = 3600
 spec = importlib.util.spec_from_file_location("rules", pathlib.Path(__file__).resolve().parent / "rules.py")
@@ -57,7 +58,39 @@ def why_not(name, new):
     """Why a night may not give this file this content, or None."""
     if not rules.may_change(name) or (old := committed(name)) is None:
         return "it is not a file that a night may change"
-    return rules.why_not(name, old, new, (now() + datetime.timedelta(seconds=AHEAD)).strftime("%Y%m%dT%H%M%SZ"))
+    return rules.why_not(name, old, new, (now() + datetime.timedelta(seconds=AHEAD)).strftime("%Y%m%dT%H%M%SZ"), not_these())
+
+
+def pins_of(*folders):
+    """{pins file: its text in the commit}"""
+    return {name: committed(name).decode() for name in rules.FILES if name.endswith((".lock", ".env", ".txt", "licences.tsv"))
+            and (not folders or name.rpartition("/")[0] in folders) and committed(name) is not None}
+
+
+def not_these():
+    """The rows of not-these.tsv, as the commit has them: in the build too, since the job that works out the versions runs the newest
+    mise before anybody could ask whether it is one of these. A row that would do nothing stops everything: somebody relies on it."""
+    if (text := committed(LIST)) is None:
+        die(f"{LIST} is not in the commit")
+    rows = [line.split("\t") for line in text.decode().splitlines() if line and not line.startswith("#")]
+    tools = {tool for name, pins in pins_of().items() for tool in rules.split(name.rpartition("/")[2], pins)[1]} if rows else set()
+    for row in rows:
+        if len(row) != 3 or not row[2].strip():
+            die(f"{LIST}: not three parts with a tab between: {row}")
+        if committed(f"{row[0]}/image.env") is not None:
+            if row[1] != "*":
+                die(f"{LIST}: for an image's packages the version is *: {row}")
+        elif row[0] not in tools:
+            die(f"{LIST}: no tool and no image of this name: {row[0]}. There are {', '.join(sorted(tools))}")
+        elif row[1] != "*" and not rules.TOKEN.fullmatch(row[1]):
+            die(f"{LIST}: {row[1]!r} is not a version as the pins have it, such as 1.10.0, or *: {row}")
+    return rows
+
+
+def still_there(folders):
+    """The rows whose version the commit's own pins have."""
+    found = [rules.numbers_of(name.rpartition("/")[2], text) for name, text in pins_of(*folders).items()]
+    return [row for row in not_these() if any(row[1] in tools.get(row[0], ()) for tools in found)]
 
 
 def allowed(name, new):

@@ -7,7 +7,7 @@ Usage: published.py label <owner> slim|large              today's next date labe
                                                           <file>.lists/<loaded image> is that small image's list of RPM packages
        published.py recent <owner> <loaded image>         stop unless it is built on one of the three newest of its small image
        published.py latest <owner>                        the loaded images whose "latest" is one that was taken back, as JSON: "move", each
-                                                          with the label and digest to go back to, and "stuck", each with the reason
+                                                          with the label and digest to go back to and the digest it is on, and "stuck", each with the reason
        published.py record <owner> <image> <file>         the record of the newest one: what is in it
 
 The newest is the one with the newest date label that taken-back.tsv doesn't name. The signature must name that label too, so an older image can't pose as it.
@@ -155,10 +155,10 @@ def go_back(registry):
             continue
         try:
             tags = set(registry.tags(image))
-            if "latest" not in tags or digest(image, "latest") not in {digest(image, label) for label in back & tags}:
+            if "latest" not in tags or (bad := digest(image, "latest")) not in {digest(image, label) for label in back & tags}:
                 continue
             if found := registry.newest(image):
-                move.append({"image": image, "label": found[0], "digest": found[1]})
+                move.append({"image": image, "label": found[0], "digest": found[1], "from": bad})
             else:
                 stuck.append({"image": image, "why": "no good image is left that latest could go back to"})
         except (SystemExit, OSError, ValueError, LookupError) as e:

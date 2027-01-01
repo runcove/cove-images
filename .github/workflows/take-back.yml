@@ -63,6 +63,7 @@ jobs:
           FOLDER: ${{ matrix.to.image }}
           LABEL: ${{ matrix.to.label }}
           DIGEST: ${{ matrix.to.digest }}
+          FROM: ${{ matrix.to.from }}
           OWNER: ${{ github.repository_owner }}
           TOKEN: ${{ github.token }}
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish-large.yml@refs/heads/main
@@ -71,7 +72,7 @@ jobs:
           ORAS: https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
           ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
         run: |
-          [[ "$FOLDER" =~ ^[a-z0-9-]+-loaded$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$FOLDER" =~ ^[a-z0-9-]+-loaded$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$FROM" =~ ^sha256:[0-9a-f]{64}$ ]]
           [[ "$LABEL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
           image="ghcr.io/${OWNER,,}/cove-$FOLDER"
           curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/oras.tar.gz" "$ORAS"
@@ -84,6 +85,10 @@ jobs:
           [ "$("$RUNNER_TEMP/oras" resolve "$image:$LABEL")" = "$DIGEST" ]
           "$RUNNER_TEMP/cosign" verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity "$IDENTITY" -a name="cove-$FOLDER" -a version="$LABEL" "$image@$DIGEST" > /dev/null
+          # A night or a push may have put a good new one there in the meantime.
+          if [ "$("$RUNNER_TEMP/oras" resolve "$image:latest")" != "$FROM" ]; then
+            echo "latest of \`$image\` is not on the bad one any more and stays where it is" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
           "$RUNNER_TEMP/oras" tag "$image@$DIGEST" latest
           [ "$("$RUNNER_TEMP/oras" resolve "$image:latest")" = "$DIGEST" ]
           echo "latest of \`$image\` is \`$LABEL\` again" >> "$GITHUB_STEP_SUMMARY"

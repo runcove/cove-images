@@ -221,22 +221,27 @@ class Workflows(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             t = pathlib.Path(t)
             (t / "oras").write_text(f"""#!/bin/bash
-case "$1" in login) ;; tag) echo "$2 $3" >> {t}/moved ;; resolve) [[ "$2" == *:latest ]] && tail -n1 {t}/moved | grep -o 'sha256:[0-9a-f]*' || echo "$THERE" ;; esac""")
+case "$1" in login) ;; tag) echo "$2 $3" >> {t}/moved ;; resolve) if [[ "$2" != *:latest ]]; then echo "$THERE"; elif [ -e {t}/moved ]; then tail -n1 {t}/moved | grep -o 'sha256:[0-9a-f]*'; else echo "$LATEST"; fi ;; esac""")
             (t / "cosign").write_text('#!/bin/bash\n[ "$SIGNED" = yes ]')
             for f in ("oras", "cosign"):
                 (t / f).chmod(0o755)
             subprocess.run(["tar", "-czf", t / "oras.tar", "-C", t, "oras"], check=True)
             sha = lambda f: hashlib.sha256((t / f).read_bytes()).hexdigest()
             (t / "run").mkdir()
-            good = {"PATH": os.environ["PATH"], "RUNNER_TEMP": f"{t}/run", "GITHUB_STEP_SUMMARY": f"{t}/s", "FOLDER": "x-1-loaded", "LABEL": "2027-01-01", "DIGEST": "sha256:" + "a" * 64, "OWNER": "O",
+            good = {"PATH": os.environ["PATH"], "RUNNER_TEMP": f"{t}/run", "GITHUB_STEP_SUMMARY": f"{t}/s", "FOLDER": "x-1-loaded", "LABEL": "2027-01-01", "DIGEST": "sha256:" + "a" * 64, "OWNER": "O", "FROM": "sha256:" + "c" * 64, "LATEST": "sha256:" + "c" * 64,
                     "TOKEN": "t", "IDENTITY": "i", "THERE": "sha256:" + "a" * 64, "SIGNED": "yes", "COSIGN": "cosign", "COSIGN_SHA256": sha("cosign"), "ORAS": "oras.tar", "ORAS_SHA256": sha("oras.tar")}
             fake = f'curl() {{ local a=("$@"); cp "{t}/${{a[-1]}}" "${{a[-2]}}"; }}\n'
             for change, moves in (({}, True), ({"SIGNED": "no"}, False), ({"THERE": "sha256:" + "b" * 64}, False), ({"FOLDER": "x-1-slim"}, False), ({"FOLDER": "../x-loaded"}, False),
-                                  ({"LABEL": "latest"}, False), ({"DIGEST": "latest"}, False), ({"COSIGN_SHA256": "0" * 64}, False), ({"ORAS_SHA256": "0" * 64}, False)):
+                                  ({"LABEL": "latest"}, False), ({"DIGEST": "latest"}, False), ({"FROM": ""}, False), ({"COSIGN_SHA256": "0" * 64}, False), ({"ORAS_SHA256": "0" * 64}, False)):
                 (t / "moved").unlink(missing_ok=True)
                 done = subprocess.run(["bash", "-eo", "pipefail", "-c", fake + run.replace('"$ORAS"\n', '"$RUNNER_TEMP/oras.tar.gz" "$ORAS"\n').replace('"$COSIGN"\n', '"$RUNNER_TEMP/cosign" "$COSIGN"\n')],
                                       env=good | change, check=False, capture_output=True, text=True)
                 self.assertEqual((done.returncode == 0, (t / "moved").exists()), (moves, moves), (change, done.stderr))
+            # A good new one is there in the meantime: nothing to do, and nothing wrong.
+            (t / "moved").unlink(missing_ok=True)
+            done = subprocess.run(["bash", "-eo", "pipefail", "-c", fake + run.replace('"$ORAS"\n', '"$RUNNER_TEMP/oras.tar.gz" "$ORAS"\n').replace('"$COSIGN"\n', '"$RUNNER_TEMP/cosign" "$COSIGN"\n')],
+                                  env=good | {"LATEST": "sha256:" + "d" * 64}, check=False, capture_output=True, text=True)
+            self.assertEqual((done.returncode, (t / "moved").exists()), (0, False), done.stderr)
 
     def test_a_push_does_not_wait_for_a_night(self):
         for name in ("publish", "publish-large", "build", "build-large"):

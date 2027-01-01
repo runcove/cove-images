@@ -11,8 +11,9 @@ A label is never deleted or moved. A bad image is passed over, and a new one tak
 1. **`taken-back.tsv`:** a line for each bad image and label: also those of the nights and pushes after it that still have the fault. A
    bad small image: also the loaded ones built on it.
 2. **`not-these.tsv`:** a line for the bad version, such as `bat<tab>1.1.0<tab>reason`. Without it the next night takes the same one
-   again. For a package of the distribution the line names the image and `*`: its packages then stay as they are until the line goes.
-3. If main's own pins name the bad version, put the one before there.
+   again. For a package of the distribution the line names the image and `*`: its packages are then those of main's own files until the
+   line goes. The builds look at this list too, not only the job that works the versions out.
+3. If main's own pins name the bad version, put the one before there. The tests refuse the pull request without that.
 
 Once it is merged, `take-back.yml` moves `latest` of each loaded image in the list back to its newest good one, after checking that
 one's signature. That takes some minutes and builds nothing. An image that has no good one left is named, the others move, and the run
