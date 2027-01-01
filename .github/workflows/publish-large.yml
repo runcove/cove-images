@@ -13,6 +13,9 @@
 # repository, started by the schedule. Nothing is taken from that run, no file and no output; the small image comes from the
 # registry, its signature checked. NEVER workflow_call, for the reason in publish.yml.
 #
+# The coding agents (Claude Code, Codex and the others) don't move at night: a pull request brings newer ones.
+# shared/night/README.md says that, and how a bad night is taken back.
+#
 # THE LABEL "latest" is for those who build on these images. It moves last, after the signature was checked.
 #
 # THE SIGNER: the certificate names this file, not publish.yml. Whoever checks a large image's signature has to expect
@@ -112,7 +115,7 @@ jobs:
         env:
           SIDE: large
           OWNER: ${{ github.repository_owner }}
-          # A night takes the day's first label. A push starts at the second, so it counts as newer than a night still at work.
+          # Nights have the odd numbers and pushes the even ones, each above the day's highest: no two take the same label.
           FIRST: ${{ github.event_name == 'workflow_run' && 1 || 2 }}
           # It may only read this public repository. GitHub answers more questions an hour with it.
           VERSIONS_TOKEN: ${{ github.token }}
@@ -260,6 +263,13 @@ jobs:
     environment: publish
     permissions:
       packages: write
+    # For "sign": the checksum of each image of which everything here went well. One for each, as above.
+    outputs:
+      debian-12-loaded: ${{ steps.copy.outputs.debian-12-loaded }}
+      debian-13-loaded: ${{ steps.copy.outputs.debian-13-loaded }}
+      fedora-44-loaded: ${{ steps.copy.outputs.fedora-44-loaded }}
+      ubuntu-2404-loaded: ${{ steps.copy.outputs.ubuntu-2404-loaded }}
+      ubuntu-2604-loaded: ${{ steps.copy.outputs.ubuntu-2604-loaded }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -270,6 +280,7 @@ jobs:
         with:
           name: versions
       - name: Copy
+        id: copy
         env:
           DIGEST: ${{ needs[format('build-{0}', matrix.image)].outputs.digest }}
           TYPES: ${{ needs[format('build-{0}', matrix.image)].outputs.types }}
@@ -286,6 +297,17 @@ jobs:
           image="ghcr.io/${OWNER,,}/cove-$FOLDER"
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
           [[ "$TYPES" == amd64 || "$TYPES" == amd64+arm64 ]]
+          # All that can be wrong with a build's answers is looked at before anything is copied. "sign" looks again.
+          [[ ! "${VERSION%%.*}" > "$(date -u +%F)" ]] || { echo "::error::$VERSION is a day to come"; exit 1; }
+          index="layout/blobs/sha256/${DIGEST#sha256:}"
+          echo "${DIGEST#sha256:}  $index" | sha256sum -c -
+          jq -e --arg types "$TYPES" '.mediaType == "application/vnd.oci.image.index.v1+json"
+            and ([.manifests[].platform.architecture] | sort | join("+")) == $types' "$index" > /dev/null \
+            || { echo "::error::the image does not have the processor types $TYPES"; exit 1; }
+          if [ -n "$VERSIONS" ]; then
+            [ "$VERSION" = "$LABEL" ] || { echo "::error::the build says $VERSION, and this night is $LABEL"; exit 1; }
+            echo "$VERSIONS  versions.tar" | sha256sum -c -
+          fi
           curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/oras.tar.gz" "$ORAS"
           echo "$ORAS_SHA256  $RUNNER_TEMP/oras.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
@@ -295,17 +317,15 @@ jobs:
           if there="$("$RUNNER_TEMP/oras" resolve "$image:$VERSION" 2>/dev/null)" && [ "$there" != "$DIGEST" ]; then
             echo "::error::$image:$VERSION exists already and is another image"; exit 1
           fi
-          "$RUNNER_TEMP/oras" cp --from-oci-layout "layout@$DIGEST" "$image@$DIGEST"
-          "$RUNNER_TEMP/oras" manifest fetch "$image@$DIGEST" \
-            | jq -e --arg types "$TYPES" '.mediaType == "application/vnd.oci.image.index.v1+json"
-              and ([.manifests[].platform.architecture] | sort | join("+")) == $types' > /dev/null
-          # The night's versions stay beside the image for good: with the commit they are its recipe.
+          # The night's versions stay beside the image for good: with the commit they are its recipe. They go first, so there
+          # is never an image that names a file nobody can get.
           if [ -n "$VERSIONS" ]; then
-            [ "$VERSION" = "$LABEL" ]
-            echo "$VERSIONS  versions.tar" | sha256sum -c -
             "$RUNNER_TEMP/oras" push --artifact-type application/vnd.cove.versions.v1 "$image:versions-$VERSION" \
               versions.tar:application/vnd.cove.versions.v1.tar
           fi
+          "$RUNNER_TEMP/oras" cp --from-oci-layout "layout@$DIGEST" "$image@$DIGEST"
+          # Last: without this line the image is not signed.
+          echo "$FOLDER=$DIGEST" >> "$GITHUB_OUTPUT"
 
   sign:
     name: Sign ${{ matrix.image }}
@@ -343,6 +363,8 @@ jobs:
           VERSION: ${{ needs[format('build-{0}', matrix.image)].outputs.version }}
           TYPES: ${{ needs[format('build-{0}', matrix.image)].outputs.types }}
           VERSIONS: ${{ needs.versions.outputs.sha256 }}
+          LABEL: ${{ needs.versions.outputs.label }}
+          COPIED: ${{ needs.publish.outputs[matrix.image] }}
           COSIGN: https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
           COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish-large.yml@refs/heads/main
@@ -353,6 +375,10 @@ jobs:
           name="cove-$FOLDER" image="ghcr.io/${OWNER,,}/cove-$FOLDER"
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$VERSION" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(\.[0-9]+)?$ ]]
           [[ "$TYPES" == amd64 || "$TYPES" == amd64+arm64 ]]
+          # "publish" may have failed for this image and not for another. And a build may say what it likes of its own image.
+          [ "$COPIED" = "$DIGEST" ] || { echo "::error::$image is not wholly in the registry: see its job before this one"; exit 1; }
+          [[ ! "${VERSION%%.*}" > "$(date -u +%F)" ]] || { echo "::error::$VERSION is a day to come"; exit 1; }
+          [[ -z "$VERSIONS" || "$VERSION" == "$LABEL" ]] || { echo "::error::the build says $VERSION, and this night is $LABEL"; exit 1; }
           curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/cosign" "$COSIGN"
           echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum -c -
           chmod 0755 "$RUNNER_TEMP/cosign"
@@ -367,13 +393,21 @@ jobs:
               -o "$RUNNER_TEMP/part" "https://ghcr.io/v2/${OWNER,,}/$name/$1/$2" \
               && echo "${2#sha256:}  $RUNNER_TEMP/part" | sha256sum -c --quiet - && cat "$RUNNER_TEMP/part"
           }
-          halves="$(part manifests "$DIGEST" | jq -er '.manifests[].digest')"
+          index="$(part manifests "$DIGEST")"
+          [ "$(jq -r '[.manifests[].platform.architecture] | sort | join("+")' <<< "$index")" = "$TYPES" ] \
+            || { echo "::error::the image does not have the processor types $TYPES"; exit 1; }
+          halves="$(jq -er '.manifests[].digest' <<< "$index")"
           for half in $halves; do
             config="$(part manifests "$half" | jq -er .config.digest)"
             part blobs "$config" | jq -e --arg commit "$GITHUB_SHA" --arg versions "$VERSIONS" \
               '.sources.recipe_commit == $commit and (.sources.versions_sha256 // "") == $versions' > /dev/null \
               || { echo "::error::$half was not made from this commit and these versions"; exit 1; }
           done
+          # The next night starts from these versions, so they have to be there.
+          [ -z "$VERSIONS" ] || curl -fsSL --proto '=https' --proto-redir '=https' -H @<(echo "Authorization: Bearer $bearer") \
+            -H 'Accept: application/vnd.oci.image.manifest.v1+json' "https://ghcr.io/v2/${OWNER,,}/$name/manifests/versions-$VERSION" \
+            | jq -e --arg file "sha256:$VERSIONS" '[.layers[].digest] == [$file]' > /dev/null \
+            || { echo "::error::$image:versions-$VERSION is not this night's file"; exit 1; }
           # What is signed says what it is: name, date and processor types.
           "$RUNNER_TEMP/cosign" sign --yes --bundle "$RUNNER_TEMP/signature.json" \
             -a name="$name" -a version="$VERSION" -a arch="$TYPES" "$image@$DIGEST"
@@ -420,6 +454,7 @@ jobs:
           VERSION: ${{ needs[format('build-{0}', matrix.image)].outputs.version }}
           TYPES: ${{ needs[format('build-{0}', matrix.image)].outputs.types }}
           FOLDER: ${{ matrix.image }}
+          VERSIONS: ${{ needs.versions.outputs.sha256 }}
           COSIGN: https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
           COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish-large.yml@refs/heads/main
@@ -442,6 +477,9 @@ jobs:
           "$RUNNER_TEMP/cosign" login ghcr.io -u "$OWNER" --password-stdin <<< "$TOKEN"
           "$RUNNER_TEMP/cosign" verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity "$IDENTITY" -a name="cove-$FOLDER" -a version="$VERSION" -a arch="$TYPES" "$image@$DIGEST" > /dev/null
+          [ -z "$VERSIONS" ] || "$RUNNER_TEMP/oras" manifest fetch "$image:versions-$VERSION" \
+            | jq -e --arg file "sha256:$VERSIONS" '[.layers[].digest] == [$file]' > /dev/null \
+            || { echo "::error::$image:versions-$VERSION is not this night's file"; exit 1; }
           # A date label never moves. Only "not found" means that it is free, not any other failure.
           if there="$("$RUNNER_TEMP/oras" resolve "$image:$VERSION" 2> "$RUNNER_TEMP/why")"; then
             [ "$there" = "$DIGEST" ] || { echo "::error::$image:$VERSION exists already and is another image"; exit 1; }

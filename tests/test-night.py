@@ -23,6 +23,7 @@ exceptions = versions.load("exceptions", ROOT / "shared/night/exceptions.py")
 
 A, B, C = "a" * 64, "b" * 64, "c" * 64
 OLD, NEW = "20261230T060000Z", "20261231T105906Z"
+TONIGHT = versions.datetime.datetime(2027, 1, 2, 1, tzinfo=versions.datetime.timezone.utc)
 
 
 def lock(**tools):
@@ -50,17 +51,21 @@ class Night(unittest.TestCase):
                 "deb-1/image.env": 'SNAPSHOT_HOST=snapshot.debian.org\nOS_VERSION=13\n',
                 "deb-1/mkosi.sandbox/etc/apt/sources.list.d/more.sources": f"Types: deb\nURIs: https://snapshot.debian.org/archive/debian/{OLD}\n",
                 "ubu-1/mkosi.conf": f"Snapshot={OLD}\n", "ubu-1/image.env": "SNAPSHOT_HOST=snapshot.ubuntu.com\nOS_VERSION=26.04\n",
-                "rpm-1/image.env": "FAMILY=redhat\n", "rpm-1/packages.lock": f"# Written by lock.sh. The newest packages of {OLD}\n{A}  one.rpm  one.src.rpm\n",
+                "rpm-1/image.env": "FAMILY=redhat\n", "rpm-1/packages.lock": f"# Written by shared/rpm/lock.sh. The newest packages of {OLD}\n{A}  one-1-1.noarch.rpm  one-1-1.src.rpm\n",
                 "deb-2/image.env": f"BASE=deb-1\nBASE_DIGEST=sha256:{A}\nSNAPSHOT_HOST=snapshot.debian.org\nSNAPSHOT={OLD}\n",
                 "shared/slim/pins/mise.lock": lock(bat=("1.0.0", A), fzf=("0.76.0", A), tokei=("12.1.2", A)),
                 "shared/slim/pins/downloads.env": env("2026.12.14", "2.2.3"),
-                "licences/library-exceptions.tsv": "library\tversion\n", "licences/program-sources.tsv": "x\n", "run.sh": "echo\n"}.items():
+                "licences/library-exceptions.tsv": "library\tversion\n", "shared/large/library-exceptions.tsv": "library\tversion\n", "licences/program-sources.tsv": "x\n", "shared/night/not-these.tsv": "# x\n", "run.sh": "echo\n"}.items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text)
         self.git("init", "-q", "-b", "main")
         self.commit()
         for target in (bundle, versions):
             patch = mock.patch.object(target, "ROOT", self.root)
+            patch.start()
+            self.addCleanup(patch.stop)
+        for target, what, value in ((bundle, "now", lambda: TONIGHT), (bundle, "AHEAD", 86400 * 365)): # the test's commit is of today
+            patch = mock.patch.object(target, what, value)
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -126,34 +131,68 @@ class Night(unittest.TestCase):
                                ("deb-1/mkosi.conf", "[Content]\n", "[Content]\nX=1\n")):
             with self.subTest(name=name, new=new):
                 self.write(name, old, new)
-                self.refuses("may (not )?change|another number of lines", bundle.pack, self.out)
+                self.refuses("not change this line|another number of lines|not a file|older than|would be of", bundle.pack, self.out)
                 self.git("checkout", "-q", ".")
         (self.root / "shared/slim/pins/new.sh").write_text("x")
         self.refuses("not a file that a night may change", bundle.pack, self.out)
 
     def tar(self, *entries):
-        with tarfile.open(self.out, "w") as tar:
-            for name, data, kind in entries:
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for name, data, kind in sorted(entries):
                 entry = tarfile.TarInfo(name)
                 entry.size, entry.type, entry.linkname = len(data), kind, "/etc/passwd" if kind == tarfile.SYMTYPE else ""
                 tar.addfile(entry, io.BytesIO(data))
+        self.out.write_bytes(out.getvalue())
 
     def test_a_made_up_file(self):
         note, plain = json.dumps(self.note()).encode(), tarfile.REGTYPE
         self.clean()
         pins = "shared/slim/pins/mise.lock"
-        for reason, entries in {
-                "a night may change": [("run.sh", b"x", plain)], "a night may change ": [("../x", b"x", plain)], "a night may change  ": [("/etc/x", b"x", plain)],
-                "a night may change   ": [("shared/slim/pins/../../../run.sh", b"x", plain)], "only plain files": [(pins, b"", tarfile.SYMTYPE)],
-                "each once": [(pins, b"x", plain), (pins, b"y", plain)]}.items():
+        for reason, entries in (
+                *(("a night may change", [(name, b"x", plain)]) for name in ("run.sh", "../x", "/etc/x", "shared/slim/pins/../../../run.sh", "shared/slim/pins/pip.txt",
+                                                                            "shared/new/pins/mise.lock", "deb-1/packages.lock", "deb-1/packages.lock\n", ".git/config", "deb-1//image.env")),
+                ("only plain files", [(pins, b"", tarfile.SYMTYPE)]), ("only plain files", [(pins, b"", tarfile.LNKTYPE)]), ("each once", [(pins, b"x", plain), (pins, b"y", plain)])):
             with self.subTest(entries=entries):
                 self.tar((bundle.NOTE, note, plain), *entries)
-                self.refuses(reason.strip(), bundle.take, self.out)
+                self.refuses(reason, bundle.take, self.out)
                 self.assertEqual(self.git("status", "--porcelain"), "")
         self.tar((pins, b"x", plain))
         self.refuses("not for this commit", bundle.take, self.out)
-        self.tar((bundle.NOTE, note.replace(b"2027-01-02", b"2027-01-02;x"), plain))
-        self.refuses("right form", bundle.take, self.out)
+        for form, changes in {"right form": ({"label": "2027-01-02;x"}, {"label": "2027-01-02\n"}, {"epoch": "1798848000"}, {"epoch": True}, {"commit": "main"}),
+                              "another day": ({"label": "2099-01-01"}, {"label": "2026-12-31"}, {"epoch": 4070908800, "label": "2099-01-01"}, {"epoch": 0, "label": "1970-01-01"})}.items():
+            for change in changes:
+                with self.subTest(change=change):
+                    self.tar((bundle.NOTE, json.dumps(json.loads(note) | change).encode(), plain))
+                    self.refuses(form, bundle.take, self.out)
+        for text in (b"[]", b"x", b"\xff"):
+            self.tar((bundle.NOTE, text, plain))
+            self.refuses("cannot be read|right form", bundle.take, self.out)
+        # The day can change between the label and the time.
+        self.tar((bundle.NOTE, json.dumps(json.loads(note) | {"label": "2027-01-01.2"}).encode(), plain))
+        bundle.take(self.out)
+
+    def test_a_file_that_others_could_read_differently(self):
+        self.packed()
+        good = self.out.read_bytes()
+        def other(**how):
+            out = io.BytesIO()
+            with tarfile.open(fileobj=io.BytesIO(good)) as old, tarfile.open(fileobj=out, mode="w", format=how.pop("format", tarfile.USTAR_FORMAT), **how) as new:
+                for entry in old:
+                    if "pax_headers" in how or how.get("format") == tarfile.PAX_FORMAT:
+                        entry.pax_headers = {"comment": "x"}
+                    new.addfile(entry, old.extractfile(entry))
+            return out.getvalue()
+        gnu = tarfile.TarInfo("shared/slim/pins/mise.lock") # a small file that says it is very large
+        gnu.type, gnu.size = tarfile.GNUTYPE_SPARSE, 0
+        for name, data in {"more behind the end": good + b"x" * 512, "another record": other(format=tarfile.PAX_FORMAT, pax_headers={"a": "b"}), "cut off": good[:700],
+                           "sparse": gnu.tobuf(tarfile.GNU_FORMAT) + good, "packed": versions.zipfile.zlib.compress(good), "nothing": b""}.items():
+            with self.subTest(name):
+                self.out.write_bytes(data)
+                self.refuses("as this program writes it|cannot be read|each once|only plain|not for this commit|too large", bundle.take, self.out)
+                self.assertEqual(self.git("status", "--porcelain"), "")
+        self.out.write_bytes(good + bytes(bundle.MOST))
+        self.refuses("too large", bundle.take, self.out)
 
     def test_another_commit(self):
         self.packed()
@@ -220,10 +259,13 @@ class Night(unittest.TestCase):
         return held, path.read_text() != before
 
     def test_the_list_of_rpm_packages(self):
-        head = f"# Written by lock.sh. The newest packages of {NEW}\n"
-        self.assertEqual(self.rpm(f"{head}{A}  one.rpm  one.src.rpm\n"), ([], False))
-        self.assertEqual(self.rpm(f"{head}{B}  two.rpm  two.src.rpm\n"), ([], True))
+        head = f"# Written by shared/rpm/lock.sh. The newest packages of {NEW}\n"
+        self.assertEqual(self.rpm(f"{head}{A}  one-1-1.noarch.rpm  one-1-1.src.rpm\n"), ([], False))
+        self.assertEqual(self.rpm(f"{head}{B}  one-1-2.noarch.rpm  one-1-2.src.rpm\n"), ([], True))
         self.git("checkout", "-q", ".")
+        # Another package is for a person to look at.
+        held, changed = self.rpm(f"{head}{A}  one-1-1.noarch.rpm  one-1-1.src.rpm\n{B}  two-1-1.noarch.rpm  two-1-1.src.rpm\n")
+        self.assertEqual((held[0]["why"], changed), ("ValueError: other packages than in the commit: two noarch of two", False))
         for broken in (None, "", head):
             held, changed = self.rpm(broken)
             self.assertEqual((len(held), changed), (1, False), broken)
@@ -236,10 +278,10 @@ class Night(unittest.TestCase):
                            ("x-1.0-3.el10_1.x86_64", "x-1.0-3.el10_1.2.x86_64", []), ("x-1.0-1.x86_64", "x-1.0a-1.x86_64", []), ("x-2-1.x86_64", "y-1-1.x86_64", []),
                            ("perl-NDBM_File-1.17-515.el10.x86_64", "perl-NDBM_File-1.17-514.el10.x86_64", ["perl-NDBM_File"])):
             self.assertEqual(versions.older(packages(a), packages(b)), back, (a, b))
-        head = f"# Written by lock.sh. The newest packages of {NEW}\n"
+        head = f"# Written by shared/rpm/lock.sh. The newest packages of {NEW}\n"
         (self.root / "rpm-1/packages.lock").write_text(head + packages("x-2-1.x86_64"))
         held, changed = self.rpm(head + packages("x-1-1.x86_64"))
-        self.assertEqual((held[0]["why"], changed), ("ValueError: older than before: x", False))
+        self.assertEqual((held[0]["why"], held[0]["withdrawn"], changed), ("Withdrawn: older than before: x", True, False))
 
     def test_a_loaded_image_adds_to_the_published_small_one(self):
         """Its list is worked out from the list of the small image it is built on, not from main's."""
@@ -278,6 +320,7 @@ class Night(unittest.TestCase):
                 mock.patch.object(versions, "library_gap", gap), mock.patch.object(versions, "texts"), mock.patch.object(versions, "sources"):
             versions.tools("slim", args, note)
         found = versions.tools_of(versions.read_pins(folder))
+        self.withdrawn = {h["tool"] for h in note["held"] if h.get("withdrawn")}
         return {t: versions.version(p) for t, p in found.items()}, {h["tool"]: h["why"] for h in note["held"]}, {m["tool"] for m in note["moved"]}
 
     def test_one_tool_stays_behind_alone(self):
@@ -294,6 +337,81 @@ class Night(unittest.TestCase):
         self.assertRegex(held["bat"], "older")
         self.assertRegex(held["fzf"], "another checksum")
         self.assertEqual(moved, {"tokei"})
+        self.assertEqual(self.withdrawn, {"bat", "fzf"})
+        self.git("checkout", "-q", ".")
+        (self.root / "shared/night/not-these.tsv").write_text("# what\tversion\treason\nbat\t1.1.0\tit deletes files\nfzf\t*\twait\nrpm-1\t*\tno\ndeb-1\t*\tno\ntokei\t9.9.9\tx\n")
+        self.commit()
+        now, held, moved = self.tools(lock(bat=("1.1.0", B), fzf=("0.77.0", B), tokei=("12.10.0", B)), env("2026.12.14", "2.2.3"))
+        self.assertEqual((held, moved, now["bat"]), ({"bat": "not-these.tsv: it deletes files", "fzf": "not-these.tsv: wait"}, {"tokei"}, "1.0.0"))
+        self.git("checkout", "-q", ".")
+        _, held, _ = self.tools(lock(bat=("1.2.0", B), fzf=("0.76.0", A), tokei=("12.1.2", A)), env("2026.12.14", "2.2.3"))
+        self.assertEqual(held, {})
+        self.git("checkout", "-q", ".")
+        self.assertRegex(self.held(versions.archive, self.root / "deb-1", versions.datetime.datetime.now(versions.datetime.timezone.utc))[0]["why"], "not-these.tsv: no")
+        self.assertRegex(self.rpm(None)[0][0]["why"], "not-these.tsv: no")
+        self.git("checkout", "-q", ".")
+        self.tools(lock(bat=("1.1.0", B), fzf=("0.76.0", A), tokei=("12.10.0", B)), env("2026.12.14", "2.2.3"), refuse=("bat",))
+        self.assertEqual(self.withdrawn, set()) # it stays behind for another reason
+
+    def not_these(self, text):
+        (self.root / "shared/night/not-these.tsv").write_text(f"# what\tversion\treason\n{text}")
+        (self.root / bundle.NOTE).unlink(missing_ok=True) # commit() takes everything
+        self.commit()
+        self.note()
+
+    def test_the_build_looks_at_the_list_too(self):
+        """The job that works the versions out runs the newest programs, so what it says about the list counts for nothing."""
+        pins, downloads, conf, rpms = "shared/slim/pins/mise.lock", "shared/slim/pins/downloads.env", "deb-1/mkosi.conf", "rpm-1/packages.lock"
+        self.not_these("bat\t1.1.0\tbad\nmise\t2026.12.21\tbad\nfzf\t*\twait\ndeb-1\t*\tbad\nrpm-1\t*\tbad\n")
+        files = {n: (self.root / n).read_text() for n in (pins, downloads, conf, rpms)}
+        def take(**changes):
+            note = (self.root / "night.json").read_bytes()
+            self.out.write_bytes(bundle.packed({bundle.NOTE: note, **{n: d.encode() for n, d in changes.items()}}))
+            try:
+                bundle.take(self.out)
+            except SystemExit as e:
+                return str(e)
+            finally:
+                self.git("checkout", "-q", ".")
+            return None
+        for name, text in {pins: lock(bat=("1.1.0", B), fzf=("0.76.0", A), tokei=("12.1.2", A)), downloads: env("2026.12.21", "2.2.3"), conf: files[conf].replace(OLD, NEW),
+                           rpms: files[rpms].replace("1-1", "1-2").replace(A, B)}.items():
+            with self.subTest(name):
+                self.assertNotEqual(text, files[name])
+                self.assertRegex(take(**{name: text}), "not-these.tsv: bad")
+        self.assertRegex(take(**{pins: lock(bat=("1.0.0", A), fzf=("0.77.0", B), tokei=("12.1.2", A))}), "fzf is in not-these.tsv: wait")
+        # Another version of the same tool goes in, and so does the commit's own file.
+        self.assertIsNone(take(**{pins: lock(bat=("1.2.0", B), fzf=("0.76.0", A), tokei=("12.1.3", B)), downloads: env("2026.12.22", "2.2.3")}))
+        self.assertIsNone(take(**files))
+        # Main's own pins have it: nothing is brought in, so the night goes on, and somebody is told.
+        self.not_these("bat\t1.0.0\tbad\ntokei\t1.0.0\tx\n")
+        self.assertIsNone(take(**files))
+        self.assertIsNone(take(**{pins: lock(bat=("1.1.0", B), fzf=("0.76.0", A), tokei=("12.1.2", A))}))
+        self.assertEqual(bundle.still_there(["shared/slim/pins"]), [["bat", "1.0.0", "bad"]])
+        # Last night's file has it: main's pins count.
+        self.not_these("")
+        self.write(pins, "1.0.0", "1.1.0")
+        bundle.pack(self.out)
+        self.git("checkout", "-q", ".")
+        (self.root / "night.json").unlink()
+        self.not_these("bat\t1.1.0\tbad\n")
+        versions.yesterdays(self.out, "slim")
+        self.assertEqual((self.root / pins).read_text(), files[pins])
+
+    def test_a_line_that_would_do_nothing_stops_the_night(self):
+        for line in ("bat\tv1.1.0\tbad", "bat 1.1.0 bad", "bat\t1.1.0", "bat\t1.1.0\t ", "bta\t1.1.0\tbad", "aqua:x/tokei\t1.1.0\tbad", "deb-1\t1.1.0\tbad", "deb-9\t*\tbad", "bat\t 1.1.0\tbad", "bat\t1\tbad"):
+            with self.subTest(line):
+                self.not_these(line + "\n")
+                self.refuses("not-these.tsv", bundle.not_these)
+                self.refuses("not-these.tsv", bundle.why_not, "shared/slim/pins/mise.lock", b"x")
+
+    def test_what_is_withdrawn_is_told_first(self):
+        held = [{"tool": f"t{n}", "stays": "1", "refused": "2", "why": "no text"} for n in range(12)] + [{"tool": "gone", "stays": "2", "refused": "1", "why": "older\n::x", "withdrawn": True}]
+        with mock.patch.dict(versions.os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(io.StringIO()) as said:
+            versions.tell(held)
+        lines = said.getvalue().splitlines()
+        self.assertEqual((len(lines), lines[0]), (10, "::warning title=withdrawn::gone stays at 2, not 1: older ::x"))
+        self.assertRegex(lines[9], "title=held::4 more: t8, t9, t10, t11")
 
     def test_when_nothing_can_be_found_out_all_stay(self):
         for new in ({"side_effect": RuntimeError("rate limit")}, {"new_lock": lock(bat=("1.1.0", B)), "new_env": env("2026.12.21", "2.2.4")}):
@@ -318,7 +436,9 @@ class Night(unittest.TestCase):
                     files[1].write_text(files[0].read_text().replace(B, C))
                 else:
                     files[0].write_text(lock(bat=("1.1.0", B), fzf=("0.77.0", B)))
-            def licences(command, **_):
+            def licences(command, real=subprocess.run, **how):
+                if command[0] == "git":
+                    return real(command, **how)
                 self.assertIn("--arm64", command)
                 here = [g for g in gaps if g[1] in files[0].read_text()]
                 return argparse.Namespace(returncode=int(bool(here)), stderr="".join(f"libraries:   {g[0]}: no text\n" for g in here))
@@ -351,7 +471,7 @@ class Night(unittest.TestCase):
         main = {n: (self.root / n).read_text() for n in (pins, conf, rpms)}
         self.write(pins, "1.0.0", "1.1.0")
         self.write(conf, OLD, NEW)
-        self.write(rpms, "one", "two")
+        self.write(rpms, "1-1", "1-2")
         night = {n: (self.root / n).read_text() for n in main}
         self.note()
         bundle.pack(self.out)
@@ -375,9 +495,15 @@ class Night(unittest.TestCase):
         self.commit()
         self.assertEqual(start(), {conf, rpms})
         self.clean()
-        self.write(rpms, "one", "three")
+        self.write(rpms, "1-1", "1-3")
         self.commit()
         self.assertEqual(start(), {conf})
+
+    def test_the_real_lists(self):
+        """Each line does something, and main's own pins have nothing that no night may take."""
+        with mock.patch.object(bundle, "ROOT", ROOT), mock.patch.object(bundle, "committed", lambda name: (ROOT / name).read_bytes() if (ROOT / name).is_file() else None):
+            self.assertEqual(bundle.still_there([]), [], "not-these.tsv names what main's own pins have: put the version before there")
+        published.taken_back()
 
     def test_the_real_pins_are_read_and_written_whole(self):
         for side in versions.SIDES.values():
@@ -409,6 +535,8 @@ class Fake(published.Registry):
             start = every.index(last) + 1 if last else 0
             self.following = re.match("<(.*)>", f"</v2/x/tags/list?last={every[start + 1]}>") if start + 2 < len(every) else None
             return json.dumps({"tags": every[start:start + 2]}).encode()
+        if name not in self.parts and name not in self.there[image]:
+            raise published.urllib.error.HTTPError(path, 404, "", {}, None)
         return self.parts[name] if name in self.parts else self.there[image][name]
 
     def signed(self, image, label, digest):
@@ -438,14 +566,18 @@ class Published(unittest.TestCase):
         return index, parts, wanted
 
     def test_the_label(self):
-        tags = {"a": {"2027-01-02": b"", "2027-01-02.2": b"", "versions-2027-01-02.3": b"", "latest": b""}, "b": {"2027-01-02.10": b""}}
-        self.assertEqual(published.free_label(Fake(tags), "slim", "2027-01-02"), "2027-01-02.3")
-        self.assertEqual(published.free_label(Fake(tags), "slim", "2027-01-03"), "2027-01-03")
-        self.assertEqual(published.free_label(Fake({}), "slim", "2027-01-03"), "2027-01-03")
-        # A push while the night is still at work: another label than the night's, and a newer one.
-        push = published.free_label(Fake(tags), "slim", "2027-01-03", 2)
-        self.assertEqual(push, "2027-01-03.2")
-        self.assertGreater(published.order(push), published.order("2027-01-03"))
+        """Always above the day's highest, and a night and a push never take the same one."""
+        day, before = "2027-01-02", {"2027-01-01.9": b""}
+        for there, night, push in (((), day, f"{day}.2"), ([day], f"{day}.3", f"{day}.2"), ([f"{day}.2"], f"{day}.3", f"{day}.4"), ([day, f"{day}.2"], f"{day}.3", f"{day}.4"),
+                                   ([f"{day}.3"], f"{day}.5", f"{day}.4"), ([f"{day}.10", f"{day}.9"], f"{day}.11", f"{day}.12"),
+                                   # An image that failed after its versions file.
+                                   ([f"versions-{day}"], f"{day}.3", f"{day}.2"), ([f"versions-{day}.4", day], f"{day}.5", f"{day}.6")):
+            tags = {"a": before | {"latest": b""} | dict.fromkeys(there[:1], b""), "b": before | dict.fromkeys(there[1:], b"")}
+            with self.subTest(there=there):
+                self.assertEqual((published.free_label(Fake(tags), "slim", day), published.free_label(Fake(tags), "slim", day, 2)), (night, push))
+                for label in (night, push):
+                    self.assertTrue(all(published.order(label) > published.order(t.removeprefix("versions-")) for t in there))
+        self.assertEqual(published.free_label(Fake({}), "slim", day), day)
 
     def test_the_newest(self):
         tags = {"a": {"2027-01-02.9": b"x", "2027-01-02.10": b"y", "latest": b"z"}}
@@ -453,6 +585,120 @@ class Published(unittest.TestCase):
         self.assertIsNone(Fake(tags).newest("b"))
         with self.assertRaisesRegex(SystemExit, "not signed"):
             Fake(tags, unsigned=["2027-01-02.10"]).newest("a")
+
+    def test_a_loaded_image_is_built_on_a_new_one(self):
+        """An old small image has a good signature too."""
+        digest = lambda data: f"sha256:{bundle.hashlib.sha256(data).hexdigest()}"
+        registry = Fake({"a": {"2027-01-01": b"1", "2027-01-02": b"2", "2027-01-02.2": b"3", "2027-01-03": b"4", "latest": b"1", "versions-2027-01-04": b"5"}})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
+            self.back(folder)
+            for data, good in ((b"1", False), (b"2", True), (b"3", True), (b"4", True), (b"5", False), (b"x", False)):
+                (pathlib.Path(folder) / "a-large/image.env").write_text(f"FAMILY=debian\nBASE=a\nBASE_DIGEST={digest(data)}\n")
+                if good:
+                    published.recent(registry, "a-large")
+                else:
+                    with self.assertRaisesRegex(SystemExit, "none of the newest"):
+                        published.recent(registry, "a-large")
+
+    def back(self, folder, *rows, images=("a", "b", "a-large")):
+        for image in images:
+            (pathlib.Path(folder) / image).mkdir(exist_ok=True)
+            (pathlib.Path(folder) / image / "image.env").touch()
+        (pathlib.Path(folder) / "shared/night").mkdir(parents=True, exist_ok=True)
+        (pathlib.Path(folder) / "shared/night/taken-back.tsv").write_text("# image\tlabel\treason\n" + "".join("\t".join(r) + "\n" for r in rows))
+
+    def test_a_night_that_was_taken_back(self):
+        """It is passed over everywhere, its label is not given out again, and "latest" goes back once."""
+        day = "2027-01-02"
+        digest = lambda data: f"sha256:{bundle.hashlib.sha256(data).hexdigest()}"
+        index, parts, wanted = self.image(b"the good file")
+        layers = json.dumps({"layers": [{"digest": wanted}]}).encode()
+        there = {"2027-01-01": index, "versions-2027-01-01": layers, day: b"bad", f"versions-{day}": layers}
+        registry = Fake({"a": there, "a-large": there | {"latest": b"bad"}}, parts)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
+            self.back(folder)
+            self.assertEqual((registry.newest("a")[0], published.go_back(registry)), (day, {"move": [], "stuck": []}))
+            self.back(folder, ("a", day, "why"), ("a-large", day, "why"))
+            self.assertEqual(registry.newest("a"), ("2027-01-01", digest(index)))
+            self.assertEqual(published.yesterday(registry, "slim"), b"the good file")
+            self.assertEqual(published.free_label(registry, "slim", day), f"{day}.3")
+            self.assertEqual(published.go_back(registry), {"move": [{"image": "a-large", "label": "2027-01-01", "digest": digest(index), "from": digest(b"bad")}], "stuck": []})
+            registry.there["a-large"] = there | {"latest": index}
+            self.assertEqual(published.go_back(registry), {"move": [], "stuck": []})
+            for row in (("a", day), ("c", day, "why"), ("a", "latest", "why"), ("a", day, " ")):
+                self.back(folder, row)
+                with self.assertRaisesRegex(SystemExit, "taken-back.tsv"):
+                    registry.newest("a")
+
+    def test_an_image_with_nothing_to_go_back_to_holds_up_no_other(self):
+        bad, good = {"2027-01-02": b"bad", "latest": b"bad"}, {"2027-01-01": b"good"}
+        every = {"none": "a", "ok": "a", "unsigned": "a", "silent": "a", "ok-2": "a"}
+        registry = Fake({"none": bad, "ok": bad | good, "unsigned": bad | {"2027-01-01.3": b"?"}, "ok-2": bad | good}, unsigned=["2027-01-01.3"]) # "silent" is not there
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)), mock.patch.object(published, "images", lambda side: every):
+            self.back(folder, *((image, "2027-01-02", "why") for image in every), images=every)
+            found = published.go_back(registry)
+        self.assertEqual([m["image"] for m in found["move"]], ["ok", "ok-2"])
+        self.assertEqual({s["image"]: re.search("no good image|not signed|404", s["why"])[0] for s in found["stuck"]}, {"none": "no good image", "unsigned": "not signed", "silent": "404"})
+
+    def test_a_bad_night_does_not_come_back_through_another_image(self):
+        """All images of a night have one file. So one line in the list passes over it, and over what started from it."""
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)):
+            git = lambda *args: subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t", *args], check=True, capture_output=True, text=True).stdout.strip()
+            def commit(*rows):
+                self.back(folder, *rows)
+                git("add", "-A")
+                git("commit", "-qm", "x", "--allow-empty")
+                return git("rev-parse", "HEAD")
+            git("init", "-q")
+            before, parts, there = commit(), {}, {"a": {}, "b": {}, "a-large": {}}
+            def publish(label, file, commit_, *images):
+                index, more, wanted = self.image(file, commit_)
+                parts.update(more)
+                for image in images:
+                    there[image] |= {label: index, f"versions-{label}": json.dumps({"layers": [{"digest": wanted}]}).encode()}
+            def start(side="slim"):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    return published.yesterday(Fake(there, parts), side)
+            publish("2027-01-01", b"good", before, "a", "b")
+            publish("2027-01-01", b"large", before, "a-large")
+            publish("2027-01-02", b"bad", before, "a", "b")
+            publish("2027-01-02", b"large 2", before, "a-large") # the same label, another night's file
+            self.assertEqual((start(), start("large")), (b"bad", b"large 2"))
+            row = ("a", "2027-01-02", "why")
+            commit(row)
+            self.assertEqual((start(), start("large")), (b"good", b"large 2"))
+            # A push and a night from the bad file, before anybody knew: each with a label of its own.
+            publish("2027-01-02.2", b"bad, after a push", before, "b")
+            publish("2027-01-03", b"bad, a night later", before, "a", "b")
+            self.assertEqual(start(), b"good")
+            # The first one made with the line in the list counts again, also once another line comes that is newer than it.
+            after = git("rev-parse", "HEAD")
+            publish("2027-01-04", b"repaired", after, "b")
+            self.assertEqual(start(), b"repaired")
+            commit(row, ("b", "2027-01-05", "why"))
+            publish("2027-01-05", b"bad again", after, "a", "b")
+            self.assertEqual(start(), b"repaired")
+            # And the other way round: a line for a loaded image changes nothing for the small ones.
+            commit(row, ("b", "2027-01-05", "why"), ("a-large", "2027-01-02", "why"), ("a-large", "2027-01-04", "why"))
+            self.assertEqual((start(), start("large")), (b"repaired", b"large"))
+
+    def test_a_file_of_the_other_side_brings_nothing_in(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = pathlib.Path(folder.name) / "repo"
+        for name, text in {"x-slim/image.env": f"FAMILY=ubuntu\nSNAPSHOT={OLD}\n", "x-loaded/image.env": f"FAMILY=ubuntu\nBASE=x-slim\nSNAPSHOT={OLD}\n", "shared/night/not-these.tsv": "# x\n"}.items():
+            (root / name).parent.mkdir(parents=True)
+            (root / name).write_text(text)
+        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t", "commit", "-qm", "x"]):
+            subprocess.run(["git", "-C", root, *args], check=True)
+        with mock.patch.object(bundle, "ROOT", root), mock.patch.object(versions, "ROOT", root):
+            old = {n: (root / n).read_bytes() for n in ("x-slim/image.env", "x-loaded/image.env")}
+            note = {"label": "2027-01-02", "epoch": 1798848000, "commit": bundle.git("rev-parse", "HEAD").decode().strip()}
+            (root.parent / "night.tar").write_bytes(bundle.packed({bundle.NOTE: json.dumps(note).encode(), **{n: d.replace(OLD.encode(), b"20261231T000000Z") for n, d in old.items()}}))
+            for side, ours in (("slim", "x-slim/image.env"), ("large", "x-loaded/image.env")):
+                versions.yesterdays(root.parent / "night.tar", side)
+                self.assertEqual({n for n, d in old.items() if (root / n).read_bytes() != d}, {ours})
+                bundle.git("checkout", "-q", ".")
 
     def test_more_labels_than_the_registry_gives_at_once(self):
         days = [f"2027-01-{d:02}" for d in range(1, 30)]
@@ -477,14 +723,32 @@ class Published(unittest.TestCase):
         found = published.rpm_list(Fake({name: {"2027-01-02": index, "versions-2027-01-02": layers}}, parts), name)
         self.assertEqual(found, (ROOT / name / "packages.lock").read_bytes())
 
+    def test_a_base_without_its_versions_file(self):
+        """Only the loaded image on that small one stays behind."""
+        index, parts, _ = self.image(b"x")
+        registry = Fake({"a": {"2027-01-02": index}, "b": {"2027-01-02": index}}, parts)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(published, "ROOT", pathlib.Path(folder)), mock.patch.object(published, "Registry", lambda _: registry), \
+                mock.patch.object(published, "images", lambda side: {"a-large": "a", "b-large": "b"}), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.back(folder)
+            (pathlib.Path(folder) / "a/packages.lock").touch() # b is of a family without such a list
+            with mock.patch.object(published.sys, "argv", ["x", "bases", "o", f"{folder}/bases"]):
+                published.main()
+            self.assertRegex((pathlib.Path(folder) / "bases").read_text(), r"\Ab-large sha256:\w+\n\Z")
+        self.assertRegex(said.getvalue(), "not in the registry.*a-large is not renewed")
+
     def test_yesterdays_file(self):
         index, parts, wanted = self.image(b"the file")
         old = {"a": {"2027-01-01": b"{}"}}
         layers = lambda digest: json.dumps({"layers": [{"digest": digest}]}).encode()
         registry = Fake(old | {"b": {"2027-01-02": index, "versions-2027-01-02": layers(wanted)}}, parts)
         self.assertEqual(published.yesterday(registry, "slim"), b"the file")
-        with self.assertRaisesRegex(SystemExit, "not the file its image names"):
-            published.yesterday(Fake(old | {"b": {"2027-01-02": index, "versions-2027-01-02": layers("sha256:" + A)}}, parts), "slim")
+        # A file that is gone or another one: the next newest image counts, and somebody is told.
+        for there in ({}, {"versions-2027-01-02": layers("sha256:" + A)}):
+            broken = {"b": {"2027-01-02": index} | there}
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                self.assertEqual(published.yesterday(Fake({"a": {"2027-01-01": index, "versions-2027-01-01": layers(wanted)}} | broken, parts), "slim"), b"the file")
+                self.assertIsNone(published.yesterday(Fake(broken, parts), "slim"))
+            self.assertRegex(said.getvalue(), "cove-b:.*2027-01-02.*next newest image counts")
         with self.assertRaisesRegex(SystemExit, "not what its digest says"):
             published.yesterday(Fake(registry.there, parts | {wanted: b"another"}), "slim")
         self.assertIsNone(published.yesterday(Fake({}), "slim"))

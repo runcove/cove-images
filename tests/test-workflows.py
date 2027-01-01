@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The workflows know every image, and no job has more rights than it needs. Needs PyYAML and bash."""
 import copy
+import datetime
 import hashlib
 import json
 import os
@@ -14,7 +15,7 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "build-large", "publish", "publish-large")}
+FLOWS = {n: yaml.safe_load((ROOT / f".github/workflows/{n}.yml").read_text()) for n in ("build", "build-large", "publish", "publish-large", "take-back")}
 # Without the large images (BASE), which build.yml and publish.yml do not make.
 FOLDERS = sorted(p.parent.name for p in ROOT.glob("*/image.env") if not re.search("^BASE=", p.read_text(), re.M))
 LARGE = sorted(p.parent.name for p in ROOT.glob("*/image.env") if p.parent.name not in FOLDERS)
@@ -40,6 +41,8 @@ def wrong(folders, publish):
     for name, before in (("ready", ["images"]), *((name, ["ready", "versions", *LAST[:n]]) for n, name in enumerate(LAST))):
         if set(jobs[name]["needs"]) != {*before, *builds}:
             out.append(f"{name} waits for {jobs[name]['needs']}")
+    if jobs["publish"]["outputs"] != {f: f"${{{{ steps.copy.outputs.{f} }}}}" for f in folders}:
+        out.append("publish does not say of each image that it was copied")
     return out
 
 
@@ -78,9 +81,9 @@ LATEST = """      - name: Move "latest"
 
 def as_large(same):
     """publish.yml's text as publish-large.yml has it."""
-    # An image without a large version is left out: its job, its places in `needs` and in IMAGES.
+    # An image without a large version is left out: its job, its places in `needs`, in the outputs and in IMAGES.
     for image in sorted(set(FOLDERS) - {name.replace("-loaded", "-slim") for name in LARGE}):
-        for gone in (rf"  build-{image}:\n(?:    .*\n)+\n", rf"      - build-{image}\n", rf"(?<=[ ]){image} "):
+        for gone in (rf"  build-{image}:\n(?:    .*\n)+\n", rf"      - build-{image}\n", rf"      {image}: .*\n", rf"(?<=[ ]){image} "):
             same, count = re.subn(gone, "", same)
             assert count, (image, gone)
     start, end = same.index("  schedule:\n"), same.index("\npermissions: {}\n")
@@ -101,7 +104,7 @@ class Workflows(unittest.TestCase):
 
     def test_a_missing_place_is_found(self):
         new = sorted([*FOLDERS, "x-1"])
-        self.assertEqual(len(wrong(new, FLOWS["publish"])), 3 + len(LAST))
+        self.assertEqual(len(wrong(new, FLOWS["publish"])), 4 + len(LAST))
         listed = copy.deepcopy(FLOWS["publish"])
         listed["env"]["IMAGES"] += " x-1"
         self.assertTrue(any(w.startswith("build jobs") for w in wrong(new, listed)))
@@ -190,6 +193,56 @@ class Workflows(unittest.TestCase):
             self.assertIn(" && github.event.workflow_run." + part.removeprefix("workflow_run."), first)
         self.assertEqual(first.count("||"), 1)
 
+    def test_latest_goes_back(self):
+        flow = FLOWS["take-back"]
+        self.assertEqual(flow[True], {"push": {"branches": ["main"], "paths": ["shared/night/taken-back.tsv"]}})
+        which, move = flow["jobs"]["which"], flow["jobs"]["move"]
+        self.assertEqual((which["permissions"], move["permissions"], move["environment"]), ({"contents": "read"}, {"packages": "write"}, "publish"))
+        self.assertFalse(any("uses" in s for s in move["steps"]), "the job that may write runs nothing of this repository")
+        # An image that can't go back does not stop the others: the first job stays green, and a last one without rights ends red.
+        last = flow["jobs"]["stuck"]
+        self.assertEqual((last["needs"], last["permissions"]), (["which", "move"], {}))
+        self.assertEqual(last["if"], "${{ !cancelled() && needs.which.result == 'success' && needs.which.outputs.stuck != '[]' }}")
+        self.assertEqual((move["needs"], "stuck" in move["if"]), ("which", False))
+        first = which["steps"][-1]["run"]
+        for stuck in ([], [{"image": "x-1-loaded", "why": "none is left"}]):
+            found = json.dumps({"move": [{"image": "x-2-loaded"}], "stuck": stuck})
+            with tempfile.TemporaryDirectory() as t:
+                ran = subprocess.run(["bash", "-eo", "pipefail", "-c", "python3() { echo '" + found + "'; }\n" + first.replace(".github/cosign.sh", "true")], check=False, capture_output=True,
+                                     env={"PATH": os.environ["PATH"], "RUNNER_TEMP": t, "GITHUB_OUTPUT": f"{t}/out", "OWNER": "o"})
+                self.assertEqual((ran.returncode, dict(line.split("=", 1) for line in pathlib.Path(t, "out").read_text().splitlines())),
+                                 (0, {"images": '[{"image":"x-2-loaded"}]', "stuck": json.dumps(stuck, separators=(",", ":"))}))
+        told = subprocess.run(["bash", "-eo", "pipefail", "-c", last["steps"][0]["run"]], check=False, capture_output=True, text=True, env={"PATH": os.environ["PATH"], "STUCK": json.dumps(stuck)})
+        self.assertEqual((told.returncode, told.stdout), (1, "::error::latest of x-1-loaded is still the one that was taken back: none is left\n"))
+        label = next(s for s in FLOWS["publish-large"]["jobs"]["label"]["steps"] if s["name"] == "Label")["env"]
+        env, run = move["steps"][0]["env"], move["steps"][0]["run"]
+        for name in ("COSIGN", "COSIGN_SHA256", "ORAS", "ORAS_SHA256", "IDENTITY"):
+            self.assertEqual(env[name], label[name])
+        with tempfile.TemporaryDirectory() as t:
+            t = pathlib.Path(t)
+            (t / "oras").write_text(f"""#!/bin/bash
+case "$1" in login) ;; tag) echo "$2 $3" >> {t}/moved ;; resolve) if [[ "$2" != *:latest ]]; then echo "$THERE"; elif [ -e {t}/moved ]; then tail -n1 {t}/moved | grep -o 'sha256:[0-9a-f]*'; else echo "$LATEST"; fi ;; esac""")
+            (t / "cosign").write_text('#!/bin/bash\n[ "$SIGNED" = yes ]')
+            for f in ("oras", "cosign"):
+                (t / f).chmod(0o755)
+            subprocess.run(["tar", "-czf", t / "oras.tar", "-C", t, "oras"], check=True)
+            sha = lambda f: hashlib.sha256((t / f).read_bytes()).hexdigest()
+            (t / "run").mkdir()
+            good = {"PATH": os.environ["PATH"], "RUNNER_TEMP": f"{t}/run", "GITHUB_STEP_SUMMARY": f"{t}/s", "FOLDER": "x-1-loaded", "LABEL": "2027-01-01", "DIGEST": "sha256:" + "a" * 64, "OWNER": "O", "FROM": "sha256:" + "c" * 64, "LATEST": "sha256:" + "c" * 64,
+                    "TOKEN": "t", "IDENTITY": "i", "THERE": "sha256:" + "a" * 64, "SIGNED": "yes", "COSIGN": "cosign", "COSIGN_SHA256": sha("cosign"), "ORAS": "oras.tar", "ORAS_SHA256": sha("oras.tar")}
+            fake = f'curl() {{ local a=("$@"); cp "{t}/${{a[-1]}}" "${{a[-2]}}"; }}\n'
+            for change, moves in (({}, True), ({"SIGNED": "no"}, False), ({"THERE": "sha256:" + "b" * 64}, False), ({"FOLDER": "x-1-slim"}, False), ({"FOLDER": "../x-loaded"}, False),
+                                  ({"LABEL": "latest"}, False), ({"DIGEST": "latest"}, False), ({"FROM": ""}, False), ({"COSIGN_SHA256": "0" * 64}, False), ({"ORAS_SHA256": "0" * 64}, False)):
+                (t / "moved").unlink(missing_ok=True)
+                done = subprocess.run(["bash", "-eo", "pipefail", "-c", fake + run.replace('"$ORAS"\n', '"$RUNNER_TEMP/oras.tar.gz" "$ORAS"\n').replace('"$COSIGN"\n', '"$RUNNER_TEMP/cosign" "$COSIGN"\n')],
+                                      env=good | change, check=False, capture_output=True, text=True)
+                self.assertEqual((done.returncode == 0, (t / "moved").exists()), (moves, moves), (change, done.stderr))
+            # A good new one is there in the meantime: nothing to do, and nothing wrong.
+            (t / "moved").unlink(missing_ok=True)
+            done = subprocess.run(["bash", "-eo", "pipefail", "-c", fake + run.replace('"$ORAS"\n', '"$RUNNER_TEMP/oras.tar.gz" "$ORAS"\n').replace('"$COSIGN"\n', '"$RUNNER_TEMP/cosign" "$COSIGN"\n')],
+                                  env=good | {"LATEST": "sha256:" + "d" * 64}, check=False, capture_output=True, text=True)
+            self.assertEqual((done.returncode, (t / "moved").exists()), (0, False), done.stderr)
+
     def test_a_push_does_not_wait_for_a_night(self):
         for name in ("publish", "publish-large", "build", "build-large"):
             self.assertIn("${{ github.event_name }}", FLOWS[name]["concurrency"]["group"], name)
@@ -207,6 +260,9 @@ class Workflows(unittest.TestCase):
                     self.assertEqual(steps[at]["env"], {"VERSIONS": "${{ inputs.versions }}"})
                     self.assertLess(steps[at]["run"].index("sha256sum -c"), steps[at]["run"].index("bundle.py take"))
                     self.assertEqual([s.get("uses", "").split("@")[0] for s in steps[:at]], ["actions/checkout", "actions/download-artifact"])
+        base = next(s for s in FLOWS["build-large"]["jobs"]["build"]["steps"] if "fetch-base.sh" in s.get("run", ""))
+        self.assertEqual(base["env"]["VERSIONS"], "${{ inputs.versions }}")
+        self.assertRegex(base["run"], r'(?m)^\[ -z "\$VERSIONS" \] \|\| python3 shared/night/published.py recent "\$OWNER" "\$IMAGE"\n.*fetch-base.sh')
         for name in ("publish", "publish-large"):
             jobs = FLOWS[name]["jobs"]
             self.assertEqual(jobs["versions"]["permissions"], {"contents": "read"})
@@ -219,7 +275,8 @@ class Workflows(unittest.TestCase):
 
     def test_what_is_not_from_these_versions_is_not_signed(self):
         run = next(s["run"] for s in FLOWS["publish"]["jobs"]["sign"]["steps"] if "run" in s)
-        part = run[run.index("basic="):run.index("# What is signed says")]
+        part = run[run.index("basic="):run.index("# The next night starts")]
+        types = {1: "amd64", 2: "amd64+arm64"}
         sha = lambda text: "sha256:" + hashlib.sha256(text.encode()).hexdigest()
         def signs(*records, broken=False, versions="v" * 64):
             """Does the check let an image through whose halves have these records?"""
@@ -231,12 +288,13 @@ class Workflows(unittest.TestCase):
                     (store / sha(text)).write_text(text + ("x" if broken else ""))
                     return sha(text)
                 for record in records:
-                    halves.append({"digest": put({"config": {"digest": put({"sources": record})}})})
+                    halves.append({"digest": put({"config": {"digest": put({"sources": record})}}), "platform": {"architecture": ("amd64", "arm64")[len(halves)]}})
                 digest = put({"manifests": halves})
                 fake = f"""curl() {{ local out=/dev/stdout url="${{*: -1}}"; while [ $# -gt 0 ]; do [ "$1" != -o ] || out="$2"; shift; done
                     case "$url" in *token*) echo '{{"token":"t"}}' > "$out" ;; *) cat "{store}/${{url##*/}}" > "$out" ;; esac; }}"""
                 return subprocess.run(["bash", "-eo", "pipefail", "-c", f"{fake}\nname=cove-x-1\n{part}\n: signs"], check=False, capture_output=True, env={
-                    "PATH": os.environ["PATH"], "RUNNER_TEMP": t, "OWNER": "o", "TOKEN": "t", "DIGEST": digest, "GITHUB_SHA": "c" * 40, "VERSIONS": versions}).returncode == 0
+                    "PATH": os.environ["PATH"], "RUNNER_TEMP": t, "OWNER": "o", "TOKEN": "t", "DIGEST": digest, "TYPES": types.get(len(records), "amd64"),
+                    "GITHUB_SHA": "c" * 40, "VERSIONS": versions}).returncode == 0
         good = {"recipe_commit": "c" * 40, "versions_sha256": "v" * 64}
         self.assertTrue(signs(good))
         self.assertTrue(signs(good, good))
@@ -246,6 +304,89 @@ class Workflows(unittest.TestCase):
             self.assertFalse(signs(*halves), halves)
         self.assertFalse(signs(good, versions=""))
         self.assertFalse(signs(good, broken=True))
+
+    def test_an_image_is_signed_only_after_all_of_its_copy(self):
+        """The whole steps of "publish" and then "sign", with stand-ins for curl, oras and cosign."""
+        steps = {name: next(s for s in FLOWS["publish"]["jobs"][name]["steps"] if "run" in s) for name in ("publish", "sign", "label")}
+        self.assertEqual(steps["publish"]["id"], "copy")
+        self.assertEqual(steps["sign"]["env"]["COPIED"], "${{ needs.publish.outputs[matrix.image] }}")
+        for name in steps:
+            self.assertEqual(steps[name]["env"]["VERSIONS"], "${{ needs.versions.outputs.sha256 }}")
+        for name in ("publish", "sign"):
+            self.assertEqual(steps[name]["env"]["LABEL"], "${{ needs.versions.outputs.label }}")
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+
+        def walk(fails="", trust=False, night=True, other="", **says):
+            """What oras and cosign were asked for. `fails`: an oras command that does. `trust`: "sign" is told that the copy went well.
+            `other`: the versions file that is in the registry instead."""
+            with tempfile.TemporaryDirectory() as t:
+                t = pathlib.Path(t)
+                blobs = t / "layout/blobs/sha256"
+                blobs.mkdir(parents=True)
+                def put(value):
+                    data = json.dumps(value).encode()
+                    (blobs / sha(data)).write_bytes(data)
+                    return f"sha256:{sha(data)}"
+                (t / "versions.tar").write_text("versions")
+                versions = sha(b"versions") if night else ""
+                config = put({"sources": {"recipe_commit": "c" * 40} | ({"versions_sha256": versions} if night else {})})
+                digest = put({"mediaType": "application/vnd.oci.image.index.v1+json",
+                              "manifests": [{"digest": put({"config": {"digest": config}}), "platform": {"architecture": "amd64"}}]})
+                def program(path, text):
+                    path.write_text(f"#!/bin/bash\n{text}\n")
+                    path.chmod(0o755)
+                program(t / "oras", f'''echo "oras $1" >> {t}/asked; [ "$1" != "{fails}" ] || exit 1
+                    case "$1" in
+                        push) [ "{fails}" = silently ] || echo '{json.dumps({"layers": [{"digest": f"sha256:{other or versions}"}]})}' > {t}/there ;;
+                        manifest) cat {t}/there ;;
+                        tag) touch {t}/tagged ;;
+                        resolve) [ -e {t}/tagged ] && echo {digest} || {{ echo "x: not found" >&2; exit 1; }} ;;
+                    esac''')
+                program(t / "cosign", f'echo "cosign $1" >> {t}/asked')
+                subprocess.run(["tar", "-czf", t / "oras.tar", "-C", t, "oras"], check=True)
+                fake = f"""curl() {{ local from out=/dev/stdout url="${{*: -1}}"; while [ $# -gt 0 ]; do [ "$1" != -o ] || out="$2"; shift; done
+                    case "$url" in https://oras) from={t}/oras.tar ;; https://cosign) from={t}/cosign ;; *token*) from={t}/token ;; *manifests/versions-*) from={t}/there ;;
+                    *) from={blobs}/${{url##*:}} ;; esac; cat "$from" > "$out"; }}"""
+                (t / "token").write_text('{"token":"t"}')
+                (t / "asked").touch()
+                env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": f"{t}/run", "GITHUB_OUTPUT": f"{t}/out", "GITHUB_STEP_SUMMARY": f"{t}/s", "IMAGES": "x-1 x-2",
+                       "FOLDER": "x-1", "DIGEST": digest, "TYPES": "amd64", "VERSION": today, "LABEL": today if night else "", "VERSIONS": versions, "OWNER": "o", "TOKEN": "t",
+                       "GITHUB_SHA": "c" * 40, "IDENTITY": "i", "ORAS": "https://oras", "ORAS_SHA256": sha((t / "oras.tar").read_bytes()),
+                       "COSIGN": "https://cosign", "COSIGN_SHA256": sha((t / "cosign").read_bytes())} | says
+                (t / "run").mkdir()
+                (t / "out").touch()
+                codes = []
+                for name in steps:
+                    copied = dict(line.split("=", 1) for line in (t / "out").read_text().splitlines())
+                    env["COPIED"] = digest if trust else copied.get("x-1", "")
+                    codes.append(subprocess.run(["bash", "-eo", "pipefail", "-c", f"{fake}\n{steps[name]['run']}"], cwd=t, env=env,
+                                                check=False, capture_output=True).returncode == 0)
+                return codes, (t / "asked").read_text().splitlines()
+
+        before, copied = ["oras login", "oras resolve"], ["oras login", "oras resolve", "oras cp"]
+        both = [*before, "oras push", "oras cp"]
+        signed = ["cosign login", "cosign sign", "cosign verify"]
+        ready = ["oras login", "cosign login", "cosign verify"]
+        label = ["oras resolve", "oras tag", "oras resolve"]
+        self.assertEqual(walk(), ([True] * 3, [*both, *signed, *ready, "oras manifest", *label]))
+        self.assertEqual(walk(night=False), ([True] * 3, [*copied, *signed, *ready, *label]))
+        # The versions go first: no image without them. And whatever fails, nothing is signed.
+        self.assertEqual(walk("push")[0][:2], [False, False])
+        self.assertNotIn("oras cp", walk("push")[1])
+        for how in ({"fails": "push"}, {"fails": "cp"}, {"fails": "silently"}, {"other": "0" * 64}):
+            self.assertNotIn("cosign sign", walk(**how)[1], how)
+            # "sign" and "label" look for the versions themselves. (The image they ask the registry for, under its checksum.)
+            if how != {"fails": "cp"}:
+                codes, asked = walk(trust=True, **how)
+                self.assertEqual((codes[1:], "cosign sign" in asked, "oras tag" in asked), ([False, False], False, False), how)
+        # What a build says of its own image is looked at before the copy, and by "sign" for itself.
+        for says in ({"VERSION": "2099-01-01"}, {"VERSION": "2026-01-01"}, {"VERSION": f"{today}.2"}, {"VERSION": "2099-01-01", "LABEL": "2099-01-01"},
+                     {"VERSION": "2099-01-01", "night": False}, {"TYPES": "amd64+arm64"}):
+            codes, asked = walk(**says)
+            self.assertEqual((codes[:2], [a for a in asked if a in ("oras cp", "oras push", "cosign sign")]), ([False, False], []), says)
+            codes, asked = walk(trust=True, **says)
+            self.assertEqual((codes[:2], "cosign sign" in asked), ([False, False], False), says)
 
     def test_only_main_publishes_and_at_night_only_with_its_switch(self):
         for name in LAST:

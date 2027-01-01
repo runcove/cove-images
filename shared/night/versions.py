@@ -36,8 +36,6 @@ ROOT = HERE.parent.parent
 STAMP = r"\d{8}T\d{6}Z"
 # An archive that stands still for so many days is told.
 STALE = 5
-# Which tool a line of a settings file belongs to, by the start of its name. The longer one first.
-OWNERS = {"RUSTUP": "rustup", "RUST": "rust", "MISE": "mise", "UV": "uv", "PYTHON": "python", "VAULT": "vault"}
 SIDES = {
     "slim": {"pins": "shared/slim/pins", "arm64": "shared/arm64/pins", "update": "shared/tools/update-pins.py", "libraries": "licences/libraries.py",
              "exceptions": "licences/library-exceptions.tsv", "grype": [".grype.yaml"]},
@@ -68,31 +66,7 @@ def get(url):
 
 # The pins, by tool
 
-def short(name):
-    """mise's name for a tool may name its place too: aqua:XAMPPRocky/tokei."""
-    return name.rpartition("/")[2]
-
-
-def split(file, text):
-    """(what is no tool's, {tool: its part}) of a pins file."""
-    head, parts, tool = "", {}, None
-    for line in text.splitlines(keepends=True):
-        if file == "mise.lock":
-            if m := re.match(r'\[\[tools\."?([^"\]]+)"?\]\]', line):
-                tool = short(m[1])
-        elif file.endswith(".env"):
-            tool = next((t for start, t in OWNERS.items() if line.startswith(f"{start}_")), None)
-        elif file == "licences.tsv":
-            tool = short(line.split("\t")[0])
-        elif file == "keyring.txt": # with all it needs, so one tool
-            tool = "keyring"
-        elif m := re.match(r"([A-Za-z0-9._-]+)==", line):
-            tool = m[1]
-        if tool:
-            parts[tool] = parts.get(tool, "") + line
-        else:
-            head += line
-    return head, parts
+split = bundle.rules.split
 
 
 def read_pins(folder):
@@ -218,9 +192,16 @@ def weaknesses(changed, side, grype, work):
     return {(t, v): seen.get((t, v, "whole"), set()) & seen.get((t, v, "inside"), set()) for t, v in out}
 
 
+def not_this(what, number_):
+    """The reason why no night may take this, from not-these.tsv, or None."""
+    return next((f"not-these.tsv: {reason}" for name, which, reason in bundle.not_these() if name == what and which in ("*", number_)), None)
+
+
 def refused(tool, old, new, module, found, work):
     """Why this tool stays at its old version, or None."""
     a, b = version(old), version(new)
+    if why := not_this(tool, b):
+        return why
     if a == b:
         return None if sums(old) == sums(new) else f"{b} has another checksum than before"
     if number(b) < number(a):
@@ -250,6 +231,10 @@ def run(*command):
                            + " ".join(done.stderr.strip().splitlines()[-3:])[:300])
 
 
+class Withdrawn(ValueError):
+    """What we have is not what its maker offers any more. We keep it, and a person has to hear of it the same morning."""
+
+
 def unchanged(commit, *paths):
     return not subprocess.run(["git", "-C", ROOT, "diff", "--quiet", commit, "HEAD", "--", *paths], check=False, capture_output=True).returncode
 
@@ -266,13 +251,19 @@ def yesterdays(path, side):
     folders = (f"{folder}/", f"{SIDES[side]['arm64']}/")
     if not (pins := unchanged(commit, folder)):
         say("main's pins have changed since the last published image, so they count")
+    elif why := next((f"{n}: {w}" for n, data in files.items() if n.startswith(folders) and (w := bundle.why_not(n, data))), None):
+        pins = False # all of them fit each other, or none
+        say(f"last night's pins are not taken: {why}")
     for name, data in files.items():
         image = (ROOT / name).parent
         while image != ROOT and not (image / "image.env").exists():
             image = image.parent
-        if pins if name.startswith(folders) else image != ROOT and unchanged(commit, name):
-            bundle.allowed(name, data)
-            (ROOT / name).write_bytes(data)
+        ours = image != ROOT and ("BASE" in settings(image)) == (side == "large") # a file of the other side brings nothing in here
+        if pins if name.startswith(folders) else ours and unchanged(commit, name):
+            if why := bundle.why_not(name, data):
+                say(f"last night's {name} is not taken: {why}")
+            else:
+                (ROOT / name).write_bytes(data)
 
 
 def tools(side, args, note):
@@ -292,7 +283,7 @@ def tools(side, args, note):
         changed = {t: (was[t], now[t]) for t in sorted(now) if version(was[t]) != version(now[t])}
         found = weaknesses(changed, side, args.grype, args.work) if args.grype else {}
         for tool in sorted(t for t in now if was[t] != now[t]):
-            if why := refused(tool, was[tool], now[tool], module, found, args.work):
+            if why := refused(tool, was[tool], now[tool], module, found, args.work) or not_the_same(folder, old, new, tool):
                 held[tool] = why
         while True:
             write_pins(folder, old, new, held)
@@ -306,6 +297,10 @@ def tools(side, args, note):
                 if side == "slim":
                     sources(folder, module)
                     run(sys.executable, ROOT / s["update"], "--check")
+                # Found here, it costs the night's tools and not the whole night.
+                for path in (*before, ROOT / s["exceptions"], ROOT / "licences/program-sources.tsv"):
+                    if bundle.rules.may_change(name := str(path.relative_to(ROOT))) and (why := bundle.why_not(name, path.read_bytes())):
+                        raise RuntimeError(f"{name}: {why}")
                 break
             held |= more
     except Exception as e: # pylint: disable=broad-except
@@ -317,9 +312,20 @@ def tools(side, args, note):
     for tool in sorted(now):
         a, b = version(was[tool]), version(now[tool])
         if tool in held:
-            note["held"].append({"tool": tool, "stays": a, "refused": b, "why": held[tool]})
+            # Another checksum for the same version, or an older version than ours.
+            back = {"withdrawn": True} if number(b) < number(a) or a == b and sums(was[tool]) != sums(now[tool]) else {}
+            note["held"].append({"tool": tool, "stays": a, "refused": b, "why": held[tool], **back})
         elif was[tool] != now[tool]:
             note["moved"].append({"tool": tool, "from": a, "to": b})
+
+
+def not_the_same(folder, old, new, tool):
+    """Why this tool's new version is not the same tool from the same place (rules.py), or None."""
+    for file, (head, parts) in new.items():
+        text = old[file][0] + "".join(parts.get(t, part) if t == tool else part for t, part in old[file][1].items())
+        if why := bundle.why_not(str((folder / file).relative_to(ROOT)), text.encode()):
+            return why
+    return None
 
 
 def arm64(side, work, moved):
@@ -414,6 +420,8 @@ def archive(image, note, now):
     else:
         url = f"https://snapshot.debian.org/mr/timestamp?archive=debian&after={(now - datetime.timedelta(days=7)).strftime('%Y%m%dT%H%M%SZ')}"
     try:
+        if why := not_this(image.name, "*"):
+            raise ValueError(why)
         ago = lambda hours: (now - datetime.timedelta(hours=hours)).strftime("%Y%m%dT%H%M%SZ")
         # A copy of Debian's archive can still be on its way for a while after it is listed.
         moment = newest(get(url).decode(), "ubuntu" if ubuntu else "debian", ago(3))
@@ -429,9 +437,7 @@ def archive(image, note, now):
         f.write_text(pattern.sub(rf"\g<1>{moment}", f.read_text()))
 
 
-def parts_of(text):
-    """A version in the pieces that rpm compares: numbers above letters, and "~" below everything, also below the end."""
-    return [(-1, 0, "") if p == "~" else (0, 1, "") if p == "^" else (2, int(p), "") if p.isdigit() else (1, 0, p) for p in re.findall(r"\d+|[A-Za-z]+|[~^]", text)] + [(0, 0, "")]
+parts_of = bundle.rules.parts_of
 
 
 def older(old, new):
@@ -458,6 +464,8 @@ def rpm_list(image, side, args, note):
         more = [] if side == "slim" else ["/cache"]
         more += ["--arm64"] if "arm64" in lock.name else []
         try:
+            if why := not_this(image.name, "*"):
+                raise ValueError(why)
             if not args.builder:
                 raise RuntimeError("no --builder to work it out in")
             if side == "large" and "arm64" in lock.name:
@@ -470,10 +478,13 @@ def rpm_list(image, side, args, note):
             if not new.startswith("# ") or not re.search(rf" {STAMP}\n", new) or len(new.splitlines()) < len(old.splitlines()) * 0.8:
                 raise ValueError("the new list is not whole")
             if back := older(old, new):
-                raise ValueError(f"older than before: {', '.join(back[:5])}")
+                raise Withdrawn(f"older than before: {', '.join(back[:5])}")
+            if why := bundle.why_not(str(lock.relative_to(ROOT)), lock.read_bytes()):
+                raise ValueError(why)
         except Exception as e: # pylint: disable=broad-except
             lock.write_text(old)
-            note["held"].append({"tool": f"the packages of {image.name}{' (arm64)' if 'arm64' in lock.name else ''}", "stays": "the list it had", "refused": "", "why": f"{type(e).__name__}: {str(e)[:300]}"})
+            note["held"].append({"tool": f"the packages of {image.name}{' (arm64)' if 'arm64' in lock.name else ''}", "stays": "the list it had", "refused": "",
+                                 "why": f"{type(e).__name__}: {str(e)[:300]}", **({"withdrawn": True} if isinstance(e, Withdrawn) else {})})
             continue
         finally:
             if base:
@@ -502,9 +513,16 @@ def main():
     note = {"label": args.label or now.strftime("%Y-%m-%d"), "epoch": int(now.timestamp()), "commit": bundle.git("rev-parse", "HEAD").decode().strip(),
             "side": args.side, "held": [], "moved": []}
     images = [p.parent for p in sorted(ROOT.glob("*/image.env")) if ("BASE" in settings(p.parent)) == (args.side == "large")]
+    for what, which, reason in bundle.still_there((SIDES[args.side]["pins"], SIDES[args.side]["arm64"])):
+        note["held"].append({"tool": what, "stays": which, "refused": "", "withdrawn": True,
+                             "why": f"main's own pins hold it, and not-these.tsv names it ({reason}). No night can go below main: change main's pins"})
     yesterdays(args.yesterday, args.side)
     if args.bases:
         bases = dict(line.split() for line in args.bases.read_text().splitlines())
+        # Where the small image's list of packages is not to be had, the loaded one stays on the base in the commit (published.py).
+        for image in [i for i in images if i.name not in bases]:
+            images.remove(image)
+            note["held"].append({"tool": f"the packages of {image.name}", "stays": "the list it had", "refused": "", "why": "its small image's versions file is not in the registry"})
         for image in images:
             env = image / "image.env"
             env.write_text(re.sub(r"(?m)^BASE_DIGEST=.*$", f"BASE_DIGEST={bases[image.name]}", env.read_text()))
@@ -515,13 +533,19 @@ def main():
     bundle.pack(args.out)
     for m in note["moved"]:
         say(f"{m['tool']}: {m['from']} -> {m['to']}")
-    for n, h in enumerate(note["held"]):
-        # GitHub shows at most ten such lines of a step to somebody without a login; the watch reads them.
+    tell(note["held"])
+
+
+def tell(held):
+    """To the log, and where the office's watch reads it without a login: as annotations, which GitHub shows ten of for a step. What a
+    maker has withdrawn comes first and has a title of its own. All of them are in the versions file too."""
+    held = sorted(held, key=lambda h: not h.get("withdrawn"))
+    for n, h in enumerate(held):
         text = f"{h['tool']} stays at {h['stays']}, not {h['refused'] or 'renewed'}: {h['why']}".replace("\n", " ")
-        if n == 9 and len(note["held"]) > 10:
-            text = f"{len(note['held']) - 9} more: " + ", ".join(x["tool"] for x in note["held"][9:])
+        if n == 9 and len(held) > 10:
+            text = f"{len(held) - 9} more: " + ", ".join(x["tool"] for x in held[9:])
         if os.environ.get("GITHUB_ACTIONS") and n < 10:
-            print(f"::warning title=held::{text}")
+            print(f"::warning title={'withdrawn' if h.get('withdrawn') else 'held'}::{text}")
         say(f"HELD: {h['tool']}: {h['why']}")
 
 

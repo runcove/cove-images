@@ -7,7 +7,7 @@ set -euo pipefail
 LARGE="$(cd "$(dirname "$0")/../shared/large" && pwd)" ROOT="$(cd "$(dirname "$0")/.." && pwd)" n=0
 T="$(mktemp -d ${4:+-p "$4"})"; trap 'rm -rf "${T:?}"' EXIT
 ok() { n=$((n + 1)); echo "ok $n: $*"; }
-fail() { echo "FAIL: $*"; [[ ! -e "$T/log" ]] || tail -15 "$T/log"; exit 1; }
+fail() { echo "FAIL: $*"; [[ ! -e "$T/log" ]] || grep -v 'WARNING: nothing in' "$T/log" | tail -15; exit 1; }
 
 # A small disk with one partition: a file with a label and a capability, one with a label, and one without
 disk() { # <file> <MiB>
@@ -49,6 +49,28 @@ refused "only for Debian and Ubuntu" --image "$ROOT/fedora-44-loaded" "${all[@]}
 refused "the kernel or its modules differ" --image "$ROOT/ubuntu-2604-loaded" "${all[@]}"
 [[ "$(find "$T" -maxdepth 1 -name 'seal.*')" = "" && "$(cat "$T/t/boot/vmlinuz-1")" = 2 ]] || fail "a refusal left something"
 ok "refused: missing and unknown options, a wrong tree, SELinux's systems, another kernel"
+
+# The search at the end: the real one on a small disk, with stand-ins for the sealing and the base's files
+cp -r "$ROOT/shared" "$T/shared"
+echo 'cp "$SMALL" "$3/disk/golden.raw"' > "$T/shared/large/seal.sh"
+echo 1 > "$T/t/boot/vmlinuz-1"; touch "$T"/b/{vmlinuz,boot_cmdline}; (cd "$T/files" && echo plain | cpio -o -H newc 2> /dev/null) > "$T/b/initrd.img"
+sealed() { SMALL="$T/small.raw" bash "$T/shared/large/seal-folder.sh" --image "$ROOT/ubuntu-2604-loaded" "${all[@]}" "$@" > "$T/log" 2>&1; }
+rm -r "$T/files/d" "$T/files/label"; mkdir -p "$T"/files/{etc,var/lib/dpkg/info}
+echo "root:x:0:0:root:/root:/bin/bash" > "$T/files/etc/passwd"; echo "root:*:1::::::" > "$T/files/etc/shadow"; touch "$T/files/var/lib/dpkg/"{status,diversions}
+echo /etc/passwd > "$T/files/var/lib/dpkg/info/base-files.list"; touch "$T/files/etc/machine-id"
+disk2() { rm -f "$T/small.raw"; truncate -s 10M "$T/small.raw"; echo "start=2048, size=16384, type=83" | sfdisk -q --label dos "$T/small.raw"
+    mke2fs -q -t ext4 -F -b 4096 -E offset=1048576,root_owner=0:0 -d "$T/files" "$T/small.raw" 2048; }
+disk2; sealed || fail "a clean disk"
+[[ -s "$T/out/golden.raw" ]] || fail "no disk"; rm -r "$T/out"
+mkdir -m 0777 "$T/files/etc/open"; disk2
+! sealed || fail "a folder that everybody may write to"
+grep -q "etc/open" "$T/log" && grep -q "the finished disk was refused" "$T/log" || fail "it does not say why"
+[[ ! -e "$T/out" && -z "$(find "$T" -maxdepth 1 -name 'seal.*')" ]] || fail "a refused disk was left"
+chmod 0755 "$T/files/etc/open"; echo ours-build-7 > "$T/files/etc/open/x"; disk2
+sealed || fail "the same with the right mode"; rm -r "$T/out"
+! sealed --trace ours-build-7 || fail "the build machine's name"
+printf 'trace\t*\t/etc/open/x\ta test\n' > "$T/ours.tsv"; sealed --trace ours-build-7 --allow "$T/ours.tsv" || fail "the builder's own list"; rm -r "$T/out"
+ok "the finished disk is searched: a folder open to everybody and a trace of the build are refused, a list of one's own counts"
 [[ $# -gt 0 ]] || { echo "PASS: $n checks"; exit 0; }
 
 image="$(realpath "$1")" base="$(realpath "$2")" tree="$(realpath "$3")"

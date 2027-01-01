@@ -99,6 +99,7 @@ jobs:
           python3 tests/test-workflows.py
           python3 tests/test-rpm.py
           python3 tests/test-night.py
+          python3 tests/test-night-rules.py
           tests/test-changed.sh
           tests/test-scan-kernel.sh
           tests/test-check-public.sh
@@ -186,7 +187,7 @@ jobs:
         run: |
           # Another job could have replaced the file on its way. The checksum came as an output of the job that made it.
           echo "$VERSIONS  $RUNNER_TEMP/versions/versions.tar" | sha256sum -c -
-          # bundle.py lets nothing in but dates, pins and package lists.
+          # It lets in the same tools and packages, each from the same place and none older, and nothing else.
           python3 shared/night/bundle.py take "$RUNNER_TEMP/versions/versions.tar"
       - name: The guest agent, from a published cove release
         run: shared/tools/agent.sh "$RUNNER_TEMP/agent"
@@ -374,7 +375,7 @@ jobs:
         run: |
           # Another job could have replaced the file on its way. The checksum came as an output of the job that made it.
           echo "$VERSIONS  $RUNNER_TEMP/versions/versions.tar" | sha256sum -c -
-          # bundle.py lets nothing in but dates, pins and package lists.
+          # It lets in the same tools and packages, each from the same place and none older, and nothing else.
           python3 shared/night/bundle.py take "$RUNNER_TEMP/versions/versions.tar"
       - name: The guest agent, from a published cove release
         run: shared/tools/agent.sh "$RUNNER_TEMP/agent"

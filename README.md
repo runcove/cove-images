@@ -247,7 +247,7 @@ The result is in `<state>/image`, and as an OCI layout in `<state>/layout`.
 | `cove-agent/` | that agent and its notices, unchanged from the cove release that `agent.env` names |
 | `licences/sources.py` | downloads the source package of every package in an image, checked against the archive's signature; `licences/rpm-sources.py` does it for Fedora and Rocky |
 | `licences/libraries.py` | collects the licence texts of the libraries inside the Go and Rust programs; run it after `update-pins.py` |
-| `shared/night/` | works out a night's versions, says what a night may change, and lets exceptions for weaknesses end on their day |
+| `shared/night/` | works out a night's versions, says what a night may change, and lets exceptions for weaknesses end on their day. Its README says what doesn't move at night and how a bad night is taken back |
 | `.github/changed.sh` | says which images a change is for; only those are built |
 | `tests/` | the start test (`boot-test.sh`), and tests of the scripts |
 
