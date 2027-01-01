@@ -14,9 +14,10 @@ Codex, Gemini CLI, Goose, agent-browser and agent-desktop (Apache-2.0); pi (MIT)
 
 **How they are checked when an image is built:** each file by its checksum. Goose, agent-browser and agent-desktop also by the
 statement that their maker's release workflow signed about the files it built ([pins/agents/signed](pins/agents/signed)). For the npm packages npm's
-signature on the name, the version and the checksum in our lock file, with npm's public key from [pins.py](stages/agents/pins.py). npm's own
-command (`npm audit signatures`) is asked too; it checks that version in the registry, not the file that was installed. The signature says that npm
-published the version, not who wrote it.
+signature on the name, the version and the checksum in our lock file, with npm's public key from [pins.py](stages/agents/pins.py).
+The lock file may name only npm's own address of each version, and what npm then installed is compared with it. npm's own command
+(`npm audit signatures`) is asked too; it checks that version in the registry, not the file that was installed. The signature says that
+npm published the version, not who wrote it.
 
 **Newer versions of the agents and of the programs below** come by a pull request. [update-agents.py](update-agents.py) writes it: every program, or only
 those named, to its newest version that is out for three days. It checks each maker's signature as the build does, leaves out
