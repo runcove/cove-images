@@ -173,8 +173,15 @@ class FileTimes(unittest.TestCase):
         self.assertIn('file-times.py" tree "$BUILDROOT" "${COVE_SNAPSHOT:?}"', (ROOT / "shared/mkosi.finalize").read_text())
         for text in (seal, (ROOT / "shared/large/unpack-disk.sh").read_text(), (ROOT / "shared/slim/mkosi.conf").read_text()):
             self.assertIn(str(MADE), text)
-        for env in ROOT.glob("*-loaded/image.env"):
-            self.assertRegex(env.read_text(), r"(?m)^SNAPSHOT=\d{8}T\d{6}Z$", env.parent.name)
+        # Each image names the moment where its build reads it, and a night writes the new one into the same lines.
+        for env in ROOT.glob("*/image.env"):
+            text, folder = env.read_text(), env.parent
+            if re.search("(?m)^BASE=", text):
+                self.assertRegex(text, r"(?m)^SNAPSHOT=\d{8}T\d{6}Z$", folder.name)
+            elif lock := re.search("(?m)^RPM_LOCK=(.+)$", text):
+                self.assertRegex((folder / lock[1]).read_text().split("\n")[0], r"^#.* \d{8}T\d{6}Z$", folder.name)
+            elif "FAMILY=redhat" not in text:
+                self.assertRegex((folder / "mkosi.conf").read_text(), r"(?m)^Snapshot=\d{8}T\d{6}Z$", folder.name)
 
 
 if __name__ == "__main__":

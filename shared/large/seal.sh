@@ -52,6 +52,15 @@ find "$R/var/log" -type f \( -name btmp -o -name wtmp -o -name lastlog \) -exec 
 # .autorelabel: Fedora's own, made on a start without SELinux, and a VM would label every file again and restart.
 rm -f "$R/.autorelabel"
 rm -rf "$R"/{etc,var}/.updated "$R/etc/.pwd.lock" "$R/root/.ansible"
+# What the stages' own checks left when they started each program once: names and dates of that day. The programs make it again.
+rm -rf "$R/root/.config/go/telemetry" "$R/root/.codex/tmp" "$R/root/.local/state/goose/logs"
+for d in .config/go .codex .local/state/goose; do [[ ! -d "$R/root/$d" ]] || rmdir --ignore-fail-on-non-empty "$R/root/$d"; done
+# Ubuntu Pro's own package lists, from the network of that day. Each `apt update` in a VM fetches them (esm-cache.service); the folders
+# stay, as without them it makes all of it anew.
+for d in lib/apt/lists cache/apt; do
+    [[ ! -d "$R/var/lib/ubuntu-advantage/apt-esm/var/$d" ]] || find "$R/var/lib/ubuntu-advantage/apt-esm/var/$d" -type f -delete
+done
+# Leftovers: end
 [[ -e "$base/etc/udev/hwdb.bin" ]] || rm -f "$R/etc/udev/hwdb.bin"
 [[ -e "$base/var/lib/systemd/linger" ]] || rmdir "$R/var/lib/systemd/linger" 2> /dev/null || true
 rm -rf "$R"/var/cache/apt/archives/*.deb "$R"/var/cache/libdnf5/* "$R"/var/spool/cron/crontabs/*
