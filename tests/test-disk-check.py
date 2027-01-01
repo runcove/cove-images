@@ -8,6 +8,7 @@ import importlib.util
 import lzma
 import pathlib
 import random
+import re
 import string
 import subprocess
 import sys
@@ -306,6 +307,15 @@ class DiskCheck(unittest.TestCase):
         self.write("/var/lib/dpkg/diversions", "/etc/other\n/etc/other.off\n:\n")
         self.lines = [("moved", "*", "/etc/other /etc/other.off", "x")]
         self.refused("'/etc/tool.conf' is missing, a package brought it")
+
+    def test_what_few_programs_edits_has_its_line(self):
+        """They are files of packages on Fedora and Rocky, so the search would refuse the image."""
+        edited = set(re.findall(r'"\$R(/etc/[^"]+)"', (pathlib.Path(__file__).resolve().parent.parent / "shared/few-programs.sh").read_text()))
+        self.assertEqual(edited, {"/etc/profile", "/etc/bashrc", "/etc/zshrc"})
+        for image in ("fedora-44-slim", "rocky-9-slim", "rocky-10-slim"):
+            lines = [fits for what, fits, _ in disk_check.read_lists([pathlib.Path(__file__).resolve().parent.parent / "shared/disk-check.tsv"], image) if what == "changed"]
+            for path in edited:
+                self.assertTrue(any(fits.fullmatch(path) for fits in lines), f"{image}: {path}")
 
     def test_lines(self):
         self.lines = [("changed", "*", "/usr/none/**", "x"), ("changed", "other-*", "/usr/not-for-this-one", "x")]
