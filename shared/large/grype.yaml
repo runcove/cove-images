@@ -350,3 +350,118 @@ ignore:
       name: github.com/klauspost/compress
       version: v1.19.2
       location: "**/installs/opentofu/1.13.14/tofu"
+  # The library tar in npm itself. Node brings npm with it, and no npm has a tar with the repairs yet, not even the newest. npm leaves
+  # out every link in a package and unpacks only below the package's own folder; what remains can end an installation, or show a
+  # package's files differently than they are. Without a version on purpose: each ends when its own repair is there. A tar at any other
+  # place counts. They end earlier when a newer npm brings a repaired tar, and at once when one of them is known to be exploited or
+  # somebody shows a way to write outside the package's folder. Since 2027-01-02; look again by 2027-01-30.
+  - vulnerability: GHSA-25mm-r35j-6hgm  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-343g-5v7x-x325  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-3wwj-8j6r-q339  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-4pf9-5fpx-xmr6  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-5qxq-cgm8-6j7r  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-6wwr-g865-f46r  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-72fp-85cc-g945  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-7c32-79xj-j3jp  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-9239-v992-p74f  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-98v3-7xjr-fg83  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-9hmx-4f52-v64x  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-ffhw-4r4q-5cwv  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-gvrf-jx37-rjv5  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-hqgx-p3r3-2cfg  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-jmj2-9c5q-vw73  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-mhqm-9wj8-w7r4  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-mpg7-vg3p-wc3m  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-ph3c-p786-j4rp  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-qv2w-fc3h-pm27  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-rgjp-p5j7-w36x  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-wpwg-r92p-fjjh  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
+  - vulnerability: GHSA-xm6h-2993-3ch9  # only in *-loaded
+    package:
+      name: tar
+      type: npm
+      location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"

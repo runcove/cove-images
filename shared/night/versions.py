@@ -182,7 +182,7 @@ def weaknesses(changed, side, grype, work):
     if not scan.exists():
         return out
     config = [a for c in SIDES[side]["grype"] for a in ("--config", ROOT / c)]
-    done = subprocess.run([grype, f"dir:{scan}", *config, "--only-fixed", "-q", "-o", "json"], check=True, capture_output=True)
+    done = subprocess.run([ROOT / ".github/scan-folder.sh", pathlib.Path(grype).resolve().parent, scan, *config, "--only-fixed", "-q", "-o", "json"], check=True, capture_output=True)
     for m in json.loads(done.stdout)["matches"]:
         if m["vulnerability"]["severity"] in ("High", "Critical"):
             for place in m["artifact"]["locations"]:

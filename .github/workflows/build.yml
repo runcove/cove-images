@@ -108,6 +108,7 @@ jobs:
           tests/limit.sh 120 python3 tests/test-night-rules.py
           tests/limit.sh 120 tests/test-changed.sh
           tests/limit.sh 120 tests/test-scan-kernel.sh
+          tests/limit.sh 120 tests/test-scan-folder.sh
           tests/limit.sh 120 tests/test-check-public.sh
           tests/limit.sh 120 tests/check-public.sh
 
@@ -261,7 +262,7 @@ jobs:
             python3 /repo/shared/tools/disk-check.py --image "$IMAGE" --initrd /image/initrd.img --trace "$BUILD_CONTAINER" \
             --trace "$(hostname)" --trace "$RUNNER_TEMP" --trace "$STATE" /image/golden.raw
       - name: Pinned scanners
-        run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
+        run: .github/tools.sh "$RUNNER_TEMP/bin" grype syft gitleaks
       - name: Unpack the disk for the scans
         run: |
           mkdir "$STATE/tree"
@@ -284,7 +285,7 @@ jobs:
           # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
           # One whose day has come doesn't count any more.
           python3 shared/night/exceptions.py .grype.yaml "$RUNNER_TEMP/exceptions.yaml"
-          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high \
+          .github/scan-folder.sh "$RUNNER_TEMP/bin" "$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high \
             -o table -o "json=$RUNNER_TEMP/findings.json"
           python3 shared/night/exceptions.py --unused "$IMAGE" "$RUNNER_TEMP/findings.json" .grype.yaml
       - name: Look up Debian's kernel, and whether grype knows the others
@@ -459,7 +460,7 @@ jobs:
             python3 /repo/shared/tools/disk-check.py --image "$IMAGE" --initrd /image/initrd.img --trace "$BUILD_CONTAINER" \
             --trace "$(hostname)" --trace "$RUNNER_TEMP" --trace "$STATE" /image/golden.raw
       - name: Pinned scanners
-        run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
+        run: .github/tools.sh "$RUNNER_TEMP/bin" grype syft gitleaks
       - name: Unpack the disk for the scans
         run: |
           mkdir "$STATE/tree"
@@ -473,7 +474,7 @@ jobs:
           # Stops at a high or critical one that has a fix. .grype.yaml names each exception with its reason.
           # One whose day has come doesn't count any more.
           python3 shared/night/exceptions.py .grype.yaml "$RUNNER_TEMP/exceptions.yaml"
-          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high \
+          .github/scan-folder.sh "$RUNNER_TEMP/bin" "$STATE/tree" --config "$RUNNER_TEMP/exceptions.yaml" --only-fixed --fail-on high \
             -o table -o "json=$RUNNER_TEMP/findings.json"
           python3 shared/night/exceptions.py --unused "$IMAGE" "$RUNNER_TEMP/findings.json" .grype.yaml
       - name: Look up Debian's kernel, and whether grype knows the others

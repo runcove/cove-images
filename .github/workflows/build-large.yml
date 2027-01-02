@@ -92,6 +92,7 @@ jobs:
           tests/limit.sh 120 tests/test-desktop-screen.sh
           tests/limit.sh 120 tests/test-browser-run.sh
           tests/limit.sh 120 tests/test-scan-kernel.sh
+          tests/limit.sh 120 tests/test-scan-folder.sh
           tests/limit.sh 120 python3 shared/large/agent-libraries.py --check
           tests/limit.sh 120 python3 shared/large/agent-libraries.py --arm64 --check
       - id: images
@@ -247,7 +248,7 @@ jobs:
             --trace "$(hostname)" --trace "$RUNNER_TEMP" --trace "$STATE" /image/golden.raw
       - name: Pinned scanners
         timeout-minutes: 5
-        run: .github/tools.sh "$RUNNER_TEMP/bin" grype gitleaks
+        run: .github/tools.sh "$RUNNER_TEMP/bin" grype syft gitleaks
       - name: Unpack the disk for the scans
         timeout-minutes: 20
         run: |
@@ -270,7 +271,7 @@ jobs:
           # One whose day has come doesn't count any more.
           python3 shared/night/exceptions.py .grype.yaml "$RUNNER_TEMP/every.yaml"
           python3 shared/night/exceptions.py shared/large/grype.yaml "$RUNNER_TEMP/large.yaml"
-          "$RUNNER_TEMP/bin/grype" "dir:$STATE/tree" --config "$RUNNER_TEMP/every.yaml" \
+          .github/scan-folder.sh "$RUNNER_TEMP/bin" "$STATE/tree" --config "$RUNNER_TEMP/every.yaml" \
             --config "$RUNNER_TEMP/large.yaml" \
             --only-fixed -o json > "$RUNNER_TEMP/findings.json"
           python3 shared/night/exceptions.py --unused "$IMAGE" "$RUNNER_TEMP/findings.json" .grype.yaml shared/large/grype.yaml

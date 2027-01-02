@@ -968,15 +968,30 @@ ignore:
         # As grype writes them: a finding under its other name, with empty fields, beside a rule of grype's own.
         rule = lambda flaw, **package: {"vulnerability": flaw, "namespace": "", "package": {"name": "", "version": "", "language": "", "location": "", "type": "", **package}}
         one = rule("CVE-1", name="one", version="v1.0", location="**/bin/one")
-        report = lambda *used: {"matches": [], "ignoredMatches": [{"vulnerability": {"id": "GO-1"}, "appliedIgnoreRules": [{"vulnerability": "", "fix-state": "unknown"}, r]} for r in used]}
+        report = lambda *used: {"descriptor": {"name": "grype"}, "matches": [], "ignoredMatches": [{"vulnerability": {"id": "GO-1"}, "appliedIgnoreRules": [{"vulnerability": "", "fix-state": "unknown"}, r]} for r in used]}
         unused = lambda image, day, *used: exceptions.unused(text, report(*used), image, exceptions.datetime.date.fromisoformat(day))
         second, two = "CVE-1 one v2.0 **/bin/one", "CVE-2 two rpm"
         self.assertEqual(unused("debian-13-slim", "2027-01-01", one), [second])
         self.assertEqual(unused("rocky-9-slim", "2027-01-01", one), [second, two])
         self.assertEqual(unused("rocky-9-slim", "2027-01-01", one, rule("CVE-2", name="two", type="rpm")), [second])
         self.assertEqual(unused("rocky-9-slim", "2027-01-27"), [], "one that has ended is not in grype's list")
+        nothing = {"descriptor": {"name": "grype"}, "matches": []}
+        self.assertEqual(exceptions.unused(text, nothing, "debian-13-slim", exceptions.datetime.date(2027, 1, 1)), ["CVE-1 one v1.0 **/bin/one", second])
         with self.assertRaisesRegex(SystemExit, "no report of grype"):
             exceptions.unused(text, {"matches": []}, "debian-13-slim", exceptions.datetime.date(2027, 1, 1))
+
+    def test_npms_own_tar(self):
+        """Only the findings that were judged, each by its number, and only the tar in npm itself. One that is raised later counts."""
+        text = (ROOT / "shared/large/grype.yaml").read_text()
+        lines, found = text.split("\n"), []
+        for numbers, name, day in exceptions.rules(text):
+            rule = "\n".join(lines[n] for n in numbers)
+            if "name: tar\n" in rule:
+                found.append(name)
+                self.assertRegex(name, r"^GHSA(-[a-z0-9]{4}){3}$")
+                self.assertIn('location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"', rule)
+                self.assertEqual(day, exceptions.datetime.date(2027, 1, 30))
+        self.assertEqual((len(found), len(set(found))), (22, 22))
 
     def test_every_scan_looks_for_those(self):
         images = [path.parent.name for path in ROOT.glob("*/image.env")] + [path.name for path in ROOT.glob("*-slim")]
@@ -986,7 +1001,7 @@ ignore:
                     self.assertTrue(exceptions.fnmatch.filter(images, one), f"{name}: no image is called {one}")
         for name, scans in (("build.yml", 2), ("build-large.yml", 1)):
             text = (ROOT / ".github/workflows" / name).read_text()
-            self.assertEqual((text.count('bin/grype" "dir:'), text.count("exceptions.py --unused")), (scans, scans), name)
+            self.assertEqual((text.count('scan-folder.sh "$RUNNER_TEMP/bin" "$STATE/tree"'), text.count("exceptions.py --unused")), (scans, scans), name)
 
     def test_the_real_lists(self):
         for name in (".grype.yaml", "shared/large/grype.yaml"):
