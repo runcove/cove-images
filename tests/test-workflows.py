@@ -129,7 +129,7 @@ class Workflows(unittest.TestCase):
     def test_rights(self):
         for name, flow in FLOWS.items():
             self.assertEqual(flow["permissions"], {}, name)
-        write = {"ready": {}, "publish": {"packages": "write"}, "sign": {"id-token": "write", "packages": "write"}, "label": {"packages": "write"}}
+        write = {"images": {"contents": "read", "actions": "read"}, "ready": {}, "publish": {"packages": "write"}, "sign": {"id-token": "write", "packages": "write"}, "label": {"packages": "write"}}
         for name, job in FLOWS["publish"]["jobs"].items():
             self.assertEqual(job["permissions"], write.get(name, {"contents": "read"}), name)
         for name, job in FLOWS["build-large"]["jobs"].items():
@@ -171,6 +171,14 @@ class Workflows(unittest.TestCase):
                                   capture_output=True, env={"PATH": os.environ["PATH"], "STATE": "/"})
             self.assertEqual(done.returncode, code, room)
 
+    def test_each_test_has_a_limit(self):
+        """One that hangs is stopped and named, and doesn't take the job with it."""
+        for name, step in (("build", "Tests"), ("build-large", "Tests that need no image")):
+            [run] = [s["run"] for j in FLOWS[name]["jobs"].values() for s in j.get("steps", ()) if s.get("name") == step]
+            tests = [line for line in run.splitlines() if re.search(r"tests/|--check", line) and not line.startswith("#")]
+            self.assertGreater(len(tests), 15)
+            self.assertEqual([t for t in tests if not re.match(r"tests/limit\.sh 120 \S", t)], ["tests/test-limit.sh"] * (name == "build"))
+
     def test_the_disk_is_searched_before_the_image_leaves_the_machine(self):
         for name, job in (("build", "build"), ("build", "build-arm64"), ("build-large", "build"), ("build-large", "build-arm64")):
             build = FLOWS[name]["jobs"][job]
@@ -195,7 +203,13 @@ class Workflows(unittest.TestCase):
     def test_who_can_start_what(self):
         """Never workflow_call: any repository could then sign with these files' names."""
         on = FLOWS["publish"][True]  # YAML 1.1 reads "on" as true
-        self.assertEqual((set(on), on["push"], len(on["schedule"])), ({"push", "schedule"}, {"branches": ["main"]}, 1))
+        self.assertEqual((set(on), on["push"]), ({"push", "schedule"}, {"branches": ["main"]}))
+        # GitHub may leave a time out, so there are three, far enough apart, and none when everybody's start.
+        times = [re.fullmatch(r"(\d+) (\d) \* \* \*", c["cron"]) for c in on["schedule"]]
+        minutes = [int(t[2]) * 60 + int(t[1]) for t in times]
+        self.assertEqual((len(times), minutes), (3, sorted(minutes)))
+        self.assertTrue(all(m % 30 for m in minutes), minutes)
+        self.assertTrue(all(b - a >= 60 for a, b in zip(minutes, minutes[1:])), minutes)
         self.assertEqual(FLOWS["publish-large"][True], {"push": {"branches": ["main"]}, "workflow_run": {"workflows": ["publish"], "types": ["completed"], "branches": ["main"]}})
         first = " ".join(FLOWS["publish-large"]["jobs"]["images"]["if"].split())
         self.assertRegex(first, r"^vars\.PUBLISH_LARGE == 'yes' && \(github\.event_name == 'push' \|\| \(github\.event\.workflow_run\.event == 'schedule' && ")
@@ -252,6 +266,32 @@ case "$1" in login) ;; tag) echo "$2 $3" >> {t}/moved ;; resolve) if [[ "$2" != 
             done = subprocess.run(["bash", "-eo", "pipefail", "-c", fake + run.replace('"$ORAS"\n', '"$RUNNER_TEMP/oras.tar.gz" "$ORAS"\n').replace('"$COSIGN"\n', '"$RUNNER_TEMP/cosign" "$COSIGN"\n')],
                                   env=good | {"LATEST": "sha256:" + "d" * 64}, check=False, capture_output=True, text=True)
             self.assertEqual((done.returncode, (t / "moved").exists()), (0, False), done.stderr)
+
+    def test_a_night_that_has_been_already_builds_nothing(self):
+        """The first job asks before anything else, and then gives an empty list, with which all that follows is left out."""
+        turn = (ROOT / "shared/night/turn.py").read_text()
+        for name, event, side in (("publish", "schedule", "slim"), ("publish-large", "workflow_run", "large")):
+            flow = FLOWS[name]
+            # One group for all nights, or two would work at the same time.
+            group = {"publish": "publish-${{ github.event_name }}", "publish-large": "publish-large-${{ github.event_name }}-${{ github.event.workflow_run.event }}"}[name]
+            self.assertEqual(flow["concurrency"], {"group": group, "cancel-in-progress": False})
+            job = flow["jobs"]["images"]
+            self.assertNotIn("needs", job)
+            _, ask, done, pick = job["steps"]
+            self.assertIn(f'ASKED, DONE = "{ask["name"]}", "{done["name"]}"\n', turn)
+            self.assertEqual((ask["id"], ask["if"], ask["run"], ask["env"]), ("turn", f"github.event_name == '{event}'", 'python3 shared/night/turn.py "$SIDE"',
+                             {"SIDE": side, "TOKEN": "${{ github.token }}", "AFTER": "${{ github.event.workflow_run.id }}"}))
+            self.assertEqual((done["id"], done["if"], pick["id"], pick["if"]), ("done", "steps.turn.outputs.done == 'true'", "images", "steps.turn.outputs.done != 'true'"))
+            self.assertFalse([s for s in job["steps"] if "continue-on-error" in s])
+            self.assertEqual(job["outputs"], {o: f"${{{{ steps.done.outputs.{o} || steps.images.outputs.{o} }}}}" for o in ("images", "changed")})
+            with tempfile.TemporaryDirectory() as t:
+                ran = subprocess.run(["bash", "-eo", "pipefail", "-c", done["run"]], check=True, capture_output=True, text=True,
+                                     env={"PATH": os.environ["PATH"], "WHY": "it's been", "GITHUB_OUTPUT": f"{t}/out", "GITHUB_STEP_SUMMARY": f"{t}/told"})
+                self.assertEqual(pathlib.Path(t, "out").read_text(), "images=[]\nchanged=[]\n")
+                self.assertEqual((ran.stdout, pathlib.Path(t, "told").read_text()), ("::notice title=already done::it's been\n", "**Already done:** it's been\n"))
+            self.assertTrue(flow["jobs"]["versions"]["if"].startswith("needs.images.outputs.images != '[]' && ("))
+            for last in LAST:
+                self.assertIn(" && needs.ready.outputs.images != '[]' && ", flow["jobs"][last]["if"])
 
     def test_a_push_does_not_wait_for_a_night(self):
         for name in ("publish", "publish-large", "build", "build-large"):

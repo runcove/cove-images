@@ -304,7 +304,7 @@ class AgentPins(unittest.TestCase):
             pins.signed(here)
         # One version in two folders, with two checksums: whichever comes last, and also where it is agent-browser's.
         other = "sha512-" + "A" * 86 + "=="
-        browser = {"version": REAL["agent-browser"]["version"], "integrity": other, "resolved": REAL["agent-browser"]["x86_64"]["url"]}
+        browser = {"version": REAL["agent-browser"]["version"], "integrity": other, "resolved": REAL["agent-browser"]["both"]["url"]}
         packages = lock["packages"]
         for more in ({"node_modules/marked/node_modules/ws": entry | {"integrity": other}}, {"node_modules/agent-browser": browser}):
             for both in (packages | more, {"": packages[""]} | more | packages):
@@ -320,7 +320,8 @@ class AgentPins(unittest.TestCase):
         for name in ("agent-desktop", "agent-browser"):
             changed = json.loads(json.dumps(REAL[name]).replace(REAL[name]["version"], "9.9.9"))
             (here / "pins.json").write_text(json.dumps(REAL | {name: changed}))
-            (here / "signed/npm.json").write_text(json.dumps({p.replace(f"agent-browser@{REAL['agent-browser']['version']}", "agent-browser@9.9.9") if name == "agent-browser" else p: s for p, s in npm.items()}))
+            browsers = {f"{p}@{REAL['agent-browser']['version']}": f"{p}@9.9.9" for p in pins.npm_files(REAL["agent-browser"])}
+            (here / "signed/npm.json").write_text(json.dumps({browsers.get(p, p) if name == "agent-browser" else p: s for p, s in npm.items()}))
             with self.subTest(name), self.assertRaises(SystemExit):
                 pins.signed(here)
         self.assertIn('pins.py" signed "$PINS/agents"', (STAGE / "install.sh").read_text())
@@ -328,18 +329,36 @@ class AgentPins(unittest.TestCase):
     def test_the_makers_statements(self):
         """Each is about the pinned files. That it is signed, and by whom, the build asks cosign."""
         for name in ("goose", "agent-desktop", "agent-browser"):
-            bundle = json.loads((PINS / f"signed/{name}.json").read_text())
-            statement = json.loads(base64.b64decode(bundle["dsseEnvelope"]["payload"]))
-            sums = {d for s in statement["subject"] for d in s["digest"].values()}
-            for processor in pins.PROCESSORS:
-                pin = REAL[name][processor]
-                self.assertIn(pin.get("sha256") or base64.b64decode(pin["sha512"]).hex(), sums, name)
+            named = set()
+            for file in pins.statements(name, REAL[name]):
+                statement = json.loads(base64.b64decode(json.loads((PINS / "signed" / file).read_text())["dsseEnvelope"]["payload"]))
+                named |= {d for s in statement["subject"] for d in s["digest"].values()}
+            for part in (p for p in pins.FILES if p in REAL[name]):
+                pin = REAL[name][part]
+                self.assertIn(pin.get("sha256") or base64.b64decode(pin["sha512"]).hex(), named, (name, part))
+        self.assertEqual(list(pins.statements("agent-browser", REAL["agent-browser"])), ["cli-linux-x64-gnu.json", "cli-linux-arm64-gnu.json", "agent-browser.json"])
+
+    def test_agent_browsers_three_files(self):
+        """The program of each processor type, and the skills for both: one version, and each at npm's own address for its package."""
+        for why, change in {"another version of the skills": {"both": {"url": REAL["agent-browser"]["both"]["url"].replace(REAL["agent-browser"]["version"], "9.9.9")}},
+                            "one for the other processor": {"x86_64": REAL["agent-browser"]["aarch64"]}, "another package": {"both": {"url": "https://registry.npmjs.org/fresh/-/fresh-1.0.0.tgz"}}}.items():
+            pin = REAL["agent-browser"] | {p: REAL["agent-browser"][p] | c for p, c in change.items()}
+            (self.tmp / "pins.json").write_text(json.dumps(REAL | {"agent-browser": pin}))
+            with self.subTest(why), self.assertRaisesRegex(SystemExit, "its maker's own address"):
+                pins.read(self.tmp)
+        for missing in pins.FILES:
+            (self.tmp / "pins.json").write_text(json.dumps(REAL | {"agent-browser": {k: v for k, v in REAL["agent-browser"].items() if k != missing}}))
+            with self.subTest(missing), self.assertRaises(SystemExit):
+                pins.read(self.tmp)
+        (self.tmp / "pins.json").write_text(json.dumps(REAL | {"goose": REAL["goose"] | {"both": REAL["goose"]["x86_64"]}}))
+        with self.assertRaises(SystemExit):
+            pins.read(self.tmp)
 
     def test_who_has_to_have_signed(self):
         """install.sh's own lines with a stand-in for cosign: an unpacked file was accepted before, and a refusal ends it."""
         script = (STAGE / "install.sh").read_text()
         calls = re.findall(r"(?m)^built_by .*$", script)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 4)
         for call in calls:
             file = re.search(r'"(\$tmp/\w+)"', call)[1]
             self.assertLess(script.index(call), re.search(rf'(?m)^.*tar -x\w+ "{re.escape(file)}"', script).start())
@@ -352,13 +371,14 @@ class AgentPins(unittest.TestCase):
             seen.write_text("")
             code = f'set -euo pipefail; . "{STAGE}/signatures.sh"; version=1.2.3; ' + "; ".join(calls) + "; echo all"
             done = subprocess.run(["bash", "-c", code], capture_output=True, text=True, check=False,
-                                  env={"PATH": "/usr/bin:/bin", "tmp": str(self.tmp), "PINS": "/pins", "CPU": "x86_64", "SEEN": str(seen), "REFUSED": refused})
+                                  env={"PATH": "/usr/bin:/bin", "tmp": str(self.tmp), "PINS": "/pins", "CPU": "x86_64", "X64": "x64", "SEEN": str(seen), "REFUSED": refused})
             return done.returncode, done.stdout.endswith("all\n"), seen.read_text()
         code, through, seen = run("nobody")
         self.assertEqual((code, through), (0, True))
         self.assertEqual(re.findall(r"(?m)^https://github\.com/.*$", seen), ["https://github.com/aaif-goose/goose/.github/workflows/release.yml@refs/tags/v1.2.3"] + [
-            f"https://github.com/vercel-labs/{n}/.github/workflows/release.yml@refs/heads/main" for n in ("agent-desktop", "agent-browser")])
-        for name in ("goose", "desktop", "browser"):
+            f"https://github.com/vercel-labs/{n}/.github/workflows/release.yml@refs/heads/main" for n in ("agent-desktop", "agent-browser", "agent-browser")])
+        self.assertIn("/pins/agents/signed/cli-linux-x64-gnu.json\n", seen)
+        for name in ("goose", "desktop", "browser", "skills"):
             code, through, _ = run(f"{self.tmp}/{name}")
             self.assertEqual((code, through), (1, False))
 
@@ -381,9 +401,10 @@ class AgentPins(unittest.TestCase):
         """What published.py with looks through, and what not-these.tsv may name."""
         for processor in pins.PROCESSORS:
             found = {e["name"]: e for e in json.loads(subprocess.run([STAGE / "pins.py", "record", PINS, processor], check=True, capture_output=True, text=True).stdout)}
-            self.assertEqual({n: e["version"] for n, e in found.items()}, {n: p["version"] for n, p in REAL.items() if n != "firefox"} | {n: pins.versions(PINS)[n] for n in pins.NPM})
+            self.assertEqual({n: e["version"] for n, e in found.items()}, {n: p["version"] for n, p in REAL.items() if n != "firefox"} | {n: pins.versions(PINS)[n] for n in pins.NPM}
+                             | {"agent-browser's skills": REAL["agent-browser"]["version"]})
             for name, e in found.items():
-                self.assertEqual(set(e), {"name", "version", "url", "sha512" if name in (*pins.NPM, "agent-browser") else "sha256"})
+                self.assertEqual(set(e), {"name", "version", "url", "sha512" if name in (*pins.NPM, "agent-browser", "agent-browser's skills") else "sha256"})
         pack = (LARGE / "pack.sh").read_text()
         self.assertIn('record "$HERE/pins/agents" "$(uname -m)"', pack)
         self.assertIn('old["downloads"] + new + json.loads(agents)', pack)

@@ -128,7 +128,7 @@ class NpmInstall(unittest.TestCase):
         shutil.copy(PINS / "pins.json", tmp / "pins/agents")
         shutil.copytree(PINS / "signed", tmp / "pins/agents/signed")
         named = {f"{e.get('name') or p.rpartition('node_modules/')[2]}@{e.get('version')}" for p, e in packages.items() if p}
-        browser = {k: v for k, v in json.loads((PINS / "signed/npm.json").read_text()).items() if k.startswith("agent-browser@")}
+        browser = {k: v for k, v in json.loads((PINS / "signed/npm.json").read_text()).items() if k.startswith(("agent-browser@", "@agent-browser/"))}
         (tmp / "pins/agents/signed/npm.json").write_text(json.dumps(browser | {k: v for k, v in self.signatures.items() if k in named}))
         (tmp / "run/real.py").write_text(self.code)
         # Without one of the two checks the other one is alone.

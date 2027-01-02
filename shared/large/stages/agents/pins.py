@@ -5,7 +5,8 @@ Usage: pins.py versions <pins>                      "<name> <version>" of each a
        pins.py signed <pins>                        has npm signed each of those, and do the makers' statements name our files?
        pins.py record <pins> <processor>            all of them for the image's record, as JSON
        pins.py installed <pins> <folder> <processor> did npm install exactly that in <folder>?
-       pins.py file <pins> <name> <processor>       "<version> <address> <checksum>" of its file
+       pins.py file <pins> <name> <processor>       "<version> <address> <checksum>" of its file; "both" is the one file
+                                                    of agent-browser that is the same for each processor type
        pins.py lock <pins>                          is each package of npm's lock file npm's own file of that name and version?
        pins.py fill <pins> <processor> <from> <to>  the first-call programs' files, with what the pins say put in
 
@@ -32,6 +33,8 @@ FORMS = {
 NPM = {"codex": "@openai/codex", "gemini": "@google/gemini-cli", "pi": "@earendil-works/pi-coding-agent"}
 HERE = ("goose", "agent-browser", "agent-desktop", "claude")  # in the image, besides npm's
 PROCESSORS = ("x86_64", "aarch64")
+BOTH = "both"  # where a program has a file besides, for each processor type: agent-browser's skills and licences
+FILES = (*PROCESSORS, BOTH)
 # Where each maker has its files, for x86_64 and aarch64. Behind some of them stands nothing but the checksum, which is in
 # pins.json too: so that file can't say where a program comes from, only which version. Firefox has no file there.
 GITHUB, NPMS, CDN = "https://github.com/", "https://registry.npmjs.org/", "https://cdn.playwright.dev/chrome-for-testing-public/"
@@ -40,7 +43,7 @@ ADDRESSES = {
               GITHUB + "aaif-goose/goose/releases/download/v{}/goose-aarch64-unknown-linux-gnu.tar.bz2"),
     "agent-desktop": (GITHUB + "vercel-labs/agent-desktop/releases/download/v{}/agent-desktop-v{}-x86_64-unknown-linux-gnu.tar.gz",
                       GITHUB + "vercel-labs/agent-desktop/releases/download/v{}/agent-desktop-v{}-aarch64-unknown-linux-gnu.tar.gz"),
-    "agent-browser": (NPMS + "agent-browser/-/agent-browser-{}.tgz",) * 2,
+    "agent-browser": (*(f"{NPMS}@agent-browser/cli-linux-{p}-gnu/-/cli-linux-{p}-gnu-{{}}.tgz" for p in ("x64", "arm64")), NPMS + "agent-browser/-/agent-browser-{}.tgz"),
     "claude": ("https://downloads.claude.ai/claude-code-releases/{}/linux-x64/claude", "https://downloads.claude.ai/claude-code-releases/{}/linux-arm64/claude"),
     "chromium": (CDN + "{}/linux64/chrome-linux64.zip", CDN + "{}/linux-arm64/chrome-linux-arm64.zip"),
     "chromium-headless-shell": (CDN + "{}/linux64/chrome-headless-shell-linux64.zip", CDN + "{}/linux-arm64/chrome-headless-shell-linux-arm64.zip"),
@@ -67,23 +70,37 @@ KEYS = {
 
 
 def read(folder):
-    """{program: {version, size, date, x86_64: {url, sha256}, aarch64: {...}}}, every value of its form."""
+    """{program: {version, size, date, x86_64: {url, sha256}, aarch64: {...}, both: {...}}}, every value of its form."""
     pins = json.loads((pathlib.Path(folder) / "pins.json").read_text())
     for name, pin in pins.items():
         if "version" not in pin:
             sys.exit(f"pins.json: {name} has no version")
-        parts = [(pin, {"version", "size", "date", *PROCESSORS})] + [(pin[p], {"url", "sha256", "sha512"}) for p in PROCESSORS if p in pin]
+        parts = [(pin, {"version", "size", "date", *FILES})] + [(pin[p], {"url", "sha256", "sha512"}) for p in FILES if p in pin]
         for part, known in parts:
             for key, value in part.items():
-                if key not in known or key not in PROCESSORS and not (isinstance(value, str) and re.fullmatch(FORMS[key], value)):
+                if key not in known or key not in FILES and not (isinstance(value, str) and re.fullmatch(FORMS[key], value)):
                     sys.exit(f"pins.json: {name}: {key} can't be {value!r}")
         if name not in ADDRESSES:
             sys.exit(f"pins.json: {name} has no address in pins.py")
-        for p, address in zip(PROCESSORS, ADDRESSES[name] or (None, None), strict=True):
+        for p, address in zip(FILES, (*(ADDRESSES[name] or ()), None, None, None)):
             # The whole address, so that the version and the processor type in it are right too.
             if (pin.get(p, {}).get("url") or None) != (address and address.replace("{}", pin["version"])) or p in pin and len(pin[p]) != 2:
                 sys.exit(f"pins.json: {name} {pin['version']}: for {p} it needs one checksum and its maker's own address, which pins.py has")
     return pins
+
+
+def npm_files(pin):
+    """{package: its part of the pin}: a pinned program's files that come from npm, each a package of its own."""
+    return {pin[p]["url"].removeprefix(NPMS).partition("/-/")[0]: pin[p] for p in FILES if p in pin and "sha512" in pin[p]}
+
+
+def statements(name, pin):
+    """{file in signed/: [(what it has to name, the checksum in hex)]}: the makers' statements about a program's files. GitHub has one
+    for all files of a release, npm one for each package."""
+    if npm := npm_files(pin):
+        return {f"{package.rpartition('/')[2]}.json": [(f"pkg:npm/{package.replace('@', '%40')}@{pin['version']}", base64.b64decode(part["sha512"]).hex())]
+                for package, part in npm.items()}
+    return {f"{name}.json": [(pin[p]["url"].rpartition("/")[2], pin[p]["sha256"]) for p in PROCESSORS]}
 
 
 def versions(folder):
@@ -187,11 +204,11 @@ def lock(folder):
 
 
 def published(folder):
-    """{name@version: checksum} of all that comes from npm: what the lock file names, and agent-browser. The lock file can have one
+    """{name@version: checksum} of all that comes from npm: what the lock file names, and agent-browser's three. The lock file can have one
     version in several folders, and each of them has to have the checksum that is compared with npm's signature."""
     packages = json.loads((pathlib.Path(folder) / "package-lock.json").read_text())["packages"]
     browser = read(folder)["agent-browser"]
-    found = {f"agent-browser@{browser['version']}": "sha512-" + browser["x86_64"]["sha512"]}
+    found = {f"{package}@{browser['version']}": "sha512-" + part["sha512"] for package, part in npm_files(browser).items()}
     for path, p in packages.items():
         if path and found.setdefault(name := f"{p.get('name') or path.rpartition('node_modules/')[2]}@{p['version']}", p["integrity"]) != p["integrity"]:
             sys.exit(f"package-lock.json: {path}: {name} has two different checksums")
@@ -221,14 +238,12 @@ def signed(folder):
                               check=False, capture_output=True).returncode:
                 sys.exit(f"signed/npm.json: npm did not sign {package} with {integrity}")
     for name in ("goose", "agent-desktop", "agent-browser"):
-        pin = read(folder)[name]
-        payload = json.loads((folder / f"signed/{name}.json").read_text())["dsseEnvelope"]["payload"]
-        says = {(s.get("name"), d) for s in json.loads(base64.b64decode(payload))["subject"] for d in s["digest"].values()}
-        for p in PROCESSORS:
-            npm = "sha512" in pin[p]
-            file_name = f"pkg:npm/{name}@{pin['version']}" if npm else pin[p]["url"].rpartition("/")[2]
-            if (file_name, base64.b64decode(pin[p]["sha512"]).hex() if npm else pin[p]["sha256"]) not in says:
-                sys.exit(f"signed/{name}.json: says nothing of {file_name} with our checksum")
+        for file_, named in statements(name, read(folder)[name]).items():
+            payload = json.loads((folder / "signed" / file_).read_text())["dsseEnvelope"]["payload"]
+            says = {(s.get("name"), d) for s in json.loads(base64.b64decode(payload))["subject"] for d in s["digest"].values()}
+            for file_name, checksum in named:
+                if (file_name, checksum) not in says:
+                    sys.exit(f"signed/{file_}: says nothing of {file_name} with our checksum")
     return len(want)
 
 
@@ -279,7 +294,9 @@ def record(folder, processor):
         if name in NPM:
             package = packages[f"node_modules/{NPM[name]}"]
             found.append({"name": name, "version": version, "url": package["resolved"], "sha512": package["integrity"].removeprefix("sha512-")})
-    return found + [{"name": n, "version": p["version"], **p[processor]} for n, p in read(folder).items() if processor in p]
+    pins = read(folder)
+    found += [{"name": n, "version": p["version"], **p[processor]} for n, p in pins.items() if processor in p]
+    return found + [{"name": f"{n}'s skills", "version": p["version"], **p[BOTH]} for n, p in pins.items() if BOTH in p]
 
 
 def filled(folder, processor, texts):
@@ -310,7 +327,7 @@ def main():
             print(f"npm signed all {signed(folder)} packages that the pins name")
         case ["installed", folder, where, processor]:
             print(f"npm installed {installed(folder, where, processor)} packages, each as in the lock file")
-        case ["file", folder, name, ("x86_64" | "aarch64") as processor]:
+        case ["file", folder, name, ("x86_64" | "aarch64" | "both") as processor]:
             print(*file(folder, name, processor))
         case ["fill", folder, ("x86_64" | "aarch64") as processor, texts, to]:
             for name, text in filled(folder, processor, texts).items():

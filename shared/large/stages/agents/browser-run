@@ -31,18 +31,20 @@
 # naming a file that is not root's, or in a directory another user can write; or
 # "executablePath" in a config file). --executable-path on the command line is a choice
 # for one run: it is honoured, with a warning on every run. An engine other than chrome
-# (lightpanda, obscura: a browser with no sandbox) is refused from every input:
-# AGENT_BROWSER_ENGINE, --engine on the command line, "engine" in a config file it reads
-# for the run. ./agent-browser.json in the directory it runs in is not checked: agent-browser
-# 0.41.1 takes only display settings from it (headed, json, userAgent and the like) and drops
-# every other key, engine, args, plugins and executablePath included.
+# (lightpanda, obscura: a browser with no sandbox; firefox: one whose sandbox is not
+# checked here) is refused from every input: AGENT_BROWSER_ENGINE, --engine on the command
+# line, "engine" in a config file it reads for the run. So is the provider ladybird, which
+# starts another browser of this machine (AGENT_BROWSER_PROVIDER, -p and --provider, or its
+# name in a config file); the providers that are a service elsewhere start none here. ./agent-browser.json in the directory it runs in is not checked: agent-browser
+# 0.45.1 takes only display settings from it (headed, json, userAgent and the like) and drops
+# every other key, engine, provider, args, plugins and executablePath included.
 #
 # After each run, the browsers it may use are checked as they run, from /proc, not from
 # the settings that started them (check_browsers): for root's run, every browser the
 # account runs; for another user's, that user's browsers that agent-browser's daemon
 # started (no other browser of theirs is looked at). A browser process with one of the
 # flags above, a renderer in the user, pid or network namespace of its browser (or whose
-# namespaces cannot be read), or another engine agent-browser started (lightpanda, obscura;
+# namespaces cannot be read), or another engine agent-browser started (firefox, ladybird, lightpanda, obscura;
 # not ffmpeg or the other programs it starts beside the browser), is stopped with its
 # agent-browser, and the run fails with a message. The check
 # detects a browser without its sandbox; only the checks before the run prevent its start. A run whose command
@@ -116,9 +118,10 @@ dbg() { [ "$debug" = 1 ] && say "debug: $*"; return 0; }
 # --remote-debugging-* switch (agent-browser starts the browser so), OFF its switches that
 # turn the sandbox off, comma-joined, or -, DMN 1 when it is agent-browser's daemon
 # (AGENT_BROWSER_DAEMON in its environment, as agent-browser marks the daemon it starts),
-# ENG 1 when it is another engine agent-browser 0.41.1 can start (lightpanda, obscura): its
-# program is named so, or it was started as agent-browser starts one, `PROGRAM serve --host
-# 127.0.0.1 --port N` (the same under another name, from --executable-path); NAME its
+# ENG 1 when it is another engine agent-browser 0.45.1 can start (firefox or zen, ladybird by
+# its driver, lightpanda, obscura): its program is named so, or it was started as
+# agent-browser starts one (the same under another name, from --executable-path), `PROGRAM
+# serve --host 127.0.0.1 --port N`, or for firefox with -no-remote; NAME its
 # program (argv[0]). The command line is split at NUL and at a space (Chromium rewrites its
 # children's as one string), and switches are matched whole, as Chromium reads them.
 browser_table() {
@@ -136,7 +139,10 @@ browser_table() {
       tr '\0' '\n' 2>/dev/null <"$proc/$n/environ" | grep -q '^AGENT_BROWSER_DAEMON=' && dm=1
       nm=$(printf '%s\n' "$t" | head -n 1 | LC_ALL=C tr -c '[:alnum:]/=_.\n-' '?' | cut -c 1-200)
       en=0
-      case ${nm##*/} in lightpanda | obscura) en=1 ;; esac
+      case ${nm##*/} in
+        lightpanda | obscura | firefox | firefox-bin | firefox-esr | zen | zen-bin | zen-browser | ladybird | ladybird-driver | WebDriver) en=1 ;;
+      esac
+      printf '%s\n' "$t" | grep -qx -- '-no-remote' && en=1
       # `serve --host` anywhere, not only after the first word: a program path with a space
       # in it is split there too.
       printf '%s\n' "$t" | awk 'p == "serve" && $0 == "--host" { f = 1 } { p = $0 } END { exit !f }' && en=1
@@ -148,7 +154,7 @@ browser_table() {
 # --type=, and each child) has a switch of $off_names, and each renderer is in a user, a pid
 # and a network namespace other than its browser's, as the sandbox puts it (namespaces that
 # cannot be read, of a process still there, fail the check). And no process agent-browser's
-# daemon started is another engine (ENG above: lightpanda, obscura), which has no sandbox.
+# daemon started is another engine (ENG above), which has no sandbox or one not looked at.
 # Other programs it starts beside the browser (ffmpeg for `record`, Xvfb for a headed run)
 # are not engines and are not judged here. A browser whose
 # renderer has not started yet is looked at again, for up to $bs_wait seconds; after that
@@ -227,7 +233,7 @@ check_browsers() {
 "; bs_stop="$bs_stop $p $m"; }
           ;;
         X)
-          bs_bad="${bs_bad}process $p ($ty) that agent-browser started is another engine (lightpanda, obscura), which has no sandbox
+          bs_bad="${bs_bad}process $p ($ty) that agent-browser started is another engine than chrome, which has no sandbox or one that is not checked here
 "
           bs_stop="$bs_stop $p $m"
           ;;
@@ -302,12 +308,14 @@ off_flags() {
 
 # The command line: the browser arguments of this run (--args V, --args=V), a browser
 # program it names (--executable-path P, --executable-path=P) and an engine other than
-# chrome (--engine E, --engine=E). Each is looked for wherever it stands, also where
+# chrome (--engine E, --engine=E), or ladybird (-p P, --provider P, --provider=P). Each is looked for wherever it stands, also where
 # agent-browser would take it as the value of another option: a warning or a refusal too
 # many is harmless. Config files named here are checked below (check_cfgs).
+ladybird() { [ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" = ladybird ]; }
 cli_off=
 cli_exe=
 cli_eng=
+cli_lb=
 want=
 bin=$1
 shift
@@ -316,12 +324,15 @@ for a in "$@"; do
     args) f=$(off_flags "$a") && cli_off="$cli_off $(oneline "$f")"; want=; continue ;;
     exe) cli_exe="$cli_exe $(oneline "$a")"; want=; continue ;;
     eng) [ "$a" = chrome ] || cli_eng="$cli_eng $(oneline "$a")"; want=; continue ;;
+    prov) ladybird "$a" && cli_lb=1; want=; continue ;;
   esac
   case $a in
     --args) want=args ;;
     --args=*) f=$(off_flags "${a#--args=}") && cli_off="$cli_off $(oneline "$f")" ;;
     --executable-path) want=exe ;;
     --executable-path=*) cli_exe="$cli_exe $(oneline "${a#--executable-path=}")" ;;
+    -p | --provider) want=prov ;;
+    --provider=* | -p=*) ladybird "${a#*=}" && cli_lb=1 ;;
     --engine) want=eng ;;
     --engine=*) [ "${a#--engine=}" = chrome ] || cli_eng="$cli_eng $(oneline "${a#--engine=}")" ;;
   esac
@@ -364,13 +375,17 @@ root_owned() {
     d=$(readlink -f -- "$q" 2>/dev/null) && root_chain "$d" || return 1
   done
 }
-# An engine other than chrome (lightpanda, obscura) is a browser with no sandbox at all:
+# An engine other than chrome is a browser with no sandbox at all (lightpanda, obscura) or
+# with one that is not checked here (firefox; ladybird, which is a provider):
 # refused from the environment and from the command line alike, and from config files below.
 if [ -n "${AGENT_BROWSER_ENGINE+x}" ] && [ "$AGENT_BROWSER_ENGINE" != chrome ]; then
-  die "AGENT_BROWSER_ENGINE is $(oneline "$AGENT_BROWSER_ENGINE"), and an engine other than chrome (lightpanda, obscura) runs a browser that has no sandbox, so no browser was started. Unset AGENT_BROWSER_ENGINE: chrome, the default, is the image's browser."
+  die "AGENT_BROWSER_ENGINE is $(oneline "$AGENT_BROWSER_ENGINE"), and an engine other than chrome (firefox, lightpanda, obscura) runs a browser that has no sandbox, or one that is not checked here, so no browser was started. Unset AGENT_BROWSER_ENGINE: chrome, the default, is the image's browser."
 fi
 if [ -n "$cli_eng" ]; then
-  die "the command line asks for --engine$cli_eng, and an engine other than chrome (lightpanda, obscura) runs a browser that has no sandbox, so no browser was started. Leave --engine out: chrome, the default, is the image's browser."
+  die "the command line asks for --engine$cli_eng, and an engine other than chrome (firefox, lightpanda, obscura) runs a browser that has no sandbox, or one that is not checked here, so no browser was started. Leave --engine out: chrome, the default, is the image's browser."
+fi
+if ladybird "${AGENT_BROWSER_PROVIDER:-}" || [ -n "$cli_lb" ]; then
+  die "the provider ladybird starts another browser than the image's, whose sandbox is not checked here, so no browser was started. Leave --provider out and unset AGENT_BROWSER_PROVIDER: chrome, the default, is the image's browser."
 fi
 # A relative path is made absolute here, from the caller's directory, and passed on so:
 # root's browser runs from another directory (below), where it would name another file.
@@ -424,7 +439,7 @@ fi
 # Config files: those agent-browser reads for this run must not turn the sandbox off, load
 # plugins, name a browser or choose another engine. check_cfg FILE [READER...]: refuse FILE
 # when it holds one of the flags, a \u escape (which could spell one, or a key), "plugins",
-# "executablePath" or "engine"; when it is there but is not a regular file (agent-browser reads a pipe, a FIFO or a
+# "executablePath", "engine" or the provider "ladybird"; when it is there but is not a regular file (agent-browser reads a pipe, a FIFO or a
 # terminal too, which cannot be checked before it reads them); and when the directory it is
 # in, as named or after its links, is one another user could change it in: not owned by
 # root, the caller or the reader, or writable by everyone. For a file not there yet, that is
@@ -451,11 +466,13 @@ check_cfg() {
     if grep -qE -- "($2)" "$1" || grep -qF -- "\\u" "$1"; then echo off
     elif grep -qiE -- "\"(plugins|executable_?path)\"" "$1"; then echo launch
     elif grep -qiF -- "\"engine\"" "$1"; then echo engine
+    elif grep -qiE -- "\"[[:space:]]*ladybird[[:space:]]*\"" "$1"; then echo ladybird
     fi' sh "$cf" "$off_re" "$owners" 2>/dev/null)
   case $why in
     off) die "the config file $cf names $off_names (or holds a \\u escape, which could spell one), which runs the browser without its sandbox, in whole or in part; a config file applies to every run, so no browser was started. Remove it from that file. To run one time without the sandbox, pass it on the command line: agent-browser --args --no-sandbox ..." ;;
     launch) die "the config file $cf sets plugins or executablePath, which change how the browser is started, its sandbox included; a config file applies to every run, so no browser was started. Remove them from that file (agent-browser plugin add writes plugins there). To use another browser one time, pass --executable-path on the command line." ;;
-    engine) die "the config file $cf sets engine, and an engine other than chrome (lightpanda, obscura) runs a browser that has no sandbox; a config file applies to every run, so no browser was started. Remove engine from that file: chrome, the default, is the image's browser." ;;
+    engine) die "the config file $cf sets engine, and an engine other than chrome (firefox, lightpanda, obscura) runs a browser that has no sandbox, or one that is not checked here; a config file applies to every run, so no browser was started. Remove engine from that file: chrome, the default, is the image's browser." ;;
+    ladybird) die "the config file $cf names ladybird, which is another browser than the image's, and its sandbox is not checked here; a config file applies to every run, so no browser was started. Remove that provider from the file: chrome, the default, is the image's browser." ;;
     notfile) die "the config file $cf is not a regular file (a pipe, a FIFO or a device, say), so what agent-browser would read from it cannot be checked first; no browser was started. Name a regular file." ;;
     dir) die "the config file $cf is in a directory that someone other than root or you can change (not owned by root or you, or writable by everyone), so the file could be replaced after it is checked; no browser was started. Keep it in a directory only root or you can write." ;;
   esac
@@ -464,7 +481,7 @@ check_cfg() {
 # check_cfgs ARGS...: check every config file agent-browser may read for this run, not
 # only the one it would pick: AGENT_BROWSER_CONFIG, each file the command line names
 # (--config P and --config=P, every one, wherever it stands). Not ./agent-browser.json in the
-# directory it runs in: agent-browser takes only display settings from it (above). agent-browser 0.41.1 reads
+# directory it runs in: agent-browser takes only display settings from it (above). agent-browser 0.45.1 reads
 # the first exact `--config P` that is not the value of another option, and else the
 # default one in the home; it does not take `--config=P` as a config file. Working out which
 # one it picks would have to follow its option parser, so all are checked, and the default

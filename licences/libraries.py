@@ -41,6 +41,8 @@ import zipfile
 HERE = pathlib.Path(__file__).resolve().parent
 PINS = HERE.parent / "shared/slim/pins"
 NAME = "libraries.txt.xz"
+# Set by shared/large/agent-libraries.py, which doesn't work out again what hasn't changed (`unchanged`): the version of a program.
+VERSION_OF = None
 KEY = "platforms.linux-x64"
 GNU, MUSL = "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"
 # The target and options each project's own release job builds with.
@@ -505,13 +507,41 @@ def check(data, pins):
         raise Gap(f"no licence texts for the pinned {', '.join(other)}")
 
 
-def write(work, path):
+def unchanged(path, pins, exceptions, get):
+    """{program: (its line, its libraries, their texts)} of the file as it is, for each one that would come out the same: of the same
+    version and download, so from the same lock file, and with the same exceptions."""
+    if not path.exists():
+        return {}
+    programs, rows, texts = unpack(path.read_bytes())
+
+    def stands(row):
+        _, name, version, _, source, ids = row
+        if (source == "exception") != ((name, version) in exceptions):
+            return False
+        return source != "exception" or {identity(t) for t in texts_of(get, name, version, "", {}, None, exceptions, set())[1]} <= set(ids)
+
+    found = {}
+    for name, version, sha, _ in programs:
+        own = [r for r in rows if r[0] == name]
+        if name in pins and pins[name][1] == sha and VERSION_OF(name) == version and all(map(stands, own)):
+            found[name] = (name, version, sha), own, {i: texts[i] for r in own for i in r[5]}
+    return found
+
+
+def write(work, path, keep=False):
     downloads, exceptions = Downloads(work / "downloads"), read_exceptions(HERE / "library-exceptions.tsv")
     programs, rows, texts, used, gaps = [], [], {}, set(), []
     done = {}
+    kept = unchanged(path, pinned(), exceptions, downloads.get) if keep else {}
+    for name, (program, own, its) in sorted(kept.items()):
+        programs.append(program)
+        rows += own
+        texts |= its
+        used |= {r[1:3] for r in own if r[4] == "exception"}
+        print(f"libraries: {name} {program[1]}: {len(own)}, kept as they are: the same version, download and exceptions", file=sys.stderr)
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         for name, (url, sha) in sorted(pinned().items()):
-            if name in OTHER:
+            if name in OTHER or name in kept:
                 continue
             version, found = libraries_of(name, url, sha, downloads.get, work)
             programs.append((name, version, sha))
@@ -554,6 +584,8 @@ def main():
     what.add_argument("--work", type=pathlib.Path)
     what.add_argument("--check", action="store_true")
     ap.add_argument("--arm64", action="store_true", help="the file of the arm64 images, shared/arm64/pins/libraries.txt.xz")
+    if VERSION_OF:
+        ap.add_argument("--all", action="store_true", help="with --work: also the programs that have not changed")
     args = ap.parse_args()
     try:
         if args.arm64:
@@ -562,7 +594,7 @@ def main():
             check((PINS / NAME).read_bytes(), pinned())
         else:
             args.work.mkdir(parents=True, exist_ok=True)
-            write(args.work.resolve(), PINS / NAME)
+            write(args.work.resolve(), PINS / NAME, keep=bool(VERSION_OF) and not args.all)
     except (Gap, FileNotFoundError) as e:
         sys.exit(f"libraries: {e}\nlibraries: run licences/libraries.py --work <folder>, after a new pin too")
 

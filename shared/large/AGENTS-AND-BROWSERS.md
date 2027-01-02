@@ -13,7 +13,8 @@ Codex, Gemini CLI, Goose, agent-browser and agent-desktop (Apache-2.0); pi (MIT)
   [agent-libraries.py](agent-libraries.py) writes it from the lock files of exactly these versions.
 
 **How they are checked when an image is built:** each file by its checksum. Goose, agent-browser and agent-desktop also by the
-statement that their maker's release workflow signed about the files it built ([pins/agents/signed](pins/agents/signed)). For the npm packages npm's
+statement that their maker's release workflow signed about the files it built ([pins/agents/signed](pins/agents/signed)); agent-browser is three npm packages (the program for x86-64, the one for arm64, and the skills), each with a statement
+of its own. For the npm packages npm's
 signature on the name, the version and the checksum in our lock file, with npm's public key from [pins.py](stages/agents/pins.py).
 The lock file may name only npm's own address of each version, and what npm then installed is compared with it. npm's own command
 (`npm audit signatures`) is asked too; it checks that version in the registry, not the file that was installed. The signature says that
@@ -25,7 +26,7 @@ what doesn't pass, and says what a person should look at. A new major version ha
 
 **Back to an older version,** after a bad release: the command never does that, and it takes nothing that is younger than three days. It is an ordinary
 change to the pins. `git checkout <commit before> -- shared/large/pins/agents` brings back all of them as they were, with checksums, signatures and
-licence texts. To keep the others, run `update-agents.py <those>` afterwards. And name the bad version in
+licence texts. (agent-browser before 0.45 was one package: back to that, `stages/agents` has to go back too, and the build says so.) To keep the others, run `update-agents.py <those>` afterwards. And name the bad version in
 [not-these.tsv](../night/not-these.tsv), so that the command passes over it.
 
 **Claude Code** is in the image too, and it isn't open source: whoever uses it accepts

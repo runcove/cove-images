@@ -98,14 +98,14 @@ esac
 
 die() { echo "$tool: $*" >&2; exit 1; }
 
-# The options of each tool that take a separate value, from its pinned --help (0.41.1 /
+# The options of each tool that take a separate value, from its pinned --help (0.45.1 /
 # 1.2.0). The subcommand finder below skips such an option's value so a value after it (a URL
 # after --proxy, a selector after -w) is not mistaken for the command. An image-build check
 # (check.sh, via valopts-check.sh) refuses to build if a tool's --help gains a
 # value-option not listed here, so a new version cannot drift past this. Over-listing (a
 # subcommand option appears here too) is harmless: these matter only before the subcommand.
 case $tool in
-  agent-browser) valopts='--action-policy --allow-origin --allowed-domains --allowed-origins --args --body --ca-cert --cdp --color-scheme --config --confirm-actions --credential-provider --curl --depth --device --domain --download-path --enable --engine --executable-path --extension --filter --frame --headers --hide-scrollbars --idle-timeout --init-script --input-mode --item --max-output --model --namespace --params --password-selector --port --profile --provider --proxy --proxy-bypass --resource-type --restore-check-fn --restore-check-text --restore-check-url --restore-save --screenshot-dir --screenshot-format --screenshot-quality --selector --session --session-name --state --tags --timeout --url --user-agent --username-selector -d -p -s' ;;
+  agent-browser) valopts='--action-policy --allow-origin --allow-write --allowed-domains --allowed-origins --args --authorizer --body --by --ca-cert --capabilities --capture --cdp --cdp-headers --color-scheme --config --confirm-actions --credential-provider --curl --depth --description --device --domain --download-path --enable --engine --executable-path --extension --filter --frame --from --headers --hide-scrollbars --idle-timeout --init-script --input-mode --item --max-output --max-sessions --model --namespace --origin --output --params --password-selector --port --profile --provider --proxy --proxy-bypass --ref --resource-type --restore-check-fn --restore-check-text --restore-check-url --restore-save --screenshot-dir --screenshot-format --screenshot-quality --selector --session --session-name --smooth-scrolling --state --tags --timeout --to --url --user-agent --username-selector -d -p -s' ;;
   agent-desktop) valopts='--agent-id --event --screenshot --session --trace --wait-for --wait-for-gone --wait-timeout -w' ;;
 esac
 
