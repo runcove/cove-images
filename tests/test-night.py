@@ -980,6 +980,19 @@ ignore:
         with self.assertRaisesRegex(SystemExit, "no report of grype"):
             exceptions.unused(text, {"matches": []}, "debian-13-slim", exceptions.datetime.date(2027, 1, 1))
 
+    def test_npms_own_tar(self):
+        """Only the findings that were judged, each by its number, and only the tar in npm itself. One that is raised later counts."""
+        text = (ROOT / "shared/large/grype.yaml").read_text()
+        lines, found = text.split("\n"), []
+        for numbers, name, day in exceptions.rules(text):
+            rule = "\n".join(lines[n] for n in numbers)
+            if "name: tar\n" in rule:
+                found.append(name)
+                self.assertRegex(name, r"^GHSA(-[a-z0-9]{4}){3}$")
+                self.assertIn('location: "**/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"', rule)
+                self.assertEqual(day, exceptions.datetime.date(2027, 1, 30))
+        self.assertEqual((len(found), len(set(found))), (22, 22))
+
     def test_every_scan_looks_for_those(self):
         images = [path.parent.name for path in ROOT.glob("*/image.env")] + [path.name for path in ROOT.glob("*-slim")]
         for name in (".grype.yaml", "shared/large/grype.yaml"):
