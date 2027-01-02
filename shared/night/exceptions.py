@@ -66,10 +66,11 @@ FIELDS = ("vulnerability", "name", "version", "location", "type")
 
 def unused(text, report, image, today):
     """The names of those that count today, are for this image, and that grype's report used for nothing."""
-    if not isinstance(report.get("ignoredMatches"), list) or not isinstance(report.get("matches"), list):
+    # Where nothing was left out, grype writes no list of it.
+    if (report.get("descriptor") or {}).get("name") != "grype" or not isinstance(report.get("matches"), list):
         sys.exit("exceptions: ERROR: this is no report of grype")
     used = {tuple({**rule, **(rule.get("package") or {})}.get(field) or "" for field in FIELDS)
-            for match in report["ignoredMatches"] for rule in match["appliedIgnoreRules"]}
+            for match in report.get("ignoredMatches") or () for rule in match["appliedIgnoreRules"]}
     lines, out = text.split("\n"), []
     for numbers, name, day in rules(text):
         only = re.search(r"# only in (.+)", lines[numbers[0]])

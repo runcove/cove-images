@@ -102,7 +102,7 @@ jobs:
       - name: Tools
         run: |
           docker build -q -t builder -f .github/builder/Containerfile .github/builder
-          .github/tools.sh "$RUNNER_TEMP/bin" grype
+          .github/tools.sh "$RUNNER_TEMP/bin" grype syft
           .github/cosign.sh "$RUNNER_TEMP/bin/cosign"
           . shared/slim/pins/downloads.env
           curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$RUNNER_TEMP/uv.tar.gz" "$UV_URL"
