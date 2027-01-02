@@ -143,6 +143,23 @@ class Arm64(unittest.TestCase):
             self.assertEqual([t.replace("x86_64", "aarch64").replace("amd64", "arm64") for t in x86 if not re.fullmatch("[0-9a-f]{64}", t)],
                              [t for t in arm if not re.fullmatch("[0-9a-f]{64}", t)], f)
 
+    def test_the_cosign_of_the_machine(self):
+        """.github/cosign.sh fetches the program for the processor it runs on, and checks it against that one's checksum."""
+        with tempfile.TemporaryDirectory() as t:
+            tmp = pathlib.Path(t)
+            (tmp / "curl").write_text('#!/bin/bash\nwhile [[ "$1" != -o ]]; do shift; done\necho "${@: -1}" > "$SEEN"\n: > "$2"\n')
+            (tmp / "sha256sum").write_text('#!/bin/bash\ncut -d" " -f1 >> "$SEEN"\n')
+            for f in ("curl", "sha256sum"):
+                (tmp / f).chmod(0o755)
+            for machine, pin in (("x86_64", "cosign.env"), ("aarch64", "arm64/cosign.env"), ("riscv64", None)):
+                seen = tmp / machine
+                done = subprocess.run(["bash", ROOT / ".github/cosign.sh", tmp / "cosign"], check=False, capture_output=True, text=True,
+                                      env={"PATH": f"{tmp}:/usr/bin:/bin", "COVE_MACHINE": machine, "SEEN": str(seen)})
+                self.assertEqual((done.returncode == 0, seen.exists()), (bool(pin), bool(pin)), done.stderr)
+                if pin:
+                    said = dict(line.split("=", 1) for line in (SHARED / "large/pins" / pin).read_text().splitlines() if line.startswith("COSIGN_"))
+                    self.assertEqual(seen.read_text().split(), [said["COSIGN_URL"], said["COSIGN_SHA256"]], machine)
+
     def test_the_plain_kernel(self):
         packed = zboot(b"zstd", zstd.compress(IMAGE) + struct.pack("<I", len(IMAGE)))
         for good in (IMAGE, gzip.compress(IMAGE), packed, zboot(b"gzip", gzip.compress(IMAGE)), pe(b".linux", packed), pe(b".linux", IMAGE)):
