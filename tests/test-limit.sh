@@ -12,6 +12,11 @@ run 60 true; [[ "$rc" = 0 && ! -s "$T/out" ]] || fail "a test that is green: $rc
 for how in "" "trap '' TERM;"; do
     run 1 bash -c "$how sleep 300 & echo \$! > '$T/child'; wait; sleep 300"
     [[ "$rc" != 0 && "$(tail -n 1 "$T/out")" = "::error::not done after 1 seconds, so it was stopped: bash -c "* ]] || fail "a test that hangs: $rc"
-    state="$(sed -n "s/^State:[[:space:]]*//p" "/proc/$(cat "$T/child")/status" 2> /dev/null || true)"; [[ -z "$state" || "$state" = Z* ]] || fail "what it started still runs: $state"
+    for _ in {1..50}; do  # one that was ended can take a moment to go
+        state="$(sed -n "s/^State:[[:space:]]*//p" "/proc/$(cat "$T/child")/status" 2> /dev/null || true)"
+        [[ -n "$state" && "$state" != Z* ]] || break
+        sleep 0.1
+    done
+    [[ -z "$state" || "$state" = Z* ]] || fail "what it started still runs: $state"
 done
 echo "test-limit: PASS"
