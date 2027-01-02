@@ -10,8 +10,9 @@
 # TWO TRIGGERS. A push to main builds at once what changed, on the small image that image.env names (with nights on: the
 # newest published one). The end of a run of publish.yml starts the nights, also when that run is red: an image whose small
 # one failed is built on the last good one. The first job says which runs count: those of that file, on main of this
-# repository, started by the schedule. Nothing is taken from that run, no file and no output; the small image comes from the
-# registry, its signature checked. NEVER workflow_call, for the reason in publish.yml.
+# repository, started by the schedule, and only after a night that the loaded images haven't had yet (shared/night/turn.py).
+# Nothing is taken from that run, no file and no output; the small image comes from the registry, its signature checked. NEVER
+# workflow_call, for the reason in publish.yml.
 #
 # The coding agents (Claude Code, Codex and the others) don't move at night: a pull request brings newer ones.
 # shared/night/README.md says that, and how a bad night is taken back.
@@ -44,7 +45,8 @@ defaults:
     shell: bash
 
 concurrency:
-  # A push does not wait for a night. Both may publish at the same time: their labels differ ("versions" below).
+  # A push does not wait for a night. Both may publish at the same time: their labels differ ("versions" below). Two nights
+  # never work at the same time: the later one waits, and then finds the earlier one.
   group: publish-large-${{ github.event_name }}-${{ github.event.workflow_run.event }}
   cancel-in-progress: false
 
@@ -60,16 +62,38 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # What earlier runs were.
+      actions: read
     outputs:
-      images: ${{ steps.images.outputs.images }}
-      changed: ${{ steps.images.outputs.changed }}
+      images: ${{ steps.done.outputs.images || steps.images.outputs.images }}
+      changed: ${{ steps.done.outputs.changed || steps.images.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Every commit: the last published image may be older than the push before.
           fetch-depth: 0
+      # If the night has been already, the run ends here. The names of these two steps say so to our watch and to the next run.
+      - name: Is it this run's turn
+        id: turn
+        if: github.event_name == 'workflow_run'
+        env:
+          SIDE: large
+          TOKEN: ${{ github.token }}
+          AFTER: ${{ github.event.workflow_run.id }}
+        run: python3 shared/night/turn.py "$SIDE"
+      - name: Already done
+        id: done
+        if: steps.turn.outputs.done == 'true'
+        env:
+          WHY: ${{ steps.turn.outputs.why }}
+        run: |
+          echo "::notice title=already done::$WHY"
+          echo "**Already done:** $WHY" >> "$GITHUB_STEP_SUMMARY"
+          # An empty list: no job after this one builds or publishes anything.
+          { echo "images=[]"; echo "changed=[]"; } >> "$GITHUB_OUTPUT"
       - id: images
+        if: steps.turn.outputs.done != 'true'
         env:
           OWNER: ${{ github.repository_owner }}
           NIGHT: ${{ github.event_name == 'workflow_run' }}

@@ -4,6 +4,11 @@ Every night all images are built with that day's versions, checked, and publishe
 the versions out, `rules.py` says what a night may change, `bundle.py` carries them as one file, `published.py` reads what is in
 the registry. The coding agents (Claude Code, Codex and the others) do **not** move at night: a pull request brings newer ones.
 
+GitHub doesn't promise to start a schedule, so `publish.yml` has three times a night, and the first run that comes is the night.
+The others end at once as "Already done". After a red night the next time tries again, once; the loaded images follow each night of the
+small ones, and a red one of theirs is tried again once too. `turn.py` decides that, and a push doesn't count as a night.
+To build another night by hand, start one of these runs again on its page ("Re-run all jobs"): that always builds.
+
 ## Taking back a bad night
 
 A label is never deleted or moved. A bad image is passed over, and a new one takes its place.

@@ -106,6 +106,7 @@ jobs:
           tests/limit.sh 120 python3 tests/test-rpm.py
           tests/limit.sh 120 python3 tests/test-night.py
           tests/limit.sh 120 python3 tests/test-night-rules.py
+          tests/limit.sh 120 python3 tests/test-turn.py
           tests/limit.sh 120 tests/test-changed.sh
           tests/limit.sh 120 tests/test-scan-kernel.sh
           tests/limit.sh 120 tests/test-scan-folder.sh

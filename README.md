@@ -280,7 +280,8 @@ All images, small and loaded, are built again every night with that day's versio
   guest agent don't move at night: a change to this recipe brings newer ones.
 - **How old an image can be:** normally its newest date is last night's, or the last night on which something in it was new.
   It is older when its build didn't pass a check: then the image of the night before stays the newest, and the others still come
-  out. GitHub starts the nightly run at about 01:17 UTC, often later, and now and then not at all.
+  out. GitHub starts the nightly run at about 01:17 UTC, often later. It leaves one out now and then, so there are two more
+  times, 02:47 and 04:17 UTC; the night is built only once, and a red one is tried again once.
 - **A single tool can stay behind** when a check refuses its new version, for instance because a library in it has no licence
   text, or because the new version has a serious weakness that the old one doesn't have. The rest of the image goes on without it.
   In Fedora and Rocky so does the whole list of packages when an update brings a new package along, until a person has looked.
